@@ -342,7 +342,8 @@ export default function MediaStudio() {
         const timer=setTimeout(()=>reject(new Error('Could not generate a thumbnail. Choose one manually.')),12000)
         const fail=()=>{clearTimeout(timer);reject(new Error('Could not generate a thumbnail. Choose one manually.'))}
         video.onerror=fail
-        video.onloadeddata=()=>{
+        let sampled=false
+        const capture=()=>{
           try{
             const canvas=document.createElement('canvas')
             const scale=Math.min(1,1280/video.videoWidth)
@@ -350,6 +351,14 @@ export default function MediaStudio() {
             canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
             canvas.toBlob(blob=>{clearTimeout(timer);blob?resolve(new File([blob],'video-thumbnail.jpg',{type:'image/jpeg'})):fail()},'image/jpeg',.85)
           }catch{fail()}
+        }
+        video.onseeked=capture
+        video.onloadeddata=()=>{
+          if(sampled)return
+          sampled=true
+          // Skip fade-ins and opening black frames while retaining native proportions.
+          const target=Number.isFinite(video.duration)?Math.min(3,video.duration*.12):0
+          if(target>.15){video.currentTime=target}else capture()
         }
         video.src=url
       })

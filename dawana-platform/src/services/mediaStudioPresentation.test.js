@@ -126,7 +126,7 @@ test('private media previews reuse staff-protected backend routes, never raw R2 
 
 test('public album navigation is derived only from published destination feed', () => {
   const gallery = read('../components/media/PublishedStudioArchive.jsx')
-  assert.match(gallery, /items\.filter\(item => item\.source_kind === 'photos' && item\.album\)/)
+  assert.match(gallery, /uniqueItems\.filter\(item => item\.source_kind === 'photos' && item\.album\)/)
   assert.match(gallery, /aria-label="Browse photo albums"/)
   assert.match(gallery, /aria-pressed=\{activeAlbum === album\}/)
   assert.match(gallery, /visibleItems\.map/)
@@ -452,7 +452,7 @@ test('DIC media highlights stay compact with one or several published stories, w
   assert.match(css, /\.published-studio-archive--dic_landing \.published-studio-grid\{\s*display:flex;[\s\S]*?scroll-snap-type:x mandatory;/)
   assert.match(css, /\.published-studio-archive--dic_landing \.published-studio-card>\.published-studio-visual--original-ratio\{/)
   assert.match(css, /object-fit:contain !important;/)
-  assert.match(gallery, /destination === 'dic_landing' \? 'DIC media highlights'/)
+  assert.match(gallery, /destination === 'dic_landing' \? 'Camp media highlights'/)
 })
 
 test('carousel lets staff upload new images without using existing assets first', () => {

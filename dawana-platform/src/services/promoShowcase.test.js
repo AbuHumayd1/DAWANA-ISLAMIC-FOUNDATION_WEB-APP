@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const read=p=>readFileSync(new URL(p,import.meta.url),'utf8')
+test('promotional showcase is muted, inline, looping, visibility and reduced-motion aware',()=>{
+ const player=read('../components/media/PromoShowcaseVideo.jsx')
+ assert.match(player,/useState\(true\)/)
+ assert.match(player,/muted=\{muted\} loop playsInline/)
+ assert.doesNotMatch(player,/<video[^>]*\bcontrols\b/)
+ assert.match(player,/IntersectionObserver/)
+ assert.match(player,/intersectionRatio>=\.5/)
+ assert.match(player,/prefers-reduced-motion/)
+ assert.match(player,/visibilitychange/)
+ assert.match(player,/video\.pause\(\)/)
+ assert.match(player,/aria-label=\{\(playing\?'Pause ':'Play '\)/)
+ assert.match(player,/Unmute video/)
+ assert.match(player,/videoWidth\/v\.videoHeight|v\.videoWidth\/v\.videoHeight/)
+ assert.match(read('../components/media/PromoShowcaseVideo.css'),/object-fit:contain/)
+})
+test('public campaigns share the promotional player without removing ordinary playback controls',()=>{
+ const dic=read('../components/dic/DICEditorial.jsx')
+ const archive=read('../components/media/PublishedStudioArchive.jsx')
+ assert.match(dic,/Experience Darul Islam Camp/)
+ assert.doesNotMatch(dic,/approved introductory MP4 videos/)
+ assert.match(dic,/<PromoShowcaseVideo/)
+ assert.match(archive,/isHighlight && item\.source_kind==='promotions'/)
+ assert.match(archive,/<PromoShowcaseVideo/)
+ assert.match(archive,/<video controls/)
+ assert.match(read('../pages/Media.jsx'),/<video controls/)
+})

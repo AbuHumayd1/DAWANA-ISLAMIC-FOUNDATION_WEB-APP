@@ -3,15 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Container } from '../layout/SiteChrome'
 import './DICLandingRefinements.css'
+import PromoShowcaseVideo from '../media/PromoShowcaseVideo'
 const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '')
 const localPreview = import.meta.env.DEV && typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
 function PromoCard({ item }) {
-  const [play, setPlay] = useState(false)
-  return <article className="dic-promo-card">
-    <div className="dic-promo-screen">{play ? <video controls autoPlay playsInline preload="metadata" poster={resolveMediaUrl(item.poster_url)} aria-label={item.title}><source src={resolveMediaUrl(item.video_url)} type="video/mp4" />Your browser cannot play this video.</video> : <button type="button" onClick={() => setPlay(true)} aria-label={`Play ${item.title}`}><img src={resolveMediaUrl(item.poster_url)} alt={item.alt_text} loading="lazy" decoding="async" width="960" height="540" /><span className="dic-play-symbol" aria-hidden="true">▶</span></button>}</div>
-    <div className="dic-promo-copy"><h3>{item.title}</h3>{item.description && <p>{item.description}</p>}</div>
-  </article>
+  return <article className="dic-promo-card"><PromoShowcaseVideo src={resolveMediaUrl(item.video_url)} poster={resolveMediaUrl(item.poster_url)} title={item.title} description={item.description}/></article>
 }
 
 function Flyer({ flyer, onRegister, canRegister }) {
@@ -66,7 +63,7 @@ function Flyer({ flyer, onRegister, canRegister }) {
   </section>
 }
 
-export default function DICEditorial({ onRegister, canRegister }) {
+export default function DICEditorial({ onRegister, canRegister, onEditorialReady }) {
   const [data, setData] = useState(null)
   const [, setStatus] = useState('loading'), [revision] = useState(0)
   useEffect(() => {
@@ -77,16 +74,21 @@ export default function DICEditorial({ onRegister, canRegister }) {
         if (controller.signal.aborted) return
         if (!Array.isArray(result.experiences) || !Array.isArray(result.introductions)) throw new Error('Unavailable')
         setData(result); setStatus('ready')
+        onEditorialReady?.([...result.experiences.slice(0,3),...result.introductions.slice(0,2)].map(item=>item.video_url))
       })
       .catch(() => { if (!controller.signal.aborted) setStatus('error') })
     return () => controller.abort()
-  }, [revision])
+  }, [revision,onEditorialReady])
   if (!data && !localPreview) return null
   const content = data || { flyer: null, experiences: [], introductions: [] }
   return <>
     
     {content.flyer ? <Flyer flyer={content.flyer} onRegister={onRegister} canRegister={canRegister} /> : localPreview && <section className="dic-official-flyer"><Container><div className="dic-flyer-layout"><div className="dic-preview-placeholder dic-preview-flyer"><span aria-hidden="true">✧</span><strong>Flyer coming soon</strong><small>Local preview · awaiting editorial approval</small></div><div><span className="eyebrow">THE OFFICIAL INVITATION</span><h2>Official DIC flyer</h2><p>The approved flyer will appear here, with an option to enlarge it.</p><button className="button" type="button" onClick={onRegister} disabled={!canRegister}>Register for DIC ↗</button></div></div></Container></section>}
-    {[[content.experiences.slice(0, 3), 'THROUGH THEIR EYES', "Previous campers’ experiences", 'Approved MP4 stories from participants at previous editions.', 3], [content.introductions.slice(0, 2), 'LOOKING AHEAD', 'Upcoming camp promotional videos', 'Discover what to expect at the upcoming camp through approved introductory MP4 videos.', 2]].map(([items, eyebrow, title, description, limit]) => (items.length > 0 || localPreview) && <section className="dic-promo-section" key={eyebrow}><Container><span className="eyebrow">{eyebrow}</span><h2>{title}</h2><p>{description}</p><div className="dic-promo-grid">{items.length ? items.map(item => <PromoCard key={item.id} item={item} />) : Array.from({ length: limit }, (_, index) => <div className="dic-preview-placeholder" key={index}><span aria-hidden="true">▷</span><strong>Awaiting approved video</strong><small>Local preview · {eyebrow === 'LOOKING AHEAD' ? 'Camp introduction' : 'Camper experience'}</small></div>)}</div></Container></section>)}
-    {(content.experiences.length > 0 || content.introductions.length > 0 || localPreview) && <Container><p className="dic-lecture-link">Looking for lectures and foundation recordings? <Link to="/media">Visit our Media page ↗</Link></p></Container>}
+    {(content.experiences.length > 0 || content.introductions.length > 0 || localPreview) && <section className="dic-promo-section" aria-labelledby="dic-promo-heading"><Container>
+      <div className="dic-promo-intro"><span className="eyebrow">MOMENTS THAT MATTER</span><h2 id="dic-promo-heading">Experience Darul Islam Camp</h2><p>Relive the moments, discover the experience and get ready for an unforgettable DIC’26.</p></div>
+      <div className="dic-promo-grid">{[...content.experiences.slice(0,3),...content.introductions.slice(0,2)].map(item=><PromoCard key={item.id} item={item}/>)}
+      {localPreview&&!content.experiences.length&&!content.introductions.length&&<div className="dic-preview-placeholder"><strong>Camp stories coming soon</strong></div>}</div>
+      <div className="dic-promo-cta">{canRegister&&<button className="button" type="button" onClick={onRegister}>Register for DIC ↗</button>}<Link to="/media">Explore more camp stories and lectures ↗</Link></div>
+    </Container></section>}
   </>
 }

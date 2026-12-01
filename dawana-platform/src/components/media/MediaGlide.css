@@ -12,3 +12,5 @@
 
 .media-glide-controls .media-glide-motion{width:auto;min-height:40px;height:auto;padding:4px 9px;border:0;border-radius:6px;background:transparent;font-size:.69rem;font-weight:650;line-height:1.2;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 @media(max-width:340px){.media-glide-controls{flex-wrap:wrap}.media-glide-controls>div{margin-left:auto}}
+
+.media-glide-indicator{display:none;position:relative;width:62px;height:3px;background:var(--line,#d4dfd6);border-radius:4px;margin:0 auto 4px;overflow:hidden}.media-glide-indicator span{position:absolute;height:100%;border-radius:4px;background:var(--heading,#24543c);transition:left .2s ease}@media(max-width:760px){.dic-page .media-glide-indicator{display:block}}@media(prefers-reduced-motion:reduce){.media-glide-indicator span{transition:none}}
