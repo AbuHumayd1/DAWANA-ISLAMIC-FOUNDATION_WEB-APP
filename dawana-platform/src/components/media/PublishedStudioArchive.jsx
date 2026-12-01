@@ -28,7 +28,7 @@ function approvedVideoLink(value) {
 }
 
 /** Public only: the backend checks both current source publication and destination. */
-export default function PublishedStudioArchive({ destination = 'foundation_archive' }) {
+export default function PublishedStudioArchive({ destination = 'foundation_archive', excludeUrls = [], onThemeArtwork }) {
   const headingId = useId()
   const isHighlight = destination === 'foundation_home' || destination === 'dic_landing'
   const [items, setItems] = useState([])
@@ -85,15 +85,22 @@ export default function PublishedStudioArchive({ destination = 'foundation_archi
     }).catch(error => { if (error.name !== 'AbortError') { if (page === 1) setState('unavailable'); else setPageError(true); setLoadingMore(false) } })
     return () => controller.abort()
   }, [destination, page, retry])
-  if (state !== 'ready' || (!items.length && !hasMore)) return null
-  const albums = [...new Set(items.filter(item => item.source_kind === 'photos' && item.album).map(item => item.album))].sort()
-  const visibleItems = (activeAlbum ? items.filter(item => item.source_kind === 'photos' && item.album === activeAlbum) : items)
+  useEffect(()=>{
+    if(destination!=='dic_landing'||!onThemeArtwork||state!=='ready')return
+    const artwork=items.find(item=>item.source_kind==='photos' && /^(?:dic\s*['’]?\s*26\s+theme|the outliers)$/i.test(item.title.trim()))
+    onThemeArtwork(artwork||null)
+  },[items,state,destination,onThemeArtwork])
+  const exclusions=new Set(excludeUrls)
+  const uniqueItems=items.filter(item=>!exclusions.has(item.url)&&!exclusions.has(item.playback_url))
+  if (state !== 'ready' || (!uniqueItems.length && !hasMore)) return null
+  const albums = [...new Set(uniqueItems.filter(item => item.source_kind === 'photos' && item.album).map(item => item.album))].sort()
+  const visibleItems = (activeAlbum ? uniqueItems.filter(item => item.source_kind === 'photos' && item.album === activeAlbum) : uniqueItems)
     .slice(0, destination === 'foundation_home' ? 3 : destination === 'dic_landing' ? 4 : undefined)
   const canBrowseAlbums = ['foundation_archive', 'dic_memories'].includes(destination) && albums.length > 0
   return <section className={`published-studio-archive published-studio-archive--${destination}`} aria-labelledby={headingId}><Container>
     <div className="published-studio-heading">
       {destination === 'foundation_home' && <span className="published-studio-eyebrow">THE DAWANA JOURNAL</span>}
-      <h2 id={headingId}>{destination === 'foundation_home' ? 'Stories worth sharing' : destination === 'dic_landing' ? 'DIC media highlights' : destination === 'dic_memories' ? 'Camp memories' : 'Media library'}</h2>
+      <h2 id={headingId}>{destination === 'foundation_home' ? 'Stories worth sharing' : destination === 'dic_landing' ? 'Camp media highlights' : destination === 'dic_memories' ? 'Camp memories' : 'Media library'}</h2>
       {destination === 'foundation_home' && <a className="published-studio-heading-link" href="/media">Explore the library <span aria-hidden="true">↗</span></a>}
     </div>
     {canBrowseAlbums && <nav className="published-studio-albums" aria-label="Browse photo albums"><button type="button" aria-pressed={!activeAlbum} onClick={() => setActiveAlbum('')}>All publications</button>{albums.map(album => <button type="button" key={album} aria-pressed={activeAlbum === album} onClick={() => setActiveAlbum(album)}>{album}</button>)}</nav>}
@@ -102,16 +109,16 @@ export default function PublishedStudioArchive({ destination = 'foundation_archi
         {item.source_kind === 'promotions' ? <span aria-hidden="true">▶</span> :
           <img loading="lazy" src={backendUrl(item.url)} alt={item.title} />}
       </div>}
-      <div className="published-studio-content"><span>{['hosted', 'videos'].includes(item.source_kind) ? 'Video lecture' : item.source_kind.replaceAll('_',' ')}</span><h3>{item.title}</h3>{item.description && (isHighlight
+      <div className="published-studio-content"><span>{['hosted', 'videos'].includes(item.source_kind) ? 'Video lecture' : ({photos:'Camp photo',promotions:'Camp story',activities:'Camp activity',flyers:'Camp invitation',appearances:'Camp lecturer'}[item.source_kind]||item.source_kind.replaceAll('_',' '))}</span><h3>{item.title}</h3>{item.description && (isHighlight
         ? <button className="published-studio-story-action" type="button" onClick={event => showStory(item, event)}>Read story <span aria-hidden="true">↗</span></button>
         : item.description.length > 340
           ? <details className="published-studio-long-caption"><summary>Read full caption</summary><p>{item.description}</p></details>
           : <p className="published-studio-caption">{item.description}</p>)}
       {(item.playback_url || item.source_kind === 'hosted' || item.source_kind !== 'videos' || approvedVideoLink(item.embed_url)) ?
-        <a href={item.playback_url?.startsWith('/api/v1/dic/') ? backendUrl(item.playback_url) : ['hosted', 'videos'].includes(item.source_kind) ? approvedVideoLink(item.embed_url) : backendUrl(item.url)} target="_blank" rel="noopener noreferrer">{['promotions', 'videos', 'hosted'].includes(item.source_kind) ? 'Watch publication' : 'View publication'}</a> : null}</div>
+        <a href={item.playback_url?.startsWith('/api/v1/dic/') ? backendUrl(item.playback_url) : ['hosted', 'videos'].includes(item.source_kind) ? approvedVideoLink(item.embed_url) : backendUrl(item.url)} target="_blank" rel="noopener noreferrer">{['promotions', 'videos', 'hosted'].includes(item.source_kind) ? 'Watch video' : item.source_kind==='photos'?'View photo':'View details'}</a> : null}</div>
     </article>)}</MediaGlide>
     {pageError && <p role="alert">Could not load more publications. You can retry.</p>}
-    {isHighlight && <a className="published-studio-load-more published-studio-home-cta" href="/media">Discover more publications <span aria-hidden="true">↗</span></a>}
+    {isHighlight && <a className="published-studio-load-more published-studio-home-cta" href="/media">Explore more <span aria-hidden="true">↗</span></a>}
     {isHighlight && openStory && <div className="published-studio-story-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setOpenStory(null) }}>
       <section role="dialog" aria-modal="true" aria-label={`Publication: ${openStory.title}`} className="published-studio-story-dialog">
         <div className="published-studio-story-header"><div><span>{destination === 'dic_landing' ? 'DIC MEDIA HIGHLIGHTS' : 'DAWANA JOURNAL'}</span><h3>{openStory.title}</h3></div><button ref={storyCloseRef} type="button" onClick={() => setOpenStory(null)} aria-label="Close publication">✕</button></div>
