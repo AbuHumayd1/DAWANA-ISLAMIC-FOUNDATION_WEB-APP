@@ -63,7 +63,7 @@ function Flyer({ flyer, onRegister, canRegister }) {
   </section>
 }
 
-export default function DICEditorial({ onRegister, canRegister }) {
+export default function DICEditorial({ onRegister, canRegister, onEditorialReady }) {
   const [data, setData] = useState(null)
   const [, setStatus] = useState('loading'), [revision] = useState(0)
   useEffect(() => {
@@ -74,10 +74,11 @@ export default function DICEditorial({ onRegister, canRegister }) {
         if (controller.signal.aborted) return
         if (!Array.isArray(result.experiences) || !Array.isArray(result.introductions)) throw new Error('Unavailable')
         setData(result); setStatus('ready')
+        onEditorialReady?.([...result.experiences.slice(0,3),...result.introductions.slice(0,2)].map(item=>item.video_url))
       })
       .catch(() => { if (!controller.signal.aborted) setStatus('error') })
     return () => controller.abort()
-  }, [revision])
+  }, [revision,onEditorialReady])
   if (!data && !localPreview) return null
   const content = data || { flyer: null, experiences: [], introductions: [] }
   return <>
