@@ -13,6 +13,7 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
   const [blocked,setBlocked]=useState(false)
   const [failed,setFailed]=useState(false)
   const [loaded,setLoaded]=useState(false)
+  const [requested,setRequested]=useState(false)
   useEffect(()=>{
     const query=window.matchMedia('(prefers-reduced-motion: reduce)')
     const sync=()=>setReduced(query.matches)
@@ -21,10 +22,13 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
     query.addEventListener('change',sync)
     document.addEventListener('visibilitychange',page)
     const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
-      setVisible(entries[0].isIntersecting && entries[0].intersectionRatio>=.5)
+      const entry=entries[0]
+      const active=entry.isIntersecting && entry.intersectionRatio>=.5
+      setVisible(active)
+      if(active)setRequested(true)
     },{threshold:[0,.5]})
     if(frame.current)observer?.observe(frame.current)
-    if(!observer)setVisible(true)
+    if(!observer){setVisible(true);setRequested(true)}
     return ()=>{observer?.disconnect();query.removeEventListener('change',sync);document.removeEventListener('visibilitychange',page)}
   },[])
   useEffect(()=>{
@@ -43,12 +47,12 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
     let current=true
     video.play()?.catch(()=>{if(current)setBlocked(true)})
     return ()=>{current=false}
-  },[visible,pageVisible,suspended,intent,reduced,blocked,failed,loaded])
+  },[visible,pageVisible,suspended,intent,reduced,blocked,failed,loaded,requested])
   function toggle(){
     const video=player.current
-    if(!video||failed)return
+    if(!video||failed||suspended)return
     if(!video.paused){setIntent(false);video.pause()}
-    else{setIntent(true);setBlocked(false);video.play()?.catch(()=>setBlocked(true))}
+    else{setIntent(true);setRequested(true);setBlocked(false);if(video.getAttribute('src'))video.play()?.catch(()=>setBlocked(true))}
   }
   function toggleSound(){
     const video=player.current
@@ -59,9 +63,9 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
   const shape=ratio&&ratio<.85?'portrait':ratio&&ratio<=1.2?'square':'landscape'
   return <div className={'promo-showcase promo-showcase--'+shape}>
     <div ref={frame} className="promo-showcase-frame" style={{aspectRatio:ratio||16/9}}>
-      <video ref={player} src={visible||loaded||intent===true?src:undefined} poster={poster} muted={muted} loop playsInline preload="metadata"
+      <video ref={player} src={requested||intent===true?src:undefined} poster={poster} muted={muted} loop playsInline preload="metadata"
         aria-label={title} onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)setRatio(v.videoWidth/v.videoHeight);setLoaded(true)}}
-        onPlay={()=>{setPlaying(true);setBlocked(false)}} onPause={()=>setPlaying(false)} onError={()=>setFailed(true)}/>
+        onPlay={()=>{setPlaying(true);setBlocked(false)}} onPause={()=>setPlaying(false)} onError={()=>{if(player.current?.getAttribute('src'))setFailed(true)}}/>
       <button className="promo-showcase-surface" type="button" onClick={toggle} disabled={failed} aria-label={(playing?'Pause ':'Play ')+title}/>
       <div className="promo-showcase-overlay"><h3>{title}</h3></div>
       <div className="promo-showcase-actions">
