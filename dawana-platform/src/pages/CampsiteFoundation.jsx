@@ -1,3 +1,5 @@
+import CampCountdown,{useCampClock} from '../components/dic/CampCountdown'
+import './CampCommandCentre.css'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getOperationsData } from '../services/operationsApi'
@@ -34,8 +36,8 @@ const metricDefinitions = [
 
 export function CampsiteMetrics({ metrics, definitions }) {
   return <><section className="ops-metric-grid campsite-metrics" aria-label="Campsite readiness metrics">
-    {metricDefinitions.map(([key,label,note]) => <article className="ops-metric-card" key={key} title={definitions?.[key]}>
-      <div className="ops-metric-copy"><span>{label}</span><strong>{campsiteMetricValue(metrics?.[key])}</strong><small>{note}</small></div>
+    {metricDefinitions.map(([key,label,note]) => <article className="ops-metric-card" data-metric={key} key={key} title={definitions?.[key]}>
+      <div className="ops-metric-copy"><span>{label}</span><strong className={metrics?.[key] == null ? 'ops-metric-unavailable' : undefined}>{campsiteMetricValue(metrics?.[key])}</strong><small>{note}</small></div>
     </article>)}
   </section><HelpDetails><p>ID cards and house assignments do not confirm that someone has arrived at camp.</p>
     <dl className="ops-metric-definitions">{metricDefinitions.map(([key,label]) => <div key={key}><dt>{label}</dt><dd>{definitions?.[key] || 'Definition unavailable; refresh the overview.'}</dd></div>)}</dl>
@@ -61,8 +63,11 @@ export default function CampsiteFoundation({ user }) {
   const loading = path && state.path !== path
   const error = pathError || (state.path === path && state.error)
   const data = !loading && !error ? state.data : null
-  return <>
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Campsite operations</h1><p>Your camp information at a glance.</p></div></div>
+  const clock = useCampClock(data?.edition)
+  const phase = clock?.stage || 'unknown'
+  const guidance = {before:"Registration, verification and camper readiness",arrival:"Check-in, identification and house allocation",during:"Programme, announcements and house competition",final:"Final-day feedback, departures and reporting",after:"Review the edition’s records and reports"}[phase]
+  return <div className="camp-command-centre" data-phase={phase}>
+    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div></div>
     {error ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button ops-button-secondary" onClick={() => { setState({ data: null, error: '', path: '' }); setRefresh(value => value+1) }}>Retry overview</button>{edition && <button className="ops-button ops-button-secondary" onClick={() => setParams({})}>Use current edition</button>}</section>
       : loading || !data ? <section className="ops-panel" aria-busy="true" role="status">Loading authorised campsite information…</section>
         : <>
@@ -72,22 +77,22 @@ export default function CampsiteFoundation({ user }) {
           </select></label>
           {!data.edition ? <section className="ops-panel"><h2>No camp edition configured</h2><p>An authorised administrator must configure the camp before operational metrics are available.</p></section>
             : <><p className="campsite-context">Showing <strong>{data.edition.name}</strong>.</p>
-              <CampsiteMetrics metrics={data.metrics} definitions={data.definitions} />
+              <CampCountdown edition={data.edition} staff compact /><h2 className="command-section-title">Registration &amp; readiness</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} />
               <p className="ops-small-note">Other pages have their own camp filters or default camp selection.</p></>}
         </>}
-    <section className="ops-panel"><h2>Quick links</h2><div className="campsite-module-grid">
-      {user.permissions.classes && <Link to={`/dic/operations/classes${data?.edition ? '?edition=' + encodeURIComponent(data.edition.id) : ''}`}><strong>Classes</strong><span>Manage academic classes and camper assignments.</span></Link>}
-      {user.permissions.announcements && <Link to={`/dic/operations/announcements${data?.edition ? '?edition=' + encodeURIComponent(data.edition.id) : ''}`}><strong>Announcements</strong><span>Review drafts, visibility windows and publication.</span></Link>}
-        {user.permissions.export_reports && <Link to="/dic/operations/reporting-hub"><strong>Comprehensive reporting</strong><span>Permission-scoped analytics, CSV and printable reports.</span></Link>}
-      <Link to="/dic/operations/check-in"><strong>Camp Check-in</strong><span>Find participants and record physical arrival.</span></Link>
-      {user.permissions.scores && <Link to="/dic/operations/scoring"><strong>House scoring</strong><span>Combined leaderboard and scoring history.</span></Link>}
-      <Link to="/dic/operations/participants"><strong>Participants</strong><span>Find registrations and participant details.</span></Link>
-      <Link to="/dic/operations/houses"><strong>House allocation</strong><span>See house assignments.</span></Link>
-      {user.permissions.ids && <Link to="/dic/operations/participant-ids"><strong>Participant IDs</strong><span>Check ID status and view cards.</span></Link>}
-      {user.permissions.manage_ids && <Link to="/dic/operations/id-printing"><strong>ID Card Printing</strong><span>Download cards and review print history.</span></Link>}
+    <section className="ops-panel command-shortcuts"><h2>Operations shortcuts</h2><div className="campsite-module-grid">
+      {user.permissions.classes && <Link to={`/dic/operations/classes${data?.edition ? '?edition=' + encodeURIComponent(data.edition.id) : ''}`}><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4zm3 3v7l6 3 6-3v-7"/></svg><strong>Classes</strong><span>Manage academic classes and camper assignments.</span></Link>}
+      {user.permissions.announcements && <Link to={`/dic/operations/announcements${data?.edition ? '?edition=' + encodeURIComponent(data.edition.id) : ''}`}><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10v4h4l11 5V5L7 10H3zm4 4 2 6"/></svg><strong>Announcements</strong><span>Review drafts, visibility windows and publication.</span></Link>}
+        {user.permissions.export_reports && <Link to="/dic/operations/reporting-hub"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20V4h16v16H4zm4-4v-4m4 4V8m4 8v-6"/></svg><strong>Comprehensive reporting</strong><span>Permission-scoped analytics, CSV and printable reports.</span></Link>}
+      <Link to="/dic/operations/check-in"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4m4-4 3 3 5-6"/></svg><strong>Camp Check-in</strong><span>Find participants and record physical arrival.</span></Link>
+      {user.permissions.scores && <Link to="/dic/operations/scoring"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 4h8v7a4 4 0 0 1-8 0V4zm0 2H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v5m-4 0h8"/></svg><strong>House scoring</strong><span>Combined leaderboard and scoring history.</span></Link>}
+      <Link to="/dic/operations/participants"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 21v-3a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v3m6-11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8 4a4 4 0 0 1 4 4v3"/></svg><strong>Participants</strong><span>Find registrations and participant details.</span></Link>
+      <Link to="/dic/operations/houses"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10l9-7 9 7v10h-7v-7h-4v7H3z"/></svg><strong>House allocation</strong><span>See house assignments.</span></Link>
+      {user.permissions.ids && <Link to="/dic/operations/participant-ids"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM7 10h4m-4 4h4m4-4h3m-3 4h3"/></svg><strong>Participant IDs</strong><span>Check ID status and view cards.</span></Link>}
+      {user.permissions.manage_ids && <Link to="/dic/operations/id-printing"><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8V3h12v5M6 16H3V8h18v8h-3M6 13h12v8H6z"/></svg><strong>ID Card Printing</strong><span>Download cards and review print history.</span></Link>}
     </div></section>
       {Object.values(campsiteModules).some(module=>!module.implemented&&(!module.permission||user.permissions[module.permission]))&&<details className="ops-panel ops-upcoming"><summary>Planned camp tools</summary><p>These tools are planned and are not yet available.</p><div className="campsite-module-grid">
         {Object.entries(campsiteModules).filter(([, module]) => !module.implemented&&(!module.permission || user.permissions[module.permission])).map(([key,module]) => <Link to={`/dic/operations/${key}`} key={key}><strong>{module.title}</strong><span>{module.summary}</span><small>Planned</small></Link>)}
       </div></details>}
-  </>
+  </div>
 }
