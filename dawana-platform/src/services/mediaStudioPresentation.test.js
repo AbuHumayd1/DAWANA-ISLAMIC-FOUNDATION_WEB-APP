@@ -591,3 +591,19 @@ test('public hosted video cards show one centered accessible play icon and a hum
   assert.match(archive,/'Video lecture'/)
   assert.match(css,/published-studio-video-cover\{\s*position:absolute;inset:0;display:grid;place-items:center;padding:0;gap:0/)
 })
+
+test('homepage journal mixed video orientations form a three-card collage without changing shared rails', () => {
+  const archive = read('../components/media/PublishedStudioArchive.jsx')
+  const css = read('../components/media/PublishedStudioArchive.css').split('/* Homepage journal: natural card heights')[1]
+  assert.match(archive, /video\.videoWidth \/ video\.videoHeight < \.85/)
+  assert.match(archive, /preload=\{destination === 'foundation_home' \? 'metadata' : 'none'\}/)
+  assert.match(css, /\.published-studio-archive--foundation_home/)
+  assert.match(css, /align-self:flex-start/)
+  assert.match(css, /\.promo-showcase--portrait/)
+  assert.match(css, /video\[data-orientation=portrait\]/)
+  assert.match(css, /:nth-child\(3\):last-child/)
+  assert.match(css, /grid-row:1 \/ span 2/)
+  assert.match(css, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
+  assert.match(archive, /<MediaGlide className="published-studio-grid"/)
+  assert.match(archive, /<video controls/)
+})
