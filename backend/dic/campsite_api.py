@@ -57,7 +57,7 @@ class CampsiteOverviewView(OperationsBaseView):
         edition = _edition_from_request(request)
         editions = list(CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year'))
         return Response(dict(
-            edition=dict(id=edition.pk, name=edition.name, year=edition.year) if edition else None,
+            edition=dict(id=edition.pk, name=edition.name, year=edition.year, camp_start_date=edition.camp_start_date.isoformat(), camp_end_date=edition.camp_end_date.isoformat()) if edition else None,
             editions=editions, metrics=campsite_metrics(edition) if edition else None,
             definitions=dict(
                 registered_participants='Distinct participants with active registration items in this edition; trashed, archived, expired and cancelled bookings are excluded.',
