@@ -34,3 +34,18 @@ test('editorial campaign uses shared tokens, preserves media modules and reuses 
  assert.match(css,/background:var\(--brand-solid\);color:var\(--on-brand\);border:1px solid var\(--gold\)/)
  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i)
 })
+
+test('campaign polish distinguishes the edition and theme, and preserves both registration entry points',()=>{
+ const dic=read('../pages/DIC.jsx')
+ const card=read('../components/dic/DICCampInfo.jsx')
+ const css=read('../pages/DICCampaign.css')
+ assert.match(dic,/30TH EDITION · 2026/)
+ assert.doesNotMatch(dic,/>DARUL ISLAM CAMP · 2026</)
+ assert.match(css,/h2\.dic-theme\{font-family:Georgia,serif/)
+ assert.match(css,/dic-theme-orbit\{[^}]*border:1px solid var\(--gold\);border-radius:50% \/ 40%/)
+ assert.match(css,/dic-hero::before,[^\n]*dic-hero::after\{display:none\}/)
+ assert.match(card,/className="button dic-brief-register" onClick=\{onRegister\} disabled=\{!canRegister\}/)
+ assert.match(css,/\.dic-brief-register\{background:transparent;color:var\(--heading\)/)
+ assert.match(card,/onClick=\{onRetry\}/)
+ assert.match(dic,/onClick=\{onRegister\} disabled=\{!canRegister\}/)
+})
