@@ -84,8 +84,8 @@ export default function HouseScoring({ user, mode = 'house' }) {
   const [display,setDisplay]=useState(false)
   const [displayError,setDisplayError]=useState('')
   const displayRef=useRef(null)
-  useEffect(()=>{if(!display)return;const timer=setInterval(()=>{if(!document.hidden)setRefresh(v=>v+1)},30000);const exit=e=>{if(e.key==='Escape')setDisplay(false)};document.addEventListener('keydown',exit);return()=>{clearInterval(timer);document.removeEventListener('keydown',exit)}},[display])
-  useEffect(()=>{if(display)displayRef.current?.focus()},[display])
+  useEffect(()=>{if(!display)return;const timer=setInterval(()=>{if(!document.hidden)setRefresh(v=>v+1)},30000);const exit=e=>{if(e.key==='Escape'){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});setDisplay(false)}else if(e.key==='Tab'){const buttons=displayRef.current?.querySelectorAll('button');if(!buttons?.length)return;const first=buttons[0],last=buttons[buttons.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===displayRef.current)){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}};document.addEventListener('keydown',exit);return()=>{clearInterval(timer);document.removeEventListener('keydown',exit)}},[display])
+  useEffect(()=>{if(display){const trigger=document.activeElement;displayRef.current?.focus();return()=>trigger?.focus()}},[display])
   async function fullscreen(){try{if(document.fullscreenElement){await document.exitFullscreen()}else if(displayRef.current?.requestFullscreen){await displayRef.current.requestFullscreen()}else setDisplayError('Fullscreen is not supported on this browser. Use the presentation view.')}catch{setDisplayError('Fullscreen unavailable on this device.')}}
   const [notice, setNotice] = useState({ path: '', message: '' }), [correction, setCorrection] = useState(null)
   const posting = useRef(false), currentPath = useRef('')
