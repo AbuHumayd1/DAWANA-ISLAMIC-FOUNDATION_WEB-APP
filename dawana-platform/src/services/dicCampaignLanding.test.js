@@ -20,3 +20,17 @@ test('compact registration card retains authoritative dates, fee table, registra
  assert.match(card,/dic\/register\/payment-return/)
  assert.match(card,/dic\/participant/)
 })
+
+test('editorial campaign uses shared tokens, preserves media modules and reuses registration handler',()=>{
+ const dic=read('../pages/DIC.jsx')
+ const css=read('../pages/DICCampaign.css')
+ assert.match(dic, /<h1 className="dic-event-title">\{options\?\.name/)
+ assert.match(dic, /<h2 className="dic-theme">\{theme\}/)
+ assert.match(dic, /onClick=\{onRegister\} disabled=\{!canRegister\}/)
+ assert.match(dic, /<DICInfoPanel options=\{options\}/)
+ assert.match(dic, /<DICEditorial onEditorialReady=\{setPromoUrls\}/)
+ assert.match(dic, /<CampShowcase \/>/)
+ assert.match(dic, /<PhotoMosaic destination="dic_memories"/)
+ assert.match(css,/background:var\(--brand-solid\);color:var\(--on-brand\);border:1px solid var\(--gold\)/)
+ assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i)
+})

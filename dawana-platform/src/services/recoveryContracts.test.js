@@ -46,7 +46,7 @@ test('public camp details use API fees/theme without opening closed registration
   const html = render(Info, { options, optionsState: 'ready' })
   for (const text of ['Approved category', '4,000', '5,000', 'Early Bird', 'Regular']) assert.ok(html.includes(text))
   const landing = render(Landing, { options, optionsState: 'ready' })
-  assert.match(landing, /<h1 class="dic-theme">Approved theme<\/h1>/)
+  assert.match(landing, /<h2 class="dic-theme">Approved theme<\/h2>/)
   assert.match(html, /disabled=""/)
   const noCategories = render(Info, { options: { ...options, registration_is_open: true, categories: [] }, optionsState: 'ready' })
   assert.doesNotMatch(noCategories, /Approved category|4,000|5,000|<table/)
