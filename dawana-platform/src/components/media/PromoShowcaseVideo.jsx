@@ -24,6 +24,7 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
       setVisible(entries[0].isIntersecting && entries[0].intersectionRatio>=.5)
     },{threshold:[0,.5]})
     if(frame.current)observer?.observe(frame.current)
+    if(!observer)setVisible(true)
     return ()=>{observer?.disconnect();query.removeEventListener('change',sync);document.removeEventListener('visibilitychange',page)}
   },[])
   useEffect(()=>{
@@ -38,9 +39,10 @@ export default function PromoShowcaseVideo({src, poster, title, description, sus
     const video=player.current
     if(!video)return
     if(!visible||!pageVisible||suspended||intent===false||(reduced&&intent!==true)||failed){video.pause();return}
-    if(blocked)return
-    video.play()?.catch(()=>setBlocked(true))
-    return ()=>video.pause()
+    if(blocked||!video.getAttribute('src'))return
+    let current=true
+    video.play()?.catch(()=>{if(current)setBlocked(true)})
+    return ()=>{current=false}
   },[visible,pageVisible,suspended,intent,reduced,blocked,failed,loaded])
   function toggle(){
     const video=player.current
