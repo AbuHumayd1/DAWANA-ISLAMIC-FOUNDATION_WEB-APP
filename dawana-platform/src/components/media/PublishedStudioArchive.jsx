@@ -4,6 +4,7 @@ import { hostedVideoThumbnail } from '../../services/hostedVideoThumbnail'
 import { Container } from '../layout/SiteChrome'
 import './PublishedStudioArchive.css'
 import MediaGlide from './MediaGlide'
+import PromoShowcaseVideo from './PromoShowcaseVideo'
 
 function HostedVideoCover({item, active, onPlay, embed}) {
   const [failed, setFailed] = useState(false)
@@ -96,7 +97,7 @@ export default function PublishedStudioArchive({ destination = 'foundation_archi
       {destination === 'foundation_home' && <a className="published-studio-heading-link" href="/media">Explore the library <span aria-hidden="true">↗</span></a>}
     </div>
     {canBrowseAlbums && <nav className="published-studio-albums" aria-label="Browse photo albums"><button type="button" aria-pressed={!activeAlbum} onClick={() => setActiveAlbum('')}>All publications</button>{albums.map(album => <button type="button" key={album} aria-pressed={activeAlbum === album} onClick={() => setActiveAlbum(album)}>{album}</button>)}</nav>}
-    <MediaGlide className="published-studio-grid" count={visibleItems.length} label="Publications" auto={isHighlight && !openStory && !activeEmbed}>{visibleItems.map((item, i) => <article key={item.url + i} className={`published-studio-card${destination === 'foundation_home' && i === 0 ? ' published-studio-card--lead' : ''}`}>
+    <MediaGlide className="published-studio-grid" count={visibleItems.length} label="Publications" auto={isHighlight && !openStory && !activeEmbed && !visibleItems.some(item=>item.source_kind==='promotions')}>{visibleItems.map((item, i) => isHighlight && item.source_kind==='promotions' && item.playback_url?.startsWith('/api/v1/dic/') ? <article key={item.url+i} className="published-studio-card published-studio-promo"><PromoShowcaseVideo src={backendUrl(item.playback_url)} poster={item.poster_url?.startsWith('/api/v1/dic/')?backendUrl(item.poster_url):undefined} title={item.title} description={item.description} suspended={!!openStory||!!activeEmbed}/></article> : <article key={item.url + i} className={`published-studio-card${destination === 'foundation_home' && i === 0 ? ' published-studio-card--lead' : ''}`}>
       {item.playback_url?.startsWith('/api/v1/dic/') ? <div className="published-studio-visual published-studio-video"><video controls preload="none" playsInline src={backendUrl(item.playback_url)} poster={item.poster_url?.startsWith('/api/v1/dic/') ? backendUrl(item.poster_url) : undefined} aria-label={item.title} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div> : item.source_kind === 'hosted' && approvedVideoLink(item.embed_url) ? <HostedVideoCover item={item} embed={approvedVideoLink(item.embed_url)} active={activeEmbed === item.url} onPlay={() => setActiveEmbed(item.url)} /> : ['photos', 'flyers', 'promotions', 'activities', 'videos', 'appearances'].includes(item.source_kind) && <div className="published-studio-visual published-studio-visual--original-ratio">
         {item.source_kind === 'promotions' ? <span aria-hidden="true">▶</span> :
           <img loading="lazy" src={backendUrl(item.url)} alt={item.title} />}
