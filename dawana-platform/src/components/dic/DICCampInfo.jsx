@@ -22,7 +22,7 @@ export default function DICCampInfo({ options, optionsState, onRegister, onRetry
       <div><dt>Fees</dt><dd>By category</dd></div>
     </dl>
     {optionsState === 'ready' && options?.categories?.length > 0 && <details className="dic-public-fees"><summary>View category fees</summary><div className="dic-fees-scroll"><table><caption>Configured fees — your final quote is confirmed by the server</caption><thead><tr><th scope="col">Category</th><th scope="col">Early Bird</th><th scope="col">Regular</th></tr></thead><tbody>{options.categories.map(category => <tr key={category.id}><th scope="row">{category.name}</th><td>{feeLabel(category.early_bird_fee_ngn)}</td><td>{feeLabel(category.regular_fee_ngn)}</td></tr>)}</tbody></table></div><p>Early Bird eligibility follows the approved deadline and server quote. Displaying fees does not open registration.</p></details>}
-    <div className="dic-brief-actions">{optionsState === 'error' ? <button className="button" onClick={onRetry} type="button">Reload camp details</button> : <button className="button" onClick={onRegister} disabled={!canRegister} type="button">Register for DIC <span aria-hidden="true">↗</span></button>}
+    <div className="dic-brief-actions">{optionsState === 'error' ? <button className="button" onClick={onRetry} type="button">Reload camp details</button> : <button className="button dic-brief-register" onClick={onRegister} disabled={!canRegister} type="button">Register for DIC <span aria-hidden="true">↗</span></button>}
       {options?.venue_directions_url && <a href={options.venue_directions_url} target="_blank" rel="noopener noreferrer">Get directions ↗</a>}
     </div>
     {!canRegister&&<p className="dic-brief-note" role="status">{status}</p>}
