@@ -204,7 +204,7 @@ function DICLanding({ options, optionsState, onRegister, onRetry }) {
   const canRegister = optionsState === 'ready' && options?.registration_is_open && !!options.categories?.length
   const theme = options?.general_information?.theme || 'The Outliers'
   return <div className="dic-page dic-campaign"><section className="dic-hero"><Container><div className="dic-hero-grid"><div className="dic-hero-copy">
-      <span className="eyebrow">DARUL ISLAM CAMP · 2026</span>
+      <span className="eyebrow">30TH EDITION · 2026</span>
       <h1 className="dic-event-title">{options?.name || 'Darul Islam Camp 2026'}</h1>
       <p className="dic-hero-lead">Islamic learning. Reflection. Community.</p>
       <div className="dic-theme-panel">
