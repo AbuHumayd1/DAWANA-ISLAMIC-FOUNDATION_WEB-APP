@@ -126,7 +126,7 @@ test('private media previews reuse staff-protected backend routes, never raw R2 
 
 test('public album navigation is derived only from published destination feed', () => {
   const gallery = read('../components/media/PublishedStudioArchive.jsx')
-  assert.match(gallery, /items\.filter\(item => item\.source_kind === 'photos' && item\.album\)/)
+  assert.match(gallery, /uniqueItems\.filter\(item => item\.source_kind === 'photos' && item\.album\)/)
   assert.match(gallery, /aria-label="Browse photo albums"/)
   assert.match(gallery, /aria-pressed=\{activeAlbum === album\}/)
   assert.match(gallery, /visibleItems\.map/)
