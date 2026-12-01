@@ -452,7 +452,7 @@ test('DIC media highlights stay compact with one or several published stories, w
   assert.match(css, /\.published-studio-archive--dic_landing \.published-studio-grid\{\s*display:flex;[\s\S]*?scroll-snap-type:x mandatory;/)
   assert.match(css, /\.published-studio-archive--dic_landing \.published-studio-card>\.published-studio-visual--original-ratio\{/)
   assert.match(css, /object-fit:contain !important;/)
-  assert.match(gallery, /destination === 'dic_landing' \? 'DIC media highlights'/)
+  assert.match(gallery, /destination === 'dic_landing' \? 'Camp media highlights'/)
 })
 
 test('carousel lets staff upload new images without using existing assets first', () => {
