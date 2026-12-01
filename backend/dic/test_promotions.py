@@ -125,6 +125,11 @@ class MP4ValidationTests(SimpleTestCase):
         self.assertIn('-protocol_whitelist', run.call_args.args[0])
         self.assertIn('-enable_drefs', run.call_args.args[0])
         run.return_value.stdout = b'{"streams":[{"codec_type":"video","codec_name":"h264"}],"format":{"duration":"181"}}'
+        validate_mp4(upload)  # Longer videos are now allowed.
+        run.return_value.stdout = b'{"streams":[{"codec_type":"video","codec_name":"hevc"}],"format":{"duration":"181"}}'
+        with self.assertRaises(ValidationError):
+            validate_mp4(upload)
+        run.return_value.stdout = b'{"streams":[{"codec_type":"video","codec_name":"h264"}],"format":{"duration":"0"}}'
         with self.assertRaises(ValidationError):
             validate_mp4(upload)
         with self.assertRaises(ValidationError):
