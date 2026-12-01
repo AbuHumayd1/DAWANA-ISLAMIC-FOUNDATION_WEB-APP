@@ -10,6 +10,7 @@ export default function MediaGlide({children, count, label, className='', auto=t
   const [visible,setVisible]=useState(false)
   const [reduced,setReduced]=useState(false)
   const [overflow,setOverflow]=useState(false)
+  const [position,setPosition]=useState(0)
   useEffect(()=>{
     const query=window.matchMedia('(prefers-reduced-motion: reduce)')
     const sync=()=>setReduced(query.matches)
@@ -19,15 +20,16 @@ export default function MediaGlide({children, count, label, className='', auto=t
   useEffect(()=>{
     if (!region.current || !track.current) return
     const node=track.current
-    const measure=()=>setOverflow(node.scrollWidth>node.clientWidth+2)
+    const measure=()=>{setOverflow(node.scrollWidth>node.clientWidth+2);const first=node.children[0],second=node.children[1];const step=first&&second?Math.abs(second.offsetLeft-first.offsetLeft):0;setPosition(step?Math.min(count-1,Math.round(node.scrollLeft/step)):0)}
     measure()
+    node.addEventListener('scroll',measure,{passive:true})
     const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure)
     resize?.observe(node)
     Array.from(node.children).forEach(child=>resize?.observe(child))
     const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>setVisible(entries[0].isIntersecting),{threshold:.25})
     if(!observer)setVisible(true)
     observer?.observe(region.current)
-    return ()=>{resize?.disconnect();observer?.disconnect()}
+    return ()=>{resize?.disconnect();observer?.disconnect();node.removeEventListener('scroll',measure)}
   },[count])
   function move(direction, automatic=false) {
     const node=track.current
@@ -55,5 +57,6 @@ export default function MediaGlide({children, count, label, className='', auto=t
       <button type="button" onClick={()=>move(1)} aria-label={'Next '+label}>›</button>
     </div></div>}
     <div ref={track} className={'media-glide-track '+className} tabIndex={overflow?0:undefined} aria-label={label+' slides'} onKeyDown={e=>{if(e.target!==e.currentTarget)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}}}>{children}</div>
+    {count>1&&overflow&&<div className="media-glide-indicator" aria-hidden="true"><span style={{width:Math.max(12,100/count)+'%',left:Math.min(100-Math.max(12,100/count),position*100/count)+'%'}}/></div>}
   </div>
 }
