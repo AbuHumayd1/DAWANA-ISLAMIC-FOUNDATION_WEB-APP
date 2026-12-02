@@ -1,4 +1,3 @@
-import CampCountdown from './CampCountdown'
 import CamperDay from './CamperDay'
 import CamperApprovedActivities from './CamperApprovedActivities'
 import CamperResources from './CamperResources'
@@ -57,7 +56,7 @@ export function ExperienceContent({ tab, participant: p, order, data, error, onN
   if (view === 'announcements') return <><div className="cp-section-heading"><span className="cp-kicker">IN THE KNOW</span><h1>Camp announcements</h1></div><CampUpdates key={p.registration_item_id} item={p.registration_item_id} /></>
   if (view === 'explore') return <CamperExplore participant={p} camp={camp} onNavigate={onNavigate} Icon={PortalIcon} />
   if (view === 'arena') return <CamperArena participant={p} data={data} scoreState={scoreState} onRefresh={onRefresh} onPage={onPage} Arena={HouseArena} Contributions={ContributionList} Icon={PortalIcon} />
-  return <><CampCountdown edition={camp} compact /><CamperHome key={p.registration_item_id} participant={p} data={data} scoreState={!tutor && scoreState} onNavigate={onNavigate} Icon={PortalIcon} Arena={HouseArena} /></>
+  return <CamperHome camp={camp} key={p.registration_item_id} participant={p} data={data} scoreState={!tutor && scoreState} onNavigate={onNavigate} Icon={PortalIcon} Arena={HouseArena} />
 }
 
 export default function CamperExperience({ orders, selection, onSelect, busy, onOpenID, onLogout, onRefreshBookings, loggingOut, expiresAt, accountSettings }) {
