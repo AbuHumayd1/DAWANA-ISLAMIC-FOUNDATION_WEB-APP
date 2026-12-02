@@ -1,10 +1,11 @@
 """Read-only campsite foundation. No attendance, ledger, scoring or feedback writes."""
 from django.utils import timezone
 from django.db.models import Q
+from django.db import connection
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
-from .models import CampEdition, CampEnrollment, RegistrationOrderItem, HouseAllocation, DigitalIDIssue
+from .models import CampEdition, CampEnrollment, RegistrationOrderItem, HouseAllocation, DigitalIDIssue, CampCheckIn
 from .registration_scope import operational_eligibility as eligibility
 from .registration_scope import active_orders
 
@@ -44,7 +45,14 @@ def campsite_metrics(edition):
         enrollment__participant_id__in=eligible, revoked_at__isnull=True,
         expires_at__gt=timezone.now(), verification_digest__isnull=False).exclude(
             Q(verification_secret='') | Q(verification_digest='')).values('enrollment_id').distinct().count()
-    return dict(registered_participants=len(seen), eligible_participants=len(eligible),
+    # Arrival records are distinct from daily attendance; scope to active registrations.
+    arrived = None
+    if CampCheckIn._meta.db_table in connection.introspection.table_names():
+        arrived = set(CampCheckIn.objects.filter(edition=edition, participant_id__in=seen)
+                      .values_list('participant_id', flat=True))
+    return dict(checked_in=len(arrived) if arrived is not None else None,
+        eligible_not_arrived=len(eligible-arrived) if arrived is not None else None,
+        registered_participants=len(seen), eligible_participants=len(eligible),
         awaiting_payment_verification=len(awaiting_payment),
         complimentary_tutors=len(tutors),
         assigned_participants=len((seen-tutors) & allocated), awaiting_house_assignment=len(eligible-allocated-tutors),
@@ -67,4 +75,6 @@ class CampsiteOverviewView(OperationsBaseView):
                 awaiting_house_assignment='Eligible participants without an active allocation record in this edition.',
                 active_ids='Eligible participants with an unrevoked, unexpired QR credential. Does not establish attendance.',
                 requiring_attention='Ineligible participants requiring review beyond pending registration/payment state, among active registrations.',
-                attendance='Unavailable: campsite check-in and attendance are not implemented in Phase 2.1.')))
+                checked_in='Distinct active registrants with an initial physical arrival record.',
+                eligible_not_arrived='Eligible active registrants without an initial arrival record.',
+                attendance='Daily attendance is separate from initial check-in and is not measured here.')))
