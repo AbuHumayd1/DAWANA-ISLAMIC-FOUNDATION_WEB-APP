@@ -1,4 +1,5 @@
 import test from 'node:test'
+import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import {campClock,campMidnight} from './campClock.js'
 const edition={camp_start_date:'2026-12-23',camp_end_date:'2027-01-01'}
@@ -13,4 +14,17 @@ test('missing, invalid and reversed dates never invent an edition',()=>{
  assert.equal(campClock(null),null)
  assert.equal(campClock({camp_start_date:'2026-02-30',camp_end_date:'2026-03-01'}),null)
  assert.equal(campClock({camp_start_date:'2027-01-01',camp_end_date:'2026-12-23'}),null)
+})
+
+test('countdown keeps readable text and aligned numerals without repeating landing page dates',()=>{
+ const css=fs.readFileSync(new URL('../components/dic/CampCountdown.css',import.meta.url),'utf8')
+ const component=fs.readFileSync(new URL('../components/dic/CampCountdown.jsx',import.meta.url),'utf8')
+ const landing=fs.readFileSync(new URL('../pages/DIC.jsx',import.meta.url),'utf8')
+ assert.match(css,/font-variant-numeric:lining-nums tabular-nums/)
+ assert.match(css,/\.dic-page\.dic-campaign \.dic-hero \.camp-countdown > p\{color:var\(--on-brand\)/)
+ assert.match(component,/showDates=true/)
+ assert.match(component,/showDates && <p className="camp-countdown-date"/)
+ assert.match(landing,/<CampCountdown edition=\{options\} compact showDates=\{false\} \/>/)
+ assert.match(component,/Knowledge, faith and community await\./)
+ assert.match(component,/midnight West Africa Time/)
 })
