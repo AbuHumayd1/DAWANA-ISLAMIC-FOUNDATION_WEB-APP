@@ -1,0 +1,19 @@
+.cp-route .cp-welcome:has(.cw-welcome-clock){grid-template-columns:minmax(0,1fr) minmax(0,300px);gap:10px 26px}
+.cp-route .cp-welcome .cw-welcome-clock{position:relative;z-index:1;min-width:0;display:flex;flex-direction:column;gap:8px;padding:10px 0 10px 22px;border-inline-start:1px solid #ffffff30;color:#fff;align-self:center}
+.cp-route .cp-welcome .cw-clock-caption{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px}
+.cp-route .cp-welcome .cw-welcome-clock .cw-clock-label{color:#f6d48a;font-size:.78rem;font-weight:600;letter-spacing:.015em}
+.cp-route .cp-welcome .cw-welcome-clock .cw-clock-date{color:#e3eee5;font-size:.68rem}
+.cp-route .cp-welcome .cw-clock-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.cp-route .cp-welcome .cw-clock-unit{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+.cp-route .cp-welcome .cw-clock-unit+.cw-clock-unit{border-inline-start:1px solid #ffffff26}
+.cp-route .cp-welcome .cw-welcome-clock .cw-clock-unit strong,.cp-route .cp-welcome .cw-welcome-clock .cw-clock-progress{color:#fff;font-size:clamp(1.15rem,2.2vw,1.65rem);line-height:1.15;font-variant-numeric:lining-nums tabular-nums;letter-spacing:-.025em;font-weight:650}
+.cp-route .cp-welcome .cw-welcome-clock .cw-clock-unit small{color:#e3eee5;font-size:.62rem;line-height:1.3}
+.cp-route .cp-welcome .cw-welcome-clock progress{width:100%;height:5px;accent-color:#f6d48a}
+.cp-route .cp-welcome:has(.cw-welcome-clock) .cp-hero-status{margin-top:3px}
+@media(max-width:699px){
+ .cp-route .cp-welcome:has(.cw-welcome-clock){grid-template-columns:minmax(0,1fr);gap:10px;padding:19px 18px 15px}
+ .cp-route .cp-welcome .cw-welcome-clock{border-inline-start:0;border-top:1px solid #ffffff26;padding:10px 0 0;gap:6px}
+ .cp-route .cp-welcome .cw-clock-values{max-width:340px;width:100%}
+ .cp-route .cp-welcome .cw-welcome-clock .cw-clock-unit strong{font-size:1.25rem}
+ .cp-route .cp-welcome:has(.cw-welcome-clock) .cp-hero-status{margin-top:0}
+}
