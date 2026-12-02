@@ -61,3 +61,24 @@
 @media(max-width:760px){.dic-showcase .showcase-activity>div{padding:.65rem}.dic-showcase .showcase-activity small{font-size:.67rem}}
 
 .showcase-rail-controls .showcase-motion{width:auto;height:auto;min-height:36px;padding:4px 8px;border:0;border-radius:6px;background:transparent;font-size:.72rem;font-weight:650;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+
+/* Lecturer flyers retain their original artwork; equal-size slides move as a single native rail. */
+.dic-showcase .showcase-native{max-width:100%;margin:12px auto 0}
+.dic-showcase .showcase-native .media-glide .showcase-lecturer-track{gap:18px!important;padding:4px 1px 8px;align-items:stretch}
+.dic-showcase .showcase-native .media-glide .showcase-lecturer-track>*{flex-basis:calc((100% - 36px)/3)!important;max-width:310px;scroll-snap-align:center}
+.dic-showcase .showcase-native .showcase-lecturer-slide{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-sizing:border-box}
+.dic-showcase .showcase-native .showcase-flyer{aspect-ratio:3/4;background:var(--panel);width:100%;height:auto}
+.dic-showcase .showcase-native .showcase-flyer img{object-fit:contain}
+.dic-showcase .showcase-native .showcase-rail-hint{font-size:.72rem;margin:8px 0 0}
+.dic-showcase .media-glide .media-glide-controls{justify-content:center;margin:10px 0 4px}
+.dic-showcase .media-glide .media-glide-controls>span{display:inline-block;color:var(--text-muted);font-size:.75rem}
+.dic-showcase .media-glide .media-glide-indicator{max-width:100px;margin-inline:auto}
+.dic-showcase .showcase-activity{height:100%;box-shadow:none}
+@media(max-width:760px){
+ .dic-showcase .showcase-native .media-glide .showcase-lecturer-track{gap:12px!important}
+ .dic-showcase .showcase-native .media-glide .showcase-lecturer-track>*{flex-basis:76%!important;max-width:280px}
+ .dic-showcase .media-glide .showcase-activity-grid>*{flex-basis:82%!important}
+ .dic-showcase .showcase-native .media-glide .showcase-lecturer-track>*:only-child{flex-basis:min(100%,280px)!important;margin-inline:auto}
+ .dic-page.dic-campaign .dic-showcase section{padding-block:26px}
+}
+@media(prefers-reduced-motion:reduce){.dic-showcase .media-glide-track{scroll-behavior:auto!important}}
