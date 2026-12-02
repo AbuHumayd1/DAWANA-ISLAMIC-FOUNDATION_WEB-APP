@@ -14,3 +14,15 @@
 @media(max-width:340px){.media-glide-controls{flex-wrap:wrap}.media-glide-controls>div{margin-left:auto}}
 
 .media-glide-indicator{display:none;position:relative;width:62px;height:3px;background:var(--line,#d4dfd6);border-radius:4px;margin:0 auto 4px;overflow:hidden}.media-glide-indicator span{position:absolute;height:100%;border-radius:4px;background:var(--heading,#24543c);transition:left .2s ease}@media(max-width:760px){.dic-page .media-glide-indicator{display:block}}@media(prefers-reduced-motion:reduce){.media-glide-indicator span{transition:none}}
+
+/* Stable native track geometry; scrolling never changes card widths or replaces slide identities. */
+.media-glide .media-glide-track{position:relative;scrollbar-width:none;touch-action:pan-x pan-y;overflow-anchor:none}
+.media-glide .media-glide-track::-webkit-scrollbar{display:none}
+.media-glide .media-glide-controls{margin:10px 0 6px;justify-content:center;gap:14px}
+.media-glide .media-glide-controls>div{align-items:center;gap:8px}
+.media-glide .media-glide-controls button:not(.media-glide-motion){min-width:44px;min-height:44px;line-height:1}
+.media-glide .media-glide-controls .media-glide-motion{min-height:44px;white-space:nowrap}
+.media-glide-status{font-variant-numeric:tabular-nums;color:var(--text-muted)}
+.media-glide-loop-slide{display:flex;flex-direction:column;min-width:0}
+.media-glide-loop-slide>*{width:100%;box-sizing:border-box;flex:1 0 auto}
+.media-glide--centered .media-glide-track>*{scroll-snap-align:center}
