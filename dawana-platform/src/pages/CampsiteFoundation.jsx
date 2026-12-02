@@ -33,7 +33,7 @@ const metricDefinitions = [
   ['requiring_attention', 'Needs attention', 'Staff review required'],
   ['checked_in', 'Initial check-ins', 'Physical arrival recorded'],
   ['eligible_not_arrived', 'Eligible campers yet to arrive', 'Verified eligibility without arrival record'],
-  ['attendance', 'Campsite attendance', 'Not yet available'],
+  ['attendance', 'Campsite attendance', 'Daily attendance is not measured here'],
 ]
 
 export function CampsiteMetrics({ metrics, definitions, phase }) {
