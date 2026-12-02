@@ -1,4 +1,5 @@
 """Database-free boundary tests. No fixture users, model writes or DB setup."""
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import patch
 from django.contrib.auth.models import AnonymousUser
@@ -26,7 +27,8 @@ class CampsiteFoundationTests(SimpleTestCase):
                 select.assert_not_called()
 
     def test_selected_edition_is_passed_to_summary_and_sensitive_values_are_absent(self):
-        edition = SimpleNamespace(pk=2026,name='Synthetic Edition',year=2026)
+        edition = SimpleNamespace(pk=2026,name='Synthetic Edition',year=2026,
+            camp_start_date=date(2026,12,23),camp_end_date=date(2027,1,1))
         summary = dict(registered_participants=0,attendance=None)
         with patch('dic.campsite_api._edition_from_request',return_value=edition) as select, \
              patch('dic.campsite_api.CampEdition.objects') as editions, \
@@ -36,7 +38,8 @@ class CampsiteFoundationTests(SimpleTestCase):
         self.assertEqual(response.status_code,200)
         self.assertEqual(select.call_args.args[0].query_params['edition'],'2026')
         metrics.assert_called_once_with(edition)
-        self.assertEqual(response.data['edition']['id'],2026)
+        self.assertEqual(response.data['edition'],dict(id=2026,name='Synthetic Edition',year=2026,
+            camp_start_date='2026-12-23',camp_end_date='2027-01-01'))
         self.assertEqual(response['Cache-Control'],'no-store')
         for private in ('verification_secret','verification_digest','phone','email','address'):
             self.assertNotIn(private,str(response.data))

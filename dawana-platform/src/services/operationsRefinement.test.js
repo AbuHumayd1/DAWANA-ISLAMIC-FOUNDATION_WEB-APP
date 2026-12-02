@@ -53,7 +53,7 @@ test('overview keeps exact metric definitions available while showing short card
   for (const definition of Object.values(definitions)) assert.ok(markup.includes(definition))
   assert.match(markup, /<strong>0<\/strong>/)
   assert.match(markup, /<strong>12<\/strong>/)
-  assert.match(markup, /<strong>Unavailable<\/strong>/)
+  assert.match(markup, /data-metric="attendance"[^>]*><div class="ops-metric-copy"><span>Campsite attendance<\/span><strong class="ops-metric-unavailable">Unavailable<\/strong>/)
   assert.match(markup, /<details class="ops-help"><summary>About these figures/)
   assert.doesNotMatch(markup, /<details[^>]* open/)
   assert.match(markup, /do not confirm that someone has arrived/)

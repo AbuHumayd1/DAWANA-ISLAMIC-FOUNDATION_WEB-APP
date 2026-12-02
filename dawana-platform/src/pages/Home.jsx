@@ -1,3 +1,6 @@
+import {useEffect,useState} from 'react'
+import CampCountdown from '../components/dic/CampCountdown'
+import {getRegistrationOptions} from '../services/dicApi'
 import PhotoMosaic from '../components/media/PhotoMosaic'
 import PublishedCarousels from '../components/media/PublishedCarousels'
 import { Link } from 'react-router-dom'
@@ -22,6 +25,8 @@ function SectionHeading({ eyebrow, title, children }) {
 function Arrow() { return <span aria-hidden="true" className="arrow">↗</span> }
 
 function Home() {
+  const [camp,setCamp]=useState(null)
+  useEffect(()=>{let live=true;getRegistrationOptions().then(value=>{if(live)setCamp(value)}).catch(()=>{});return()=>{live=false}},[])
   return <div className="home-page">
     <section className="hero"><div className="hero-pattern" /><Container className="hero-grid"><div className="hero-copy"><div className="identity-chip"><span />Da&apos;wãnã Islamic Foundation <b>•</b> <strong>EST. 1994</strong></div><h1>Knowledge.<br /><em>Faith.</em> Service.<br />Community.</h1><p>Dedicated to authentic Islamic knowledge, Da&apos;wah, spiritual development (Tarbiyah), youth development and community wellbeing.</p><div className="hero-actions"><Link className="button" to="/programs">Explore Our Programs <Arrow /></Link><Link className="button button-outline" to="/#who-we-are">Learn About Da&apos;wãnã <Arrow /></Link></div><div className="hero-meta"><div><span>Established</span><strong>1994 in Nigeria</strong></div><div><span>Origin</span><strong>The Islamic Front</strong></div><div><span>Core Mandate</span><strong>Knowledge &amp; Service</strong></div></div></div><div className="hero-art"><div className="watchword-panel"><div className="panel-top"><span>✦ Foundation watchword</span><b>EST. 1994</b></div><div className="watchword-core"><div className="arabic" lang="ar" dir="rtl">رِضْوَانُ اللهِ أَكْبَرُ</div><p>&quot;Allah&apos;s Pleasure is the greatest&quot;</p></div><div className="panel-bottom"><span>✧</span><div><small>Islamic foundation mandate</small><strong>Grounded in Qur&apos;an, Sunnah &amp; community upliftment</strong></div></div></div></div></Container></section>
 
@@ -35,6 +40,7 @@ function Home() {
 
     <section className="dic-band" id="dic"><Container><div><span className="eyebrow gold-eyebrow">Flagship initiative</span><h2>Darul Islam Camp (DIC)</h2><p>An initiative of Da&apos;wãnã Islamic Foundation focused on Islamic learning, spiritual development and community building.</p></div><Link className="button button-gold" to="/dic">Explore DIC <Arrow /></Link></Container></section>
 
+    {camp?.camp_start_date && <div className="home-camp-countdown"><Container><CampCountdown edition={camp} compact /></Container></div>}
     <section className="section events-section" id="events"><Container><SectionHeading eyebrow="Time-specific gatherings" title="Events &amp; Gatherings"><Link className="button button-small" to="/events">View Events <Arrow /></Link></SectionHeading><div className="event-empty"><div><div className="tag-row"><span className="tag-gold">Recurring Da&apos;wah Activity</span></div><h3>Monthly Da&apos;wah Seminar</h3><p>A recurring Foundation activity. Confirmed dates and venues will be shared on the Events page when available.</p></div></div></Container></section>
 
     <section className="section media-section" id="media"><Container><SectionHeading eyebrow="Knowledge library" title="Learn. Listen. Watch."><Link className="button button-small" to="/media">Explore Media <Arrow /></Link></SectionHeading><p className="home-media-note">Watch approved video lectures and listen to published recordings in the Foundation Media Library.</p></Container></section>

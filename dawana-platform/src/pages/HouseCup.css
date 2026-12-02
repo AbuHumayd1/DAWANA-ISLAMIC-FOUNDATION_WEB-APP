@@ -1,0 +1,13 @@
+.ops-app .house-cup{padding:20px;border:1px solid var(--line);background:var(--panel);border-radius:16px;margin-block:16px;color:var(--heading)}
+.ops-app .house-cup-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.ops-app .house-cup-heading span{font-size:.7rem;letter-spacing:.12em;color:var(--text-muted)}
+.ops-app .house-cup-heading h2{margin:6px 0;font-family:var(--premium-heading-serif,Georgia,serif);font-size:1.4rem}
+.ops-app .house-cup-podium{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0;align-items:stretch}
+.ops-app .house-cup-place{flex:1 1 100px;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:15px 10px;border-radius:12px;background:var(--panel-green);color:var(--heading);text-align:center;overflow-wrap:anywhere}
+.ops-app .house-cup-place--1{background:var(--brand-deep);color:var(--on-brand);border:1px solid var(--gold)}
+.ops-app .house-cup-place b{font-size:clamp(1.5rem,4vw,2.3rem);font-variant-numeric:tabular-nums}
+.ops-app .house-cup p{font-size:.78rem;color:var(--text-muted);margin:0}
+.ops-app .house-cup-display{position:fixed;inset:0;z-index:10000;overflow:auto;padding:clamp(18px,4vw,64px);background:var(--page);color:var(--heading)}
+.ops-app .house-cup-display-controls{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+.ops-app .house-cup-display h1{font-family:var(--premium-heading-serif,Georgia,serif);font-size:clamp(1.8rem,4vw,3.5rem);text-align:center;margin:20px 0}
+.ops-app .house-cup-display .score-leaderboard{font-size:clamp(1rem,2vw,1.5rem)}
