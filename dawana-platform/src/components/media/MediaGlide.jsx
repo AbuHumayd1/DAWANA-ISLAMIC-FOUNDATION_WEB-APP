@@ -65,7 +65,8 @@ export default function MediaGlide({children, count, label, className='', auto=t
     const timer=window.setInterval(()=>move(1,true),6500)
     return ()=>window.clearInterval(timer)
   },[auto,visible,overflow,paused,hovered,focused,reduced,count,wrap,centered])
-  const stopInteraction=()=>{interacting.current=false;scheduleFinish()}
+  const stopInteraction=()=>{if(interacting.current){interacting.current=false;scheduleFinish()}}
+  useEffect(()=>{window.addEventListener('pointerup',stopInteraction);window.addEventListener('pointercancel',stopInteraction);return()=>{window.removeEventListener('pointerup',stopInteraction);window.removeEventListener('pointercancel',stopInteraction)}},[count,wrap,centered])
   return <div ref={region} className={'media-glide'+(centered?' media-glide--centered':'')+(wrap?' media-glide--loop':'')} role="region" aria-roledescription="carousel" aria-label={label}
     onPointerEnter={e=>{if(e.pointerType==='mouse')setHovered(true)}} onPointerLeave={e=>{if(e.pointerType==='mouse')setHovered(false);stopInteraction()}}
     onPointerDown={e=>{if(track.current?.contains(e.target)){setPaused(true);interacting.current=true;busy.current=false}}} onPointerUp={stopInteraction} onPointerCancel={stopInteraction}
