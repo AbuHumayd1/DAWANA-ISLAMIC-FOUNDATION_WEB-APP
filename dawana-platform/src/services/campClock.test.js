@@ -34,7 +34,7 @@ test('public landing countdown spans the hero grid outside both content columns'
  const css=fs.readFileSync(new URL('../pages/DICCampaign.css',import.meta.url),'utf8')
  assert.match(landing,/<DICInfoPanel[^>]*\/>\s*<\/div>\s*\{optionsState === 'ready' && <CampCountdown edition=\{options\} compact showDates=\{false\} \/>\}/)
  assert.match(css,/\.dic-hero-grid > \.camp-countdown\{grid-column:1\/-1;display:grid;/)
- assert.match(css,/background:#e5efe6/)
+ assert.match(css,/\.dic-hero-grid > \.camp-countdown\{[^}]*background:var\(--panel-green\);border:1px solid var\(--line\)/)
  assert.match(css,/\.dic-hero-actions \.dic-campaign-details-link\{background:transparent;border:1px solid var\(--line\)/)
  assert.match(css,/\.dic-hero-grid > \.camp-countdown\{grid-template-columns:minmax\(0,1fr\);text-align:center/)
 })
