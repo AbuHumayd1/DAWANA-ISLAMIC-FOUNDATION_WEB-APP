@@ -2,13 +2,14 @@ import { Link } from 'react-router-dom'
 import { campDate } from '../../services/dicPresentation'
 import { ClassAssignmentCard } from './PortalPhase3'
 import EarnPoints from './EarnPoints'
+import { digitalIDState } from '../../services/premiumPortal'
 
 export function CamperProfile({ participant: p, order, ID, Icon, onOpenID, busy }) {
   const tutor = p.registration_basis === 'tutor'
   return <>
     <section className="cw-profile-pass"><div className="cw-pass-top"><span className="cp-kicker">MY CAMPER WORLD</span><Icon name="id" /></div><div className="cw-profile-person"><span className="cp-avatar" aria-hidden="true">{p.name?.slice(0, 1)}</span><div><h1>{p.name}</h1><p>{p.category}</p></div></div><div className="cw-pass-bottom"><span>{p.participant_number || 'Participant number pending'}</span><span>DIC 2026</span></div></section>
     <div className="cw-profile-grid"><section className="cw-info-card cp-tone-mint"><Icon name="arena" /><span className="cp-kicker">{tutor ? 'Your role' : 'Your community'}</span><h2>{tutor ? 'Camp tutor' : p.house_assignment?.name || 'Awaiting house allocation'}</h2>{tutor && <p>Complimentary DIC tutor: no payment required</p>}</section><ClassAssignmentCard participant={p} /></div>
-    <section className="cw-booking-summary"><div className="cp-card-title"><h2>Ready for camp</h2><Icon name="day" /></div><dl className="cw-status-chips"><div><dt>Registration</dt><dd>{order.status}</dd></div><div><dt>Payment</dt><dd>{order.payment_status}</dd></div><div><dt>Camp check-in</dt><dd>{p.checked_in === true ? 'Checked in' : p.checked_in === false ? 'Not checked in' : 'Status unavailable'}</dd></div></dl></section>
+    <section className="cw-booking-summary"><div className="cp-card-title"><h2>Ready for camp</h2><Icon name="day" /></div><dl className="cw-status-chips"><div><dt>Registration</dt><dd>{order.status}</dd></div><div><dt>Payment</dt><dd>{order.payment_status}</dd></div><div><dt>Eligibility</dt><dd>{p.eligibility?.eligible === true ? 'Verified' : p.eligibility?.eligible === false ? 'Staff review required' : 'Status unavailable'}</dd></div>{!tutor && <div><dt>House</dt><dd>{p.house_assignment?.name || 'Awaiting house allocation'}</dd></div>}<div><dt>Digital ID</dt><dd>{digitalIDState(p).available ? 'Ready' : 'Awaiting active ID'}</dd></div><div><dt>Camp check-in</dt><dd>{p.checked_in === true ? 'Checked in' : p.checked_in === false ? 'Not checked in' : 'Status unavailable'}</dd></div></dl></section>
     <ID participant={p} onOpenID={onOpenID} busy={busy} />
   </>
 }
