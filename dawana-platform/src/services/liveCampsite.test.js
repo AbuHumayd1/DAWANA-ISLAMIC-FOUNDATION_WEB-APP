@@ -27,3 +27,16 @@ test('command centre prioritises existing metrics and distinguishes arrival from
  assert.match(dashboard,/60000/)
  assert.match(dashboard,/phase=\{phase\}/)
 })
+
+test('camper countdown is integrated into welcome rather than a second full-width banner',()=>{
+ const home=source('../components/dic/CamperHome.jsx')
+ const experience=source('../components/dic/CamperExperience.jsx')
+ const css=source('../components/dic/CamperWelcomeClock.css')
+ assert.match(home,/useCampClock\(camp\)/)
+ assert.match(home,/className="cp-welcome".*<CamperWelcomeClock camp=\{camp\}/s)
+ assert.match(experience,/<CamperHome camp=\{camp\}/)
+ assert.doesNotMatch(experience,/<CampCountdown/)
+ assert.match(css,/font-variant-numeric:lining-nums tabular-nums/)
+ assert.match(css,/@media\(max-width:699px\)/)
+ assert.match(home,/clock.stage === 'after'/)
+})
