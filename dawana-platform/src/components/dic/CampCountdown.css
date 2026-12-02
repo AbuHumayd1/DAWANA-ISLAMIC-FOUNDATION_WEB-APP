@@ -3,14 +3,18 @@
 .camp-countdown h2{font:400 clamp(1.3rem,3vw,1.9rem)/1.2 var(--premium-heading-serif,Georgia,serif);color:var(--on-brand);margin:9px 0 14px}
 .camp-countdown .camp-countdown-digits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:14px auto;max-width:460px}
 .camp-countdown-digits>div+div{border-inline-start:1px solid color-mix(in srgb,var(--on-brand) 24%,transparent)}
-.camp-countdown-digits strong{display:block;font:400 clamp(1.55rem,5vw,2.65rem)/1.1 var(--premium-heading-serif,Georgia,serif);font-variant-numeric:tabular-nums;color:var(--on-brand)}
+.camp-countdown-digits strong{display:block;font:600 clamp(1.65rem,7.2vw,3.15rem)/1.12 var(--font-body,system-ui,sans-serif);font-variant-numeric:lining-nums tabular-nums;letter-spacing:-.04em;color:var(--on-brand)}
 .camp-countdown-digits span{display:block;margin-top:6px;font-size:.62rem;text-transform:uppercase;letter-spacing:.035em;color:var(--gold-light)}
-.camp-countdown p{color:var(--on-brand);font-size:.8rem;line-height:1.55;margin:8px 0}
-.camp-countdown small{display:block;font-size:.65rem;color:var(--on-brand);opacity:.85}
+.camp-countdown.camp-countdown > p{color:var(--on-brand);font-size:.8rem;line-height:1.55;margin:8px 0}
+.camp-countdown.camp-countdown > small{display:block;font-size:.65rem;color:var(--on-brand);opacity:.85}
 .camp-countdown progress{width:100%;max-width:420px;height:8px;accent-color:var(--gold)}
-.camp-countdown--compact{padding:14px 12px}
+.camp-countdown--compact{padding:18px 12px}
+.camp-countdown.camp-countdown > .camp-countdown-date{color:var(--on-brand);font-size:.78rem;font-weight:500;opacity:1}
+.dic-page.dic-campaign .dic-hero .camp-countdown > p{color:var(--on-brand);font-size:.8rem;line-height:1.55;margin:8px 0}
+.cp-route[data-theme="dark"] .camp-countdown,.cp-route [data-theme="dark"] .camp-countdown{background:var(--panel);color:var(--text-main)}
+.cp-route[data-theme="dark"] .camp-countdown :is(h2,strong,p,small),.cp-route [data-theme="dark"] .camp-countdown :is(h2,strong,p,small){color:var(--text-main)}
 .dic-campaign .camp-countdown{margin-top:18px}
 .home-page .home-camp-countdown{padding-block:20px;background:var(--page)}
 .ops-app .camp-countdown{margin-block:12px 20px}
 .cp-route .camp-countdown{margin-bottom:14px}
-@media(max-width:360px){.camp-countdown-digits span{font-size:.57rem;letter-spacing:0}}
+@media(max-width:360px){.camp-countdown-digits span{font-size:.57rem;letter-spacing:0}.camp-countdown-digits strong{font-size:clamp(1.4rem,7.2vw,1.85rem)}}
