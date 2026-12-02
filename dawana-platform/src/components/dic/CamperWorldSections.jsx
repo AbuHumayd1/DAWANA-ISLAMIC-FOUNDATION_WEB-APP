@@ -2,13 +2,14 @@ import { Link } from 'react-router-dom'
 import { campDate } from '../../services/dicPresentation'
 import { ClassAssignmentCard } from './PortalPhase3'
 import EarnPoints from './EarnPoints'
+import { digitalIDState } from '../../services/premiumPortal'
 
 export function CamperProfile({ participant: p, order, ID, Icon, onOpenID, busy }) {
   const tutor = p.registration_basis === 'tutor'
   return <>
     <section className="cw-profile-pass"><div className="cw-pass-top"><span className="cp-kicker">MY CAMPER WORLD</span><Icon name="id" /></div><div className="cw-profile-person"><span className="cp-avatar" aria-hidden="true">{p.name?.slice(0, 1)}</span><div><h1>{p.name}</h1><p>{p.category}</p></div></div><div className="cw-pass-bottom"><span>{p.participant_number || 'Participant number pending'}</span><span>DIC 2026</span></div></section>
     <div className="cw-profile-grid"><section className="cw-info-card cp-tone-mint"><Icon name="arena" /><span className="cp-kicker">{tutor ? 'Your role' : 'Your community'}</span><h2>{tutor ? 'Camp tutor' : p.house_assignment?.name || 'Awaiting house allocation'}</h2>{tutor && <p>Complimentary DIC tutor: no payment required</p>}</section><ClassAssignmentCard participant={p} /></div>
-    <section className="cw-booking-summary"><div className="cp-card-title"><h2>Ready for camp</h2><Icon name="day" /></div><dl className="cw-status-chips"><div><dt>Registration</dt><dd>{order.status}</dd></div><div><dt>Payment</dt><dd>{order.payment_status}</dd></div><div><dt>Camp check-in</dt><dd>{p.checked_in === true ? 'Checked in' : p.checked_in === false ? 'Not checked in' : 'Status unavailable'}</dd></div></dl></section>
+    <section className="cw-booking-summary"><div className="cp-card-title"><h2>Ready for camp</h2><Icon name="day" /></div><dl className="cw-status-chips"><div><dt>Registration</dt><dd>{order.status}</dd></div><div><dt>Payment</dt><dd>{order.payment_status}</dd></div><div><dt>Eligibility</dt><dd>{p.eligibility?.eligible === true ? 'Verified' : p.eligibility?.eligible === false ? 'Staff review required' : 'Status unavailable'}</dd></div>{!tutor && <div><dt>House</dt><dd>{p.house_assignment?.name || 'Awaiting house allocation'}</dd></div>}<div><dt>Digital ID</dt><dd>{digitalIDState(p).available ? 'Ready' : 'Awaiting active ID'}</dd></div><div><dt>Camp check-in</dt><dd>{p.checked_in === true ? 'Checked in' : p.checked_in === false ? 'Not checked in' : 'Status unavailable'}</dd></div></dl></section>
     <ID participant={p} onOpenID={onOpenID} busy={busy} />
   </>
 }
@@ -31,7 +32,7 @@ export function CamperArena({ participant: p, data, scoreState, onRefresh, onPag
   return <>
     <section className="cw-arena-banner"><div><span className="cp-kicker">THE HOUSE CHAMPIONSHIP</span><h1>One camp.<br />A shared spirit.</h1><p>Every verified contribution counts.</p></div><span className="cw-trophy" aria-hidden="true"><Icon name="trophy" /></span></section>
     {scoreState}
-    <section className="cw-championship"><div className="cp-card-title"><div><span className="cp-kicker">TOGETHER, WE RISE</span><h2>House championship</h2></div><button className="cp-text-button" onClick={onRefresh}>Refresh standings</button></div><Arena data={data} house={house} /></section>
+    <section className="cw-championship"><div className="cp-card-title"><div><span className="cp-kicker">TOGETHER, WE RISE</span><h2>House championship</h2><p className="cp-section-note">Standings refresh automatically every 30 seconds.</p></div><button className="cp-text-button" onClick={onRefresh}>Refresh standings</button></div><Arena data={data} house={house} /></section>
     <div className="cw-arena-personal"><section className="cw-info-card cp-tone-lavender"><Icon name="arena" /><span className="cp-kicker">Your house</span><h2>{house || 'Awaiting assignment'}</h2></section><section className="cw-info-card cp-tone-mint"><Icon name="points" /><span className="cp-kicker">Verified individual points</span><strong className="cw-own-points">{data?.ready ? data.total : '—'}</strong><button className="cp-text-button" onClick={onRefresh}>Refresh points</button></section></div>
     <EarnPoints catalogue={data?.earn_points} />
     <section className="cw-contribution-section"><div className="cp-card-title"><h2>Contribution history</h2><Icon name="points" /></div>{data?.ready && <Contributions rows={data.history} />}{data?.count > data?.page_size && <div className="cp-pagination"><button disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>Previous awards</button><span>{data.page} / {Math.ceil(data.count / data.page_size)}</span><button disabled={data.page * data.page_size >= data.count} onClick={() => onPage(data.page + 1)}>Next awards</button></div>}</section>

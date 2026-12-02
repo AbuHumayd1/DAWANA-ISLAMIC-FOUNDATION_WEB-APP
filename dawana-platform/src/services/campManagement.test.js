@@ -120,8 +120,9 @@ test('direct URL guards are independent of sidebar visibility and public return 
   for (const route of ['timetables', 'check-in', 'registrations', 'assisted-registration', 'participant-ids', 'finance', 'welfare', 'feedback']) assert.ok(source.includes(`path="${route}"`))
   assert.match(source, /<Link className="ops-website-link" to="\/">Main website<\/Link>/)
   const overview = read('../pages/CampsiteFoundation.jsx')
-  assert.match(overview, /user\.permissions\.classes && <Link to=\{`\/dic\/operations\/classes/)
-  assert.match(overview, /user\.permissions\.announcements && <Link to=\{`\/dic\/operations\/announcements/)
+  assert.match(overview, /user\.permissions\.classes && <Link style=\{shortcut\('classes'\)\} to=\{scoped\('classes'\)\}/)
+  assert.match(overview, /user\.permissions\.announcements && <Link style=\{shortcut\('announcements'\)\} to=\{scoped\('announcements'\)\}/)
+  assert.match(overview, /const scoped = key => '\/dic\/operations\/' \+ key/)
   assert.match(overview, /encodeURIComponent\(data\.edition\.id\)/)
 })
 

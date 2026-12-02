@@ -5,13 +5,17 @@ export default function CampUpdates({ item, compact = false, onReadMore }) {
   const [state, setState] = useState({ key: null, data: null, error: '' }), [revision, setRevision] = useState(0)
   const key = item + ':' + revision
   useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) setRevision(value => value + 1) }, 30000)
+    return () => window.clearInterval(timer)
+  }, [])
+  useEffect(() => {
     const controller = new AbortController()
     participantRequest('/camp-updates/?item_id=' + encodeURIComponent(item), undefined, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setState({ key, data, error: '' }) })
-      .catch(error => { if (!controller.signal.aborted) setState({ key, data: null, error: error.message }) })
+      .then(data => { if (!controller.signal.aborted) setState({ key, item, data, error: '' }) })
+      .catch(error => { if (!controller.signal.aborted) setState({ key, item, data: null, error: error.message }) })
     return () => controller.abort()
   }, [item, key])
-  const data = state.key === key ? state.data : null, error = state.key === key ? state.error : ''
+  const data = state.item === item ? state.data : null, error = state.key === key ? state.error : ''
   return <section className="cp-card cp-announcements"><div className="cp-card-title"><div><span className="cp-kicker">GOOD TO KNOW</span><h2>Camp announcements</h2></div>{compact ? <button onClick={onReadMore}>Read more ↗</button> : <button onClick={() => setRevision(value => value + 1)}>Refresh announcements</button>}</div>
     {error && <p role="alert">{error}</p>}{!data && !error && <p role="status">Loading published announcements…</p>}
     {data && !data.announcements_ready && <p>Announcements are awaiting setup.</p>}

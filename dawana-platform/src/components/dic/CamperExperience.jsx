@@ -1,4 +1,3 @@
-import CampCountdown from './CampCountdown'
 import CamperDay from './CamperDay'
 import CamperApprovedActivities from './CamperApprovedActivities'
 import CamperResources from './CamperResources'
@@ -32,7 +31,7 @@ export function ContributionList({ rows = [] }) {
 export function HouseArena({ data, house, compact = false }) {
   if (!data?.standings_ready) return <div className="cp-empty"><strong>Standings are being prepared</strong><p>House totals will appear when scoring storage is available.</p></div>
   const rows = compact ? data.standings.slice(0, 3) : data.standings
-  return rows.length ? <ol className={`cp-arena cw-leaderboard ${compact ? 'cw-leaderboard-compact' : ''}`} aria-label="Overall house standings">{rows.map((row, index) => <li key={row.house_id} className={`cw-place-${row.rank <= 3 ? row.rank : 'other'} ${row.name === house ? 'cp-own-house' : ''}`}><span className="cw-medal" aria-label={`Position ${row.rank}`}><span className="cp-rank">{row.rank}</span></span><span className={`cw-house-emblem cw-house-tone-${index % 4}`} aria-hidden="true"><PortalIcon name="arena" /></span><div><strong>{row.name}</strong><small>{row.name === house ? 'Your house · ' : ''}{row.gender || 'Participant house'}</small></div><b>{row.net}<small>points</small></b></li>)}</ol> : <div className="cp-empty"><strong>The championship awaits</strong><p>No participant houses are configured for this edition yet.</p></div>
+  return rows.length ? <ol className={`cp-arena cw-leaderboard ${compact ? 'cw-leaderboard-compact' : ''}`} aria-label="Overall house standings">{rows.map((row, index) => <li key={row.house_id} className={`cw-place-${row.rank <= 3 ? row.rank : 'other'} ${row.name === house ? 'cp-own-house' : ''}`}><span className="cw-medal" aria-label={`Position ${row.rank}`}><span className="cp-rank">{row.rank}</span></span><span className={`cw-house-emblem cw-house-tone-${index % 4}`} aria-hidden="true"><PortalIcon name="arena" /></span><div><strong>{row.name}</strong><small>{row.name === house ? 'Your house · ' : ''}{row.gender || 'Participant house'}</small>{Number.isFinite(data.movement?.[row.house_id]) && data.movement[row.house_id] !== 0 && <small className="cw-rank-change" role="status">{data.movement[row.house_id] > 0 ? '↑ Up ' : '↓ Down '}{Math.abs(data.movement[row.house_id])} since last refresh</small>}</div><b>{row.net}<small>points</small></b></li>)}</ol> : <div className="cp-empty"><strong>The championship awaits</strong><p>No participant houses are configured for this edition yet.</p></div>
 }
 
 export function DigitalIDStatus({ participant, onOpenID, busy }) {
@@ -57,7 +56,7 @@ export function ExperienceContent({ tab, participant: p, order, data, error, onN
   if (view === 'announcements') return <><div className="cp-section-heading"><span className="cp-kicker">IN THE KNOW</span><h1>Camp announcements</h1></div><CampUpdates key={p.registration_item_id} item={p.registration_item_id} /></>
   if (view === 'explore') return <CamperExplore participant={p} camp={camp} onNavigate={onNavigate} Icon={PortalIcon} />
   if (view === 'arena') return <CamperArena participant={p} data={data} scoreState={scoreState} onRefresh={onRefresh} onPage={onPage} Arena={HouseArena} Contributions={ContributionList} Icon={PortalIcon} />
-  return <><CampCountdown edition={camp} compact /><CamperHome key={p.registration_item_id} participant={p} data={data} scoreState={!tutor && scoreState} onNavigate={onNavigate} Icon={PortalIcon} Arena={HouseArena} /></>
+  return <CamperHome camp={camp} key={p.registration_item_id} participant={p} data={data} scoreState={!tutor && scoreState} onNavigate={onNavigate} Icon={PortalIcon} Arena={HouseArena} />
 }
 
 export default function CamperExperience({ orders, selection, onSelect, busy, onOpenID, onLogout, onRefreshBookings, loggingOut, expiresAt, accountSettings }) {

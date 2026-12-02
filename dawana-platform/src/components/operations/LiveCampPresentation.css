@@ -1,0 +1,18 @@
+.ops-app .live-display-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin-block:12px 24px}
+.ops-app .live-display-toolbar button,.ops-app .live-display-toolbar select,.ops-app .live-display-notice button{background:var(--panel);color:var(--heading);border:1px solid var(--line);border-radius:8px;padding:9px 14px;min-height:44px;font:inherit}
+.ops-app .live-display-toolbar button[aria-pressed=true]{background:var(--brand-solid);color:var(--on-brand)}
+.ops-app .live-display-toolbar label{display:flex;align-items:center;gap:8px}
+.ops-app .live-display-review{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:20px;font-size:.85rem}
+.ops-app .live-display-review label{display:block;padding:8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.ops-app .live-display-review label span{display:block;white-space:pre-wrap}
+.ops-app .live-display-slide{max-width:1400px;margin:auto;min-height:40vh}
+.ops-app .live-display-programme{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px}
+.ops-app .live-display-programme section,.ops-app .live-display-notice{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:clamp(18px,3vw,40px);overflow-wrap:anywhere}
+.ops-app .live-display-programme h2,.ops-app .live-display-notice h2{font-size:clamp(1.5rem,3vw,3rem);color:var(--heading)}
+.ops-app .live-display-programme strong,.ops-app .live-display-notice p{font-size:clamp(1.2rem,2.3vw,2.4rem)}
+.ops-app .live-display-notice p{white-space:pre-wrap}
+.ops-app .live-display-programme article+article{border-top:1px solid var(--line);padding-top:16px}
+.ops-app .live-display-media{text-align:center}
+.ops-app .live-display-media :is(img,video){display:block;width:100%;max-height:65vh;object-fit:contain;margin:auto;background:var(--brand-deep);border-radius:12px}
+.ops-app .live-display-slide .camp-countdown{max-width:900px;margin:30px auto}
+.ops-app .live-display-slide .camp-countdown-digits strong{font-size:clamp(2rem,7vw,5rem)}

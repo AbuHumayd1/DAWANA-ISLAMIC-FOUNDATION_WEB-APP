@@ -398,3 +398,6 @@ urlpatterns += [
     path('studio/public-carousels/', PublicStudioCarouselsView.as_view(), name='studio-public-carousels'),
     path('studio/public-carousels/<uuid:carousel_id>/audio/', PublicStudioCarouselAudioView.as_view(), name='studio-public-carousel-audio'),
 ]
+
+from .live_display_api import LiveDisplayView
+urlpatterns += [path('operations/live-display/', LiveDisplayView.as_view(), name='operations-live-display')]
