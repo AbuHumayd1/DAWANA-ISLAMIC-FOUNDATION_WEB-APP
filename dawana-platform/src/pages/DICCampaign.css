@@ -83,3 +83,20 @@
  .dic-page.dic-campaign .dic-brief-actions .dic-brief-register{width:auto;min-width:0}
 }
 @media(max-width:360px){.dic-campaign .dic-theme-panel{border-radius:42% / 32%;padding-inline:20px}.dic-campaign .dic-theme-orbit{border-radius:42% / 32%}}
+
+/* Phase 2 visual polish: preserve the approved hero structure and card identity. */
+.dic-page.dic-campaign .dic-hero{padding-block:clamp(24px,3.2vw,42px) clamp(28px,3.6vw,48px)}
+.dic-page.dic-campaign .dic-hero-grid{align-items:start}
+.dic-page.dic-campaign .dic-campaign-details{align-self:start}
+.dic-page.dic-campaign .dic-hero .camp-countdown--compact{padding:14px 16px;margin-top:16px}
+.dic-page.dic-campaign .dic-hero .camp-countdown h2{font-size:clamp(1.2rem,2.2vw,1.55rem);margin:5px 0 8px}
+.dic-page.dic-campaign .dic-hero .camp-countdown-digits{margin:8px auto;max-width:420px}
+.dic-page.dic-campaign .dic-hero .camp-countdown-digits strong{font-size:clamp(1.55rem,4.8vw,2.55rem)}
+.dic-page.dic-campaign .dic-hero .camp-countdown-digits span{margin-top:4px}
+.dic-page.dic-campaign .dic-campaign-about{padding-block:clamp(42px,6vw,82px)}
+.dic-page.dic-campaign .dic-campaign-about-layout{gap:clamp(24px,4vw,60px)}
+@media(max-width:800px){
+ .dic-page.dic-campaign .dic-hero{padding-block:24px 30px}
+ .dic-page.dic-campaign .dic-campaign-about-layout{gap:18px}
+ .dic-page.dic-campaign .dic-campaign-about{padding-block:42px}
+}
