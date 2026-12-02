@@ -12,7 +12,7 @@ export default function LiveCampPresentation({ edition, standings }) {
   return <Presentation key={edition.id} edition={edition} standings={standings}/>
 }
 function Presentation({edition,standings}) {
-  const [feed,setFeed]=useState(null),[media,setMedia]=useState([]),[failure,setFailure]=useState(''),[slide,setSlide]=useState('standings'),[running,setRunning]=useState(false),[seconds,setSeconds]=useState(20),[approved,setApproved]=useState([]),[index,setIndex]=useState(0)
+  const [feed,setFeed]=useState(null),[media,setMedia]=useState([]),[failure,setFailure]=useState(''),[slide,setSlide]=useState('standings'),[running,setRunning]=useState(false),[seconds,setSeconds]=useState(20),[approved,setApproved]=useState([]),[index,setIndex]=useState(0),[review,setReview]=useState(false)
   useEffect(()=>{
     const controller=new AbortController()
     let pending=false
@@ -50,13 +50,13 @@ function Presentation({edition,standings}) {
   const signature=available.map(([key])=>key).join(',')
   const active=available.some(([key])=>key===slide)?slide:'standings'
   useEffect(()=>{
-    if(!running)return
+    if(!running||review)return
     const keys=signature.split(',')
     const timer=window.setInterval(()=>{
       if(!document.hidden){setSlide(value=>keys[(keys.indexOf(value)+1)%keys.length]);setIndex(value=>value+1)}
     },seconds*1000)
     return()=>window.clearInterval(timer)
-  },[running,seconds,signature])
+  },[running,seconds,signature,review])
   const shown=media[index%Math.max(1,media.length)]
   function choose(key){setSlide(key);setIndex(0)}
   return <div className="live-camp-presentation">
@@ -66,9 +66,9 @@ function Presentation({edition,standings}) {
       <label>Slide duration <select value={seconds} onChange={event=>setSeconds(Number(event.target.value))}>{[10,20,30,60].map(value=><option key={value} value={value}>{value} seconds</option>)}</select></label>
       {active==='media'&&media.length>1&&<button type="button" onClick={()=>setIndex(value=>value+1)}>Next media</button>}
     </div>
-    {feed?.announcements?.length>0&&<details className="live-display-review"><summary>Review announcements for shared screen ({announcements.length} selected)</summary><p>Only select general notices suitable for everyone in the room. Selection expires when this presentation closes; edited notices require approval again.</p>{feed.announcements.map(row=><label key={row.id}><input type="checkbox" checked={announcements.some(value=>value.id===row.id)} onChange={event=>setApproved(previous=>event.target.checked?[...previous.filter(value=>value.id!==row.id),row]:previous.filter(value=>value.id!==row.id))}/>{row.title}<span>{row.body}</span></label>)}</details>}
+    {feed?.announcements?.length>0&&<button type="button" className="ops-button ops-button-secondary" onClick={()=>{setRunning(false);setReview(value=>!value)}}>{review?"Close private review":"Review notices (disconnect projector first)"}</button>}{review&&<section className="live-display-review" aria-label="Private announcement selection"><p role="alert">Disconnect or blank the projector before reviewing notices.</p><p>Only select general notices suitable for everyone in the room. Selection expires when this presentation closes; edited notices require approval again.</p>{(feed?.announcements||[]).map(row=><label key={row.id}><input type="checkbox" checked={announcements.some(value=>value.id===row.id)} onChange={event=>setApproved(previous=>event.target.checked?[...previous.filter(value=>value.id!==row.id),row]:previous.filter(value=>value.id!==row.id))}/>{row.title}<span>{row.body}</span></label>)}</section>}
     {failure&&<p role="status">{failure}</p>}
-    <div className="live-display-slide" aria-label={choices.find(([key])=>key===active)?.[1]}>
+    <div hidden={review} className="live-display-slide" aria-label={choices.find(([key])=>key===active)?.[1]}>
       {active==='standings'&&standings}
       {active==='clock'&&(feed?.edition?<CampCountdown edition={feed.edition}/>:<p>Loading camp calendar…</p>)}
       {active==='programme'&&<div className="live-display-programme">{[['current','Happening now'],['upcoming','Up next']].map(([key,title])=><section key={key}><h2>{title}</h2>{feed.programme[key].length?feed.programme[key].map(row=><article key={row.id}><strong>{row.title}</strong><p>{row.time_label}{row.location?' · '+row.location:''}</p>{row.certainty!=='confirmed'&&<small>Schedule subject to change</small>}</article>):<p>No general activity scheduled.</p>}</section>)}</div>}
