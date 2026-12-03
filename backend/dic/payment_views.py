@@ -177,10 +177,20 @@ def _apply_verified_transaction(attempt_id, provider_data):
         attempt.provider_paid_at = provider_paid_at
         reference_matches = provider_data.get("reference") == attempt.reference
         amount = provider_data.get("amount")
+        requested_amount = provider_data.get("requested_amount")
+        # Paystack can add customer-borne fees to the requested checkout amount.
+        # Never accept a partial debit or an unexplained amount mismatch.
         amount_matches = (
-            isinstance(amount, int)
-            and not isinstance(amount, bool)
-            and amount == attempt.amount_kobo
+            type(amount) is int
+            and (
+                amount == attempt.amount_kobo
+                or (
+                    provider_status == "success"
+                    and attempt.amount_kobo < amount <= 9_223_372_036_854_775_807
+                    and type(requested_amount) is int
+                    and requested_amount == attempt.amount_kobo
+                )
+            )
         )
         attempt.provider_reported_amount_kobo = (
             amount
