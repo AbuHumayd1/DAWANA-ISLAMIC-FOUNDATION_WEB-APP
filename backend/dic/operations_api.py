@@ -950,6 +950,27 @@ class OperationsRegistrationRecheckView(OperationsBaseView):
             for _ in range(min(order.items.count(), 20)):
                 if process_authorized_housing([order]) != 'processed':
                     break
+        # An explicit staff recheck may prepare first IDs only when the same
+        # actor already holds the dedicated ID-management permission.
+        # Preserve existing, revoked and expired credentials; replacements
+        # remain a separate reviewed action.
+        from .participant_services import ensure_enrollment, id_command
+        from .registration_scope import operational_eligibility
+        from .models import DigitalIDIssue
+        from django.db import transaction
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        if (request.user.has_perm('dic.can_manage_dic_ids')
+                and not is_deleted(order) and order_has_verified_settlement(order)):
+            for item in order.items.order_by('pk')[:20]:
+                try:
+                    with transaction.atomic():
+                        enrollment = ensure_enrollment(item.pk)
+                        if (operational_eligibility(enrollment)['eligible']
+                                and not DigitalIDIssue.objects.filter(enrollment=enrollment).exists()):
+                            id_command(enrollment.pk, 'issue', actor=request.user,
+                                       reason='First issuance during authorised payment recovery.')
+                except (DjangoValidationError, ValidationError):
+                    continue
         return Response({'checked': True})
 
 

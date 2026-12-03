@@ -163,3 +163,7 @@
 @media(prefers-reduced-motion:reduce) {
  .cp-route .cp-auth .cp-account-login form fieldset > .button { transition:none; }
 }
+
+/* Operations ID controls retain their semantic primary treatment in every theme. */
+.portal-id-actions button.ops-button-primary { background: var(--brand-solid); color: var(--on-brand) !important; border-color: var(--brand-solid); }
+.portal-id-actions button.ops-button-primary:disabled { opacity: .65; }
