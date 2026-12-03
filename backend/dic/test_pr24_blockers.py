@@ -102,6 +102,21 @@ class CleanupAndInitiationTests(APITestCase):
             factory.return_value.verify_transaction.assert_called_once_with(attempt.reference)
             factory.return_value.initialize_transaction.assert_not_called()
 
+    def test_authorised_recheck_issues_first_id_only_once(self):
+        from .models import DigitalIDIssue
+        attempt = self.create_pending_attempt('synthetic-first-id-recovery')
+        data = self.provider_result(attempt.reference)
+        _apply_verified_transaction(attempt.pk, data)
+        self.manager()
+        with patch('dic.payments.PaystackClient') as factory:
+            factory.return_value.verify_transaction.return_value = data
+            for _ in range(2):
+                response = self.action('operations-registration-recheck-payment')
+                self.assertEqual(response.status_code, 200, response.data)
+        issues = DigitalIDIssue.objects.filter(enrollment__source_item__order=self.order)
+        self.assertEqual(issues.count(), self.order.items.count())
+        self.assertFalse(issues.exclude(version=1).exists())
+
     def test_partial_debit_and_unexplained_overcharge_are_rejected(self):
         attempt = self.create_pending_attempt('synthetic-amount-guard')
         for amount, requested in (
