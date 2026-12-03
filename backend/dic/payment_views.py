@@ -158,14 +158,45 @@ def _lock_order_attempt(attempt_id):
     return order, attempt
 
 
+def _record_fee_evidence(attempt, provider_data):
+    from .models import DICAdminAuditEvent
+    amount = provider_data.get('amount')
+    requested = provider_data.get('requested_amount')
+    if (type(amount) is int and type(requested) is int
+            and amount > requested == attempt.amount_kobo
+            and amount == attempt.provider_reported_amount_kobo
+            and provider_data.get('status') == 'success'
+            and provider_data.get('reference') == attempt.reference
+            and provider_data.get('currency') == attempt.currency == 'NGN'
+            and provider_data.get('domain') == attempt.provider_mode == settings.PAYSTACK_MODE
+            and type(provider_data.get('id')) is int
+            and str(provider_data['id']) == attempt.provider_transaction_id
+            and _provider_paid_at(provider_data.get('paid_at')) == attempt.provider_paid_at):
+        details = {'requested_amount': requested, 'charged_amount': amount,
+                   'transaction_id': attempt.provider_transaction_id}
+        if not DICAdminAuditEvent.objects.filter(action='paystack_fee_amount_verified',
+                target_type='PaymentAttempt', target_id=str(attempt.pk), details=details).exists():
+            DICAdminAuditEvent.objects.create(action='paystack_fee_amount_verified',
+                target_type='PaymentAttempt', target_id=str(attempt.pk), details=details)
+
+
 def _apply_verified_transaction(attempt_id, provider_data):
     with transaction.atomic():
         order, attempt = _lock_order_attempt(attempt_id)
 
-        if attempt.status in (
-            PaymentAttempt.Status.SUCCESSFUL,
-            PaymentAttempt.Status.DUPLICATE_SUCCESS,
-        ):
+        if attempt.status == PaymentAttempt.Status.SUCCESSFUL:
+            # Reverify historical fee-inclusive settlements without altering the
+            # settled amount or reopening checkout.
+            _record_fee_evidence(attempt, provider_data)
+            from .settlement_evidence import order_has_verified_settlement
+            from .registration_cleanup import is_deleted
+            if not is_deleted(order) and order_has_verified_settlement(order):
+                from .payment_followups import enqueue_housing
+                from .fulfillment import enqueue_verified
+                enqueue_housing(order)
+                enqueue_verified(order, attempt)
+            return attempt, order
+        if attempt.status == PaymentAttempt.Status.DUPLICATE_SUCCESS:
             return attempt, order
 
         from .registration_cleanup import is_deleted
@@ -387,6 +418,7 @@ def _apply_verified_transaction(attempt_id, provider_data):
             )
         )
         if attempt.status == PaymentAttempt.Status.SUCCESSFUL:
+            _record_fee_evidence(attempt, provider_data)
             # Persist the existing queue job with settlement. Allocation happens
             # later, outside payment locks; duplicate notifications cannot reset it.
             from .payment_followups import enqueue_housing
