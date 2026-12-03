@@ -30,7 +30,7 @@ export default function CategorySelection({ categories, value, onChange, earlyBi
 
   return <fieldset className="dic-category-selection" aria-describedby={hintId}>
     <legend>Registration category <span aria-hidden="true">*</span><span className="dic-category-sr-only"> (required)</span></legend>
-    <p id={hintId} className="dic-category-hint">Choose one category for this participant. The registration service confirms the final price at checkout.</p>
+    <p id={hintId} className="dic-category-hint">Choose the appropriate payment category for this participant. Adults may select either adult fee category, with or without an exact date of birth. The registration service confirms the final price at checkout.</p>
     <div className="dic-category-grid">
       {categories.map((category) => {
         const selected = String(value) === String(category.id)
