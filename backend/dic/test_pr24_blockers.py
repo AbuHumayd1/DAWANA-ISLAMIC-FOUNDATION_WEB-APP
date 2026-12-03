@@ -83,6 +83,25 @@ class CleanupAndInitiationTests(APITestCase):
         self.assertEqual(self.order.status, 'confirmed')
         self.assertEqual(attempt.provider_reported_amount_kobo, data['amount'])
 
+    def test_fee_evidence_survives_reverification_and_unlocks_settlement(self):
+        from .settlement_evidence import order_has_verified_settlement
+        attempt = self.create_pending_attempt('synthetic-fee-recovery')
+        data = self.provider_result(attempt.reference, amount=attempt.amount_kobo+43655)
+        data['requested_amount'] = attempt.amount_kobo
+        _apply_verified_transaction(attempt.pk, data)
+        self.order.refresh_from_db()
+        self.assertTrue(order_has_verified_settlement(self.order))
+        _apply_verified_transaction(attempt.pk, data)
+        self.assertEqual(DICAdminAuditEvent.objects.filter(
+            action='paystack_fee_amount_verified', target_id=str(attempt.pk)).count(), 1)
+        self.manager()
+        with patch('dic.payments.PaystackClient') as factory:
+            factory.return_value.verify_transaction.return_value = data
+            response = self.action('operations-registration-recheck-payment')
+            self.assertEqual(response.status_code, 200, response.data)
+            factory.return_value.verify_transaction.assert_called_once_with(attempt.reference)
+            factory.return_value.initialize_transaction.assert_not_called()
+
     def test_partial_debit_and_unexplained_overcharge_are_rejected(self):
         attempt = self.create_pending_attempt('synthetic-amount-guard')
         for amount, requested in (
