@@ -110,7 +110,7 @@ class OperationsLifecycleTests(LifecycleFixture, TestCase):
 
     def test_id_candidates_and_commands_obey_active_scope_without_revoking_issued_records(self):
         data = self.get('operations-enrollments')
-        self.assertEqual(len(data['registration_candidates']), 2)
+        self.assertEqual(data['registration_candidates'], [])
         self.assertEqual(self.get('operations-enrollments', q='Deleted')['count'], 0)
         history = self.get('operations-enrollments', view='history')
         self.assertEqual(history['count'], 7)
