@@ -8,7 +8,7 @@ export function AgeDisclosureFields({ participant, today, onChange, adultOnly = 
       { value: 'adult_private', label: 'Adult — 18 or older, do not disclose exact DOB' },
     ]} />
     {participant.ageChoice === 'adult_private'
-      ? <p className="dic-field-wide dic-helper-note">By choosing this option, you confirm that this camper is aged 18 or older. Some age-restricted categories and housing or guardian decisions may require further review or an exact DOB.</p>
+      ? <p className="dic-field-wide dic-helper-note">By choosing this option, you confirm that this camper is aged 18 or older. You may register in an applicable adult payment category without disclosing your exact DOB. Age-dependent housing or safeguarding decisions may still require authorised review.</p>
       : <Field label="Date of Birth" name="dob" value={participant.dob} onChange={onChange} type="date" max={today} />}
   </>
 }

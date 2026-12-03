@@ -102,8 +102,31 @@ class ApprovedFeesTests(TestCase):
         self.assertTrue(category_age_allowed(data, self.categories['graduate_adult'], self.today))
         self.assertFalse(category_age_allowed(data, self.categories['undergraduate'], self.today))
         data['academic_status'] = Participant.AcademicStatus.TERTIARY
-        self.assertFalse(category_age_allowed(data, self.categories['graduate_adult'], self.today))
+        self.assertTrue(category_age_allowed(data, self.categories['graduate_adult'], self.today))
+        self.assertTrue(category_age_allowed(data, self.categories['undergraduate'], self.today))
+        for kind in ('pre_primary', 'primary', 'secondary'):
+            self.assertFalse(category_age_allowed(data, self.categories[kind], self.today))
         self.assertTrue(category_age_allowed(data, SimpleNamespace(minimum_age=18, maximum_age=None), self.today))
+
+    @override_settings(PAYSTACK_MODE='test', PAYSTACK_SECRET_KEY='sk_test_unit_mock')
+    def test_private_undergraduate_can_create_order_and_initialize_payment(self):
+        data = self.person('undergraduate', 20, Participant.AcademicStatus.TERTIARY)
+        data.update(age_declaration='adult', date_of_birth=None)
+        order, token, _ = self.order([data])
+        item = order.items.get()
+        self.assertIsNone(item.participant.date_of_birth)
+        self.assertIsNone(item.participant_snapshot['date_of_birth'])
+        self.assertEqual(item.participant.age_declaration, 'adult')
+        self.assertEqual(order.total_amount_ngn, Decimal('15000'))
+        with patch('dic.payment_views.PaystackClient') as factory:
+            factory.return_value.initialize_transaction.side_effect = lambda **kwargs: {
+                'authorization_url': 'https://checkout.paystack.com/synthetic',
+                'reference': kwargs['reference']}
+            response = APIClient().post(reverse('dic:payment-initialize', args=[order.public_id]), {},
+                format='json', HTTP_AUTHORIZATION='Bearer ' + token)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(PaymentAttempt.objects.get(order=order).amount_kobo, 1500000)
+        factory.return_value.initialize_transaction.assert_called_once()
 
     def test_seventeen_year_old_payment_classification_preserves_minor_declaration(self):
         data = self.person('graduate_adult', 17)
