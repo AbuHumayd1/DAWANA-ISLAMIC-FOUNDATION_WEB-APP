@@ -81,16 +81,16 @@ class ApprovedFeesTests(TestCase):
             ('undergraduate', 24, Participant.AcademicStatus.TERTIARY, True),
             ('undergraduate', 25, Participant.AcademicStatus.TERTIARY, True),
             ('undergraduate', 30, Participant.AcademicStatus.TERTIARY, True),
-            ('undergraduate', 31, Participant.AcademicStatus.TERTIARY, False),
-            ('undergraduate', 20, Participant.AcademicStatus.GRADUATE, False),
-            ('undergraduate', 20, None, False),
+            ('undergraduate', 31, Participant.AcademicStatus.TERTIARY, True),
+            ('undergraduate', 20, Participant.AcademicStatus.GRADUATE, True),
+            ('undergraduate', 20, None, True),
             ('graduate_adult', 16, Participant.AcademicStatus.GRADUATE, True),
             ('secondary', 16, Participant.AcademicStatus.GRADUATE, False),
             ('graduate_adult', 16, None, False), ('graduate_adult', 17, None, True),
             ('graduate_adult', 18, None, True),
             ('graduate_adult', 24, None, True),
-            ('graduate_adult', 24, Participant.AcademicStatus.TERTIARY, False),
-            ('graduate_adult', 25, Participant.AcademicStatus.TERTIARY, False),
+            ('graduate_adult', 24, Participant.AcademicStatus.TERTIARY, True),
+            ('graduate_adult', 25, Participant.AcademicStatus.TERTIARY, True),
             ('graduate_adult', 31, Participant.AcademicStatus.TERTIARY, True),
         ]
         for kind, age, status, expected in cases:
@@ -100,7 +100,7 @@ class ApprovedFeesTests(TestCase):
     def test_private_adult_and_legacy_category_behaviour(self):
         data = dict(age_declaration='adult', date_of_birth=None, academic_status=Participant.AcademicStatus.NOT_IN_SCHOOL)
         self.assertTrue(category_age_allowed(data, self.categories['graduate_adult'], self.today))
-        self.assertFalse(category_age_allowed(data, self.categories['undergraduate'], self.today))
+        self.assertTrue(category_age_allowed(data, self.categories['undergraduate'], self.today))
         data['academic_status'] = Participant.AcademicStatus.TERTIARY
         self.assertTrue(category_age_allowed(data, self.categories['graduate_adult'], self.today))
         self.assertTrue(category_age_allowed(data, self.categories['undergraduate'], self.today))
@@ -110,7 +110,7 @@ class ApprovedFeesTests(TestCase):
 
     @override_settings(PAYSTACK_MODE='test', PAYSTACK_SECRET_KEY='sk_test_unit_mock')
     def test_private_undergraduate_can_create_order_and_initialize_payment(self):
-        data = self.person('undergraduate', 20, Participant.AcademicStatus.TERTIARY)
+        data = self.person('undergraduate', 20, Participant.AcademicStatus.NOT_IN_SCHOOL)
         data.update(age_declaration='adult', date_of_birth=None)
         order, token, _ = self.order([data])
         item = order.items.get()
@@ -127,6 +127,27 @@ class ApprovedFeesTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(PaymentAttempt.objects.get(order=order).amount_kobo, 1500000)
         factory.return_value.initialize_transaction.assert_called_once()
+
+    def test_both_adult_fees_are_independent_of_age_disclosure_and_academic_status(self):
+        for kind in ('undergraduate', 'graduate_adult'):
+            for status in Participant.AcademicStatus.values:
+                for age in (18, 30, 31, 65, None):
+                    with self.subTest(kind=kind, status=status, age=age):
+                        data = self.person(kind, age or 20, status)
+                        data['age_declaration'] = 'adult'
+                        if age is None:
+                            data['date_of_birth'] = None
+                        self.assertTrue(category_age_allowed(data, self.categories[kind], self.today))
+                        for child_kind in ('pre_primary', 'primary', 'secondary'):
+                            self.assertFalse(category_age_allowed(data, self.categories[child_kind], self.today))
+
+    def test_disclosed_adult_age_and_nonstudent_status_preserved_in_order(self):
+        data = self.person('undergraduate', 40, Participant.AcademicStatus.NOT_IN_SCHOOL)
+        order, _, _ = self.order([data])
+        item = order.items.get()
+        self.assertEqual(item.participant.date_of_birth, data['date_of_birth'])
+        self.assertEqual(item.participant.academic_status, Participant.AcademicStatus.NOT_IN_SCHOOL)
+        self.assertEqual(order.total_amount_ngn, Decimal('15000'))
 
     def test_seventeen_year_old_payment_classification_preserves_minor_declaration(self):
         data = self.person('graduate_adult', 17)
@@ -222,5 +243,5 @@ class ApprovedFeesTests(TestCase):
     def test_registration_rejects_ineligible_undergraduate(self):
         from rest_framework.exceptions import ValidationError
         with self.assertRaises(ValidationError):
-            self.order([self.person('undergraduate', 31, Participant.AcademicStatus.TERTIARY)])
+            self.order([self.person('undergraduate', 16, Participant.AcademicStatus.TERTIARY)])
         self.assertFalse(RegistrationOrder.objects.exists())
