@@ -158,6 +158,23 @@ def _lock_order_attempt(attempt_id):
     return order, attempt
 
 
+def _verified_amount_matches(expected, provider_data):
+    """Exact registration amount or independently verified customer-borne fees."""
+    amount = provider_data.get("amount")
+    if type(amount) is not int or not 0 < amount <= 9_223_372_036_854_775_807:
+        return False
+    if amount == expected:
+        return True
+    requested = provider_data.get("requested_amount")
+    fees = provider_data.get("fees")
+    return (
+        provider_data.get("status") == "success"
+        and amount > expected
+        and type(requested) is int and requested == expected
+        and type(fees) is int and fees == amount - expected
+    )
+
+
 def _apply_verified_transaction(attempt_id, provider_data):
     with transaction.atomic():
         order, attempt = _lock_order_attempt(attempt_id)
@@ -177,11 +194,7 @@ def _apply_verified_transaction(attempt_id, provider_data):
         attempt.provider_paid_at = provider_paid_at
         reference_matches = provider_data.get("reference") == attempt.reference
         amount = provider_data.get("amount")
-        amount_matches = (
-            isinstance(amount, int)
-            and not isinstance(amount, bool)
-            and amount == attempt.amount_kobo
-        )
+        amount_matches = _verified_amount_matches(attempt.amount_kobo, provider_data)
         attempt.provider_reported_amount_kobo = (
             amount
             if (
