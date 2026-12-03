@@ -2,6 +2,21 @@
 from django.conf import settings
 
 
+def verified_amount_matches(attempt, expected):
+    amount = attempt.provider_reported_amount_kobo
+    if amount == expected:
+        return True
+    if type(amount) is not int or amount <= expected:
+        return False
+    from .models import DICAdminAuditEvent
+    return DICAdminAuditEvent.objects.filter(
+        action='paystack_fee_amount_verified', target_type='PaymentAttempt',
+        target_id=str(attempt.pk), details={
+            'requested_amount': expected, 'charged_amount': amount,
+            'transaction_id': attempt.provider_transaction_id,
+        }).exists()
+
+
 def settlement_reason(attempt, *, allow_refunded=False, timing_check=None):
     order = attempt.order
     if order.registration_basis != 'paid':
@@ -19,7 +34,7 @@ def settlement_reason(attempt, *, allow_refunded=False, timing_check=None):
     if (attempt.status != 'successful' or not revision or revision.order_id != order.pk
             or not revision.accepted_at or attempt.price_revision_id != revision.pk
             or attempt.amount_kobo != expected or attempt.currency != 'NGN'
-            or attempt.provider_status != 'success' or attempt.provider_reported_amount_kobo != expected
+            or attempt.provider_status != 'success' or not verified_amount_matches(attempt, expected)
             or attempt.provider_reported_currency != 'NGN' or not attempt.provider_transaction_id
             or not attempt.verified_at or not attempt.provider_paid_at):
         return 'unverified_evidence'
