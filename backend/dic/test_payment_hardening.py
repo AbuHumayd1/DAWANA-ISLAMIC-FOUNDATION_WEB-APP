@@ -75,6 +75,55 @@ class PaymentEvidenceTests(Fixtures, APITestCase):
                 attempt.status = PaymentAttempt.Status.FAILED
                 attempt.save(update_fields=["status"])
 
+    def test_passed_fee_payment_recovers_mismatch_and_replays(self):
+        attempt = self.create_pending_attempt()
+        principal = attempt.amount_kobo
+        gross = principal + 43655
+        data = self.provider_result(attempt.reference, amount=gross)
+        result, order = _apply_verified_transaction(attempt.pk, data)
+        self.assertEqual(result.status, 'amount_mismatch')
+        self.assertEqual(order.payment_status, 'pending')
+        data.update(requested_amount=principal, fees=43655)
+        for _ in range(2):
+            result, order = _apply_verified_transaction(attempt.pk, data)
+            self.assertEqual(result.status, 'successful')
+            self.assertEqual(order.payment_status, 'paid')
+            self.assertEqual(result.amount_kobo, principal)
+            self.assertEqual(result.provider_reported_amount_kobo, gross)
+        self.assertEqual(PaymentAttempt.objects.filter(status='successful').count(), 1)
+
+    def test_fee_evidence_does_not_allow_underpayments_or_unexplained_overpayments(self):
+        from .payment_views import _verified_amount_matches
+        principal = 2200000
+        good = dict(status='success', amount=2243655, requested_amount=principal, fees=43655)
+        self.assertTrue(_verified_amount_matches(principal, good))
+        for changes in (
+            dict(amount=principal-1, fees=-1),
+            dict(requested_amount=principal-1),
+            dict(requested_amount=str(principal)),
+            dict(requested_amount=None),
+            dict(fees=None), dict(fees='43655'), dict(fees=True),
+            dict(fees=43654), dict(fees=-43655),
+            dict(amount='2243655'), dict(status='pending'),
+        ):
+            with self.subTest(changes=changes):
+                self.assertFalse(_verified_amount_matches(principal, {**good, **changes}))
+        self.assertTrue(_verified_amount_matches(principal, dict(amount=principal)))
+
+    def test_passed_fee_evidence_keeps_reference_currency_and_identity_guards(self):
+        for index, changes in enumerate((dict(reference='wrong'), dict(currency='USD'),
+                                          dict(domain='live'), dict(id=None))):
+            attempt = self.create_pending_attempt(f'DIC-fees-guard-{index}')
+            principal = attempt.amount_kobo
+            data = self.provider_result(attempt.reference, amount=principal+43655)
+            data.update(requested_amount=principal, fees=43655)
+            data.update(changes)
+            result, order = _apply_verified_transaction(attempt.pk, data)
+            self.assertEqual(result.status, 'amount_mismatch')
+            self.assertNotEqual(order.payment_status, 'paid')
+            attempt.status = 'failed'
+            attempt.save(update_fields=['status'])
+
     def test_status_must_be_exact_success(self):
         for index, value in enumerate(("suc!cess", "SUCCESS", "pending", "failed", None)):
             with self.subTest(status=value):
