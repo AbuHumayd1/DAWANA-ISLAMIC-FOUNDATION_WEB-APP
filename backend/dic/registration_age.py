@@ -57,13 +57,15 @@ def category_age_allowed(data, category, reference):
         graduate = status == Participant.AcademicStatus.GRADUATE
         undergraduate = status == Participant.AcademicStatus.TERTIARY
         age = exact_age(birth, reference) if birth else None
-        # A validated adult declaration permits adult fee categories without
-        # inventing an age or forcing disclosure of an exact date of birth.
-        # Tertiary students may choose the adult fee if they withhold their age.
+        # Adult fee categories are self-selected independently of academic status
+        # and exact DOB disclosure. A missing DOB is possible only for a validated
+        # adult declaration. Preserve the existing payment rules for known minors.
+        if kind in ('graduate_adult', 'undergraduate') and (age is None or age >= 18):
+            return True
         if kind == 'graduate_adult':
-            return age is None or graduate or age > 30 or (not undergraduate and age >= 17)
+            return graduate or (not undergraduate and age >= 17)
         if kind == 'undergraduate':
-            return undergraduate and (age is None or 17 <= age <= 30)
+            return undergraduate and age >= 17
         # Younger graduates retain the agreed graduate payment classification.
         if graduate or age is None:
             return False
