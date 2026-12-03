@@ -220,9 +220,9 @@ def _create_order(*, key_digest, fingerprint, payload):
             if not category_age_allowed(data, category, today):
                 raise ValidationError(
                     f"Participant {index + 1}: the selected payment category requires "
-                    "a qualifying age and academic status. Choose an eligible category. "
-                    "Adults may use the private age declaration for applicable adult payment categories; "
-                    "minors must provide an exact date of birth."
+                    "a qualifying age or minor academic classification. "
+                    "Choose the appropriate category. Adults may select either adult fee category "
+                    "with or without an exact date of birth; minors must provide their exact date of birth."
                 )
 
         registrant_data = payload.get("primary_registrant", {})
