@@ -939,7 +939,7 @@ class OperationsRegistrationRecheckView(OperationsBaseView):
         if order is None:
             return Response({'detail': 'Registration not found.'}, status=404)
         provider = PaystackClient()
-        for attempt in order.payment_attempts.exclude(status__in=('successful', 'duplicate_success')).order_by('-created_at')[:10]:
+        for attempt in order.payment_attempts.exclude(status='duplicate_success').order_by('-created_at')[:10]:
             _verify_attempt(attempt, provider)
         return Response({'checked': True})
 
