@@ -71,6 +71,33 @@ class CleanupAndInitiationTests(APITestCase):
         self.assertEqual(self.order.status, 'submitted')
         self.assertTrue(PaymentAttempt.objects.filter(pk=attempt.pk, failure_code='provider_data_mismatch').exists())
 
+    def test_customer_borne_fee_payment_is_reconciled(self):
+        attempt = self.create_pending_attempt('synthetic-customer-fee')
+        data = self.provider_result(attempt.reference, amount=attempt.amount_kobo+43655)
+        data['requested_amount'] = attempt.amount_kobo
+        _apply_verified_transaction(attempt.pk, data)
+        _apply_verified_transaction(attempt.pk, data)
+        self.order.refresh_from_db()
+        attempt.refresh_from_db()
+        self.assertEqual(self.order.payment_status, 'paid')
+        self.assertEqual(self.order.status, 'confirmed')
+        self.assertEqual(attempt.provider_reported_amount_kobo, data['amount'])
+
+    def test_partial_debit_and_unexplained_overcharge_are_rejected(self):
+        attempt = self.create_pending_attempt('synthetic-amount-guard')
+        for amount, requested in (
+            (attempt.amount_kobo-1, attempt.amount_kobo),
+            (attempt.amount_kobo+1, None),
+            (attempt.amount_kobo+1, attempt.amount_kobo+1),
+        ):
+            data = self.provider_result(attempt.reference, amount=amount)
+            data['requested_amount'] = requested
+            _apply_verified_transaction(attempt.pk, data)
+            self.order.refresh_from_db()
+            attempt.refresh_from_db()
+            self.assertNotEqual(self.order.payment_status, 'paid')
+            self.assertEqual(attempt.failure_code, 'provider_data_mismatch')
+
     def test_late_settlement_of_archived_order_is_preserved_without_unarchiving(self):
         attempt = self.create_pending_attempt('synthetic-late-settlement')
         _apply_verified_transaction(attempt.pk, self.provider_result(attempt.reference, status='failed', paid_at=None))
