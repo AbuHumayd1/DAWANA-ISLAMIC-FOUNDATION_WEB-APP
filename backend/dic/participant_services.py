@@ -64,12 +64,13 @@ def eligibility(enrollment):
         return {"eligible": False, "code": "settlement_evidence_review_required"}
     attempts = PaymentAttempt.objects.filter(
         order=order, status=PaymentAttempt.Status.SUCCESSFUL, provider_mode=mode, amount_kobo=expected,
-        currency="NGN", provider_status="success", provider_reported_amount_kobo=expected,
+        currency="NGN", provider_status="success",
         provider_reported_currency="NGN", provider_paid_at__isnull=False,
         verified_at__isnull=False, price_revision=revision,
     ).exclude(provider_transaction_id__isnull=True).exclude(provider_transaction_id="")
     from .payment_views import _revision_is_valid_at_payment
-    settled = any(_revision_is_valid_at_payment(revision, attempt.provider_paid_at) for attempt in attempts)
+    from .settlement_evidence import verified_amount_matches
+    settled = any(verified_amount_matches(attempt, expected) and _revision_is_valid_at_payment(revision, attempt.provider_paid_at) for attempt in attempts)
     if not settled:
         return {"eligible": False, "code": "settlement_evidence_review_required"}
     if PaymentAttempt.objects.filter(order=order, status__in=("amount_mismatch", "reconcile")).exists():
