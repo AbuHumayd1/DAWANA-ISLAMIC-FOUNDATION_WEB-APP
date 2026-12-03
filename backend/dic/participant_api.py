@@ -398,7 +398,12 @@ class StaffEnrollmentView(OperationsBaseView):
                 data["sources"] = [{"id": i.pk, "reference": str(i.order.public_id), "status": i.order.status, "payment_status": i.order.payment_status} for i in RegistrationOrderItem.objects.filter(participant=enrollment.participant, order__edition=enrollment.edition).filter(**({'order__in': active_orders()} if view == 'active' else {})).select_related("order")]
             return data
         data = _paginate(query, request, summary)
-        candidates = RegistrationOrderItem.objects.filter(order__in=active_orders()).select_related("participant", "order__edition").order_by("-pk")
+        from django.db.models import Exists, OuterRef
+        existing_enrollment = CampEnrollment.objects.filter(
+            participant_id=OuterRef("participant_id"), edition_id=OuterRef("order__edition_id"))
+        candidates = RegistrationOrderItem.objects.filter(order__in=active_orders()).annotate(
+            already_enrolled=Exists(existing_enrollment)).filter(
+            already_enrolled=False).select_related("participant", "order__edition").order_by("-pk")
         if number:
             candidates = candidates.filter(Q(participant__full_name__icontains=number) | Q(order__public_id__icontains=number))
         data["view"] = view
