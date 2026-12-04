@@ -202,6 +202,10 @@ def _apply_verified_transaction(attempt_id, provider_data):
         from .registration_cleanup import is_deleted
         deleted = is_deleted(order)
         provider_status = _safe_provider_status(provider_data.get("status"))
+        # Remember the previous observation before recording this response.
+        previous_provider_status = attempt.provider_status
+        previous_reported_amount = attempt.provider_reported_amount_kobo
+        previous_paid_at = attempt.provider_paid_at
         attempt.provider_status = provider_status
         attempt.verified_at = timezone.now()
         provider_paid_at = _provider_paid_at(provider_data.get("paid_at"))
@@ -211,10 +215,23 @@ def _apply_verified_transaction(attempt_id, provider_data):
         requested_amount = provider_data.get("requested_amount")
         # Paystack can add customer-borne fees to the requested checkout amount.
         # Never accept a partial debit or an unexplained amount mismatch.
+        # An ongoing payment can already include customer-borne charges.
+        # Missing requested_amount is inconclusive until success, never proof
+        # of settlement. Explicitly conflicting requested amounts stay blocked.
+        ongoing_fee_observation = (
+            provider_status in ("ongoing", "pending", "processing")
+            and provider_paid_at is None
+            and type(amount) is int
+            and attempt.amount_kobo < amount <= 9_223_372_036_854_775_807
+            and (requested_amount is None or (
+                type(requested_amount) is int and requested_amount == attempt.amount_kobo
+            ))
+        )
         amount_matches = (
             type(amount) is int
             and (
                 amount == attempt.amount_kobo
+                or ongoing_fee_observation
                 or (
                     provider_status == "success"
                     and attempt.amount_kobo < amount <= 9_223_372_036_854_775_807
@@ -297,7 +314,28 @@ def _apply_verified_transaction(attempt_id, provider_data):
         else:
             attempt.provider_transaction_id = transaction_id_value
             if provider_data.get("status") != "success":
-                if attempt.status in (
+                # Recover only the specific premature ongoing-overcharge state.
+                # Keep the same attempt unresolved (no checkout replay or new
+                # charge); never reopen a final or independently held attempt.
+                recoverable_ongoing_mismatch = (
+                    attempt.status == PaymentAttempt.Status.AMOUNT_MISMATCH
+                    and attempt.failure_code == "provider_data_mismatch"
+                    and previous_provider_status in ("ongoing", "pending", "processing")
+                    and previous_reported_amount == amount
+                    and previous_paid_at is None
+                )
+                if (ongoing_fee_observation and not deleted
+                        and order.status != RegistrationOrder.Status.CANCELLED
+                        and order.payment_status == RegistrationOrder.PaymentStatus.PENDING
+                        and (recoverable_ongoing_mismatch or attempt.status in (
+                            PaymentAttempt.Status.INITIALIZING,
+                            PaymentAttempt.Status.PENDING,
+                            PaymentAttempt.Status.INITIALIZATION_UNKNOWN,
+                            PaymentAttempt.Status.VERIFICATION_PENDING,
+                        ))):
+                    attempt.status = PaymentAttempt.Status.VERIFICATION_PENDING
+                    attempt.failure_code = ""
+                elif attempt.status in (
                     PaymentAttempt.Status.SUPERSEDED,
                     PaymentAttempt.Status.AMOUNT_MISMATCH,
                     PaymentAttempt.Status.RECONCILIATION_REQUIRED,

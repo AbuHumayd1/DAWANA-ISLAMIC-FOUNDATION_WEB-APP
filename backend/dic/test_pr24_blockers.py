@@ -117,6 +117,68 @@ class CleanupAndInitiationTests(APITestCase):
         self.assertEqual(issues.count(), self.order.items.count())
         self.assertFalse(issues.exclude(version=1).exists())
 
+    def test_ongoing_fee_observation_never_confirms_or_replays_checkout(self):
+        from .settlement_evidence import order_has_verified_settlement
+        attempt = self.create_pending_attempt('synthetic-ongoing-fee')
+        data = self.provider_result(attempt.reference, status='ongoing',
+            paid_at=None, amount=attempt.amount_kobo+32995)
+        for requested in (None, attempt.amount_kobo):
+            data['requested_amount'] = requested
+            _apply_verified_transaction(attempt.pk, data)
+            attempt.refresh_from_db()
+            self.order.refresh_from_db()
+            self.assertEqual(attempt.status, PaymentAttempt.Status.VERIFICATION_PENDING)
+            self.assertEqual(self.order.payment_status, 'pending')
+            self.assertFalse(order_has_verified_settlement(self.order))
+            self.assertFalse(DICAdminAuditEvent.objects.filter(
+                action='paystack_fee_amount_verified', target_id=str(attempt.pk)).exists())
+        with patch('dic.payment_views.PaystackClient') as factory:
+            response = self.client.post(reverse('dic:payment-initialize',
+                args=[self.order.public_id]), {}, format='json', **self.auth)
+            self.assertGreaterEqual(response.status_code, 400)
+            factory.return_value.initialize_transaction.assert_not_called()
+        self.assertEqual(self.order.payment_attempts.count(), 1)
+        success = self.provider_result(attempt.reference, amount=data['amount'],
+            requested_amount=attempt.amount_kobo)
+        _apply_verified_transaction(attempt.pk, success)
+        self.order.refresh_from_db()
+        self.assertTrue(order_has_verified_settlement(self.order))
+
+    def test_recheck_recovers_only_matching_ongoing_fee_mismatch(self):
+        attempt = self.create_pending_attempt('synthetic-legacy-ongoing-fee')
+        data = self.provider_result(attempt.reference, status='ongoing',
+            paid_at=None, amount=attempt.amount_kobo+32995)
+        PaymentAttempt.objects.filter(pk=attempt.pk).update(
+            status=PaymentAttempt.Status.AMOUNT_MISMATCH,
+            failure_code='provider_data_mismatch', provider_status='ongoing',
+            provider_reported_amount_kobo=data['amount'])
+        self.manager()
+        with patch('dic.payments.PaystackClient') as factory:
+            factory.return_value.verify_transaction.return_value = data
+            response = self.action('operations-registration-recheck-payment')
+            self.assertEqual(response.status_code, 200, response.data)
+            factory.return_value.initialize_transaction.assert_not_called()
+        attempt.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(attempt.status, PaymentAttempt.Status.VERIFICATION_PENDING)
+        self.assertEqual(self.order.payment_status, 'pending')
+
+    def test_ongoing_fee_does_not_bypass_provider_identity_or_explicit_amount_conflict(self):
+        attempt = self.create_pending_attempt('synthetic-ongoing-invalid')
+        for override in ({'requested_amount': attempt.amount_kobo+1},
+                         {'currency': 'USD'}, {'domain': 'live'},
+                         {'reference': 'wrong-reference'}, {'id': None},
+                         {'amount': attempt.amount_kobo-1}):
+            data = self.provider_result(attempt.reference, status='ongoing',
+                paid_at=None, amount=attempt.amount_kobo+32995,
+                requested_amount=attempt.amount_kobo)
+            data.update(override)
+            _apply_verified_transaction(attempt.pk, data)
+            attempt.refresh_from_db()
+            self.order.refresh_from_db()
+            self.assertEqual(attempt.status, PaymentAttempt.Status.AMOUNT_MISMATCH)
+            self.assertNotEqual(self.order.payment_status, 'paid')
+
     def test_partial_debit_and_unexplained_overcharge_are_rejected(self):
         attempt = self.create_pending_attempt('synthetic-amount-guard')
         for amount, requested in (
