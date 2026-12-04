@@ -26,6 +26,12 @@ def age_on(participant, edition):
 
 
 def age_band(participant, edition):
+    # DIC 2026 balances by age range, not exact age. A recorded adult
+    # self-declaration establishes the open-ended 17+ housing band only.
+    # Do not invent a DOB or relax exact-age/guardian checks elsewhere.
+    from .registration_age import asserted_adult
+    if edition.year == 2026 and asserted_adult(participant, age_reference(edition)):
+        return len(AGE_BANDS) - 1
     age = age_on(participant, edition)
     return next(index for index, (low, high) in enumerate(AGE_BANDS) if age >= low and (high is None or age <= high))
 
@@ -76,13 +82,13 @@ def validate_occupant(participant, edition, house):
     if house.status == 'inactive' or (house.status == 'reserve' and not (
             house.reserve_authorized_at and house.reserve_authorized_by_id and house.reserve_authorization_reason.strip())):
         raise ValidationError('House is inactive or reserve has not been authorised with a supervisor and reason.')
-    age = age_on(participant, edition)
     if edition.year == 2026:
         # DIC 2026: age informs balancing, not a guardian-approval gate.
         # Every camper is assigned to a sex-appropriate participant house.
+        age_band(participant, edition)
         if participant.sex.lower() != house.gender:
             raise ValidationError('Participant does not match the selected house designation.')
-    elif age <= 5:
+    elif age_on(participant, edition) <= 5:
         relation = GuardianRelationship.objects.filter(edition=edition, child=participant, status='approved').select_related('guardian').first()
         if not relation:
             raise ValidationError('Dependent child requires an approved female guardian; hold for review.')
