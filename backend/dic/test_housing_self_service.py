@@ -175,8 +175,7 @@ class PortalHousingTests(HousingFixtures, TestCase):
             allocate_participants(self.edition.pk, [unpaid.pk], self.actor)
         self.assertFalse(HouseAllocation.objects.filter(participant=unpaid).exists())
 
-    def test_dic2026_private_adult_held_job_recovers_by_supervised_retry(self):
-        from .housing_queue import retry, claim_for_participants, process_claim
+    def test_dic2026_private_adult_held_job_recovers_automatically(self):
         self._set_up_independent_dic2026()
         camper = self.participant(age=25, sex='Male')
         camper.date_of_birth = None
@@ -187,8 +186,29 @@ class PortalHousingTests(HousingFixtures, TestCase):
             state='held', reason='Exact DOB withheld: age-dependent housing/guardian policy requires authorized review.')
         order = camper.registration_items.first().order
         with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=self.actor.pk):
-            self.assertEqual(process_authorized_housing([order]), 'awaiting')
-        retry(job.pk, self.actor, 'Approved adult age-band eligibility correction.')
-        claimed = claim_for_participants(self.edition.pk, [camper.pk], self.actor)
-        self.assertEqual(process_claim(*claimed, self.actor), 'completed')
+            self.assertEqual(process_authorized_housing([order]), 'processed')
+        job.refresh_from_db()
+        self.assertEqual(job.state, 'completed')
         self.assertEqual(HouseAllocation.objects.filter(participant=camper, status='allocated').count(), 1)
+
+    def test_dic2026_automatic_classes_preserve_manual_and_unpaid(self):
+        from .academic_automation import assign_unassigned
+        from .models import AcademicAssignment, AcademicClass
+        self._set_up_independent_dic2026()
+        people = [self.participant(age=age) for age in (4, 5, 9, 10, 15, 16, 30)]
+        unpaid = self.participant(age=16, paid=False)
+        private = self.participant(age=30)
+        private.date_of_birth = None
+        private.age_declaration = 'adult'
+        private.adult_declared_on = date(2026, 12, 4)
+        private.save(update_fields=['date_of_birth', 'age_declaration', 'adult_declared_on'])
+        manual = AcademicAssignment.objects.create(edition=self.edition, participant=people[1],
+            academic_class=AcademicClass.objects.get(edition=self.edition, name="Da'wah"))
+        with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=self.actor.pk):
+            self.assertEqual(assign_unassigned(self.edition), 6)
+            self.assertEqual(assign_unassigned(self.edition), 0)
+        manual.refresh_from_db()
+        self.assertEqual(manual.academic_class.name, "Da'wah")
+        for person, name in zip(people[2:] + [private], ("Ta'lim", "Tahdheeb", "Tahdheeb", "Da'wah", "Da'wah", "Da'wah")):
+            self.assertEqual(AcademicAssignment.objects.get(edition=self.edition, participant=person).academic_class.name, name)
+        self.assertFalse(AcademicAssignment.objects.filter(participant__in=[people[0], unpaid]).exists())
