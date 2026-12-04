@@ -85,8 +85,21 @@ class RegistrationPrivacyPolicyTests(SimpleTestCase):
         self.assertFalse(asserted_adult(person, date(2026, 10, 25)))
         with self.assertRaises(ModelError):
             age_reference(SimpleNamespace(year=2026, housing_age_reference_date=date(2026, 12, 24)))
-        for function in (age_on, age_band):
-            with self.assertRaisesMessage(ModelError, 'requires authorized review'): function(person, edition)
+        self.assertEqual(age_band(person, edition), 4)
+        with self.assertRaisesMessage(ModelError, 'requires authorized review'):
+            age_on(person, edition)
+        for declaration, asserted_on in [('minor', date(2026, 10, 26)),
+                                         ('exact', date(2026, 10, 26)),
+                                         ('adult', None),
+                                         ('adult', date(2026, 12, 24))]:
+            invalid = SimpleNamespace(date_of_birth=None, age_declaration=declaration,
+                                      adult_declared_on=asserted_on)
+            with self.subTest(declaration=declaration, asserted_on=asserted_on):
+                with self.assertRaisesMessage(ModelError, 'requires authorized review'):
+                    age_band(invalid, edition)
+        other = SimpleNamespace(year=2027, housing_age_reference_date=date(2027, 12, 23))
+        with self.assertRaisesMessage(ModelError, 'requires authorized review'):
+            age_band(person, other)
 
     def test_legacy_fingerprint_and_repeat_payload_are_stable(self):
         from django.utils.crypto import salted_hmac

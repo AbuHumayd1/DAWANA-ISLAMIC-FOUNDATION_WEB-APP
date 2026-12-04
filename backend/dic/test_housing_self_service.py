@@ -137,3 +137,58 @@ class PortalHousingTests(HousingFixtures, TestCase):
         self.assertEqual(other_job.state, 'held')
         self.assertEqual(HouseAllocation.objects.get(participant=child, status='allocated').house.gender, 'female')
         self.assertEqual(order.payment_status, 'paid')
+
+    def test_dic2026_private_adults_share_existing_band_without_moving_allocations(self):
+        from .allocation import allocate_participants, assign_participant
+        from .models import House
+        self._set_up_independent_dic2026()
+        houses = list(House.objects.filter(edition=self.edition, gender='male',
+                                          status='active').order_by('name', 'pk'))
+        self.assertEqual(len(houses), 4)
+        existing = self.participant(age=30, sex='Male')
+        assign_participant(existing.pk, self.edition.pk, houses[0].pk, self.actor)
+        before = list(HouseAllocation.objects.filter(edition=self.edition)
+                      .values_list('pk', 'participant_id', 'house_id', 'status'))
+        adults = [self.participant(age=30, sex='Male') for _ in range(3)]
+        for camper in adults:
+            camper.date_of_birth = None
+            camper.age_declaration = 'adult'
+            camper.adult_declared_on = date(2026, 12, 4)
+            camper.save(update_fields=['date_of_birth', 'age_declaration', 'adult_declared_on'])
+        allocations = allocate_participants(self.edition.pk, [p.pk for p in adults], self.actor)
+        self.assertEqual(len(allocations), 3)
+        self.assertEqual({a.house_id for a in allocations}, {h.pk for h in houses[1:]})
+        self.assertEqual(list(HouseAllocation.objects.filter(pk__in=[r[0] for r in before])
+                             .values_list('pk', 'participant_id', 'house_id', 'status')), before)
+        self.assertEqual(allocate_participants(self.edition.pk, [p.pk for p in adults], self.actor), [])
+        self.assertEqual(HouseAllocation.objects.filter(edition=self.edition, status='allocated').count(), 4)
+        for camper in adults:
+            camper.refresh_from_db()
+            self.assertIsNone(camper.date_of_birth)
+        unpaid = self.participant(age=30, sex='Male', paid=False)
+        unpaid.date_of_birth = None
+        unpaid.age_declaration = 'adult'
+        unpaid.adult_declared_on = date(2026, 12, 4)
+        unpaid.save(update_fields=['date_of_birth', 'age_declaration', 'adult_declared_on'])
+        from .allocation import AllocationError
+        with self.assertRaises(AllocationError):
+            allocate_participants(self.edition.pk, [unpaid.pk], self.actor)
+        self.assertFalse(HouseAllocation.objects.filter(participant=unpaid).exists())
+
+    def test_dic2026_private_adult_held_job_recovers_by_supervised_retry(self):
+        from .housing_queue import retry, claim_for_participants, process_claim
+        self._set_up_independent_dic2026()
+        camper = self.participant(age=25, sex='Male')
+        camper.date_of_birth = None
+        camper.age_declaration = 'adult'
+        camper.adult_declared_on = date(2026, 12, 4)
+        camper.save(update_fields=['date_of_birth', 'age_declaration', 'adult_declared_on'])
+        job = HousingJob.objects.create(edition=self.edition, participant=camper,
+            state='held', reason='Exact DOB withheld: age-dependent housing/guardian policy requires authorized review.')
+        order = camper.registration_items.first().order
+        with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=self.actor.pk):
+            self.assertEqual(process_authorized_housing([order]), 'awaiting')
+        retry(job.pk, self.actor, 'Approved adult age-band eligibility correction.')
+        claimed = claim_for_participants(self.edition.pk, [camper.pk], self.actor)
+        self.assertEqual(process_claim(*claimed, self.actor), 'completed')
+        self.assertEqual(HouseAllocation.objects.filter(participant=camper, status='allocated').count(), 1)
