@@ -38,6 +38,8 @@ def process_authorized_housing(orders):
                     or order.payment_status != 'paid'
                     or not order_has_verified_settlement(order)):
                 continue
+            from .academic_automation import assign_order
+            assign_order(order)
             edition = CampEdition.objects.get(pk=order.edition_id)
             require_automation(edition)
             ids = list(order.items.values_list('participant_id', flat=True)[:20])
