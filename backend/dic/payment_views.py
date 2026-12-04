@@ -195,6 +195,8 @@ def _apply_verified_transaction(attempt_id, provider_data):
                 from .fulfillment import enqueue_verified
                 enqueue_housing(order)
                 enqueue_verified(order, attempt)
+                from .academic_automation import assign_order
+                transaction.on_commit(lambda: assign_order(order), robust=True)
             return attempt, order
         if attempt.status == PaymentAttempt.Status.DUPLICATE_SUCCESS:
             return attempt, order
@@ -511,6 +513,8 @@ def _apply_verified_transaction(attempt_id, provider_data):
                     'Housing enqueue failed; payment evidence is unaffected.')
             from .fulfillment import enqueue_verified
             enqueue_verified(order, attempt)
+            from .academic_automation import assign_order
+            transaction.on_commit(lambda: assign_order(order), robust=True)
         return attempt, order
 
 
