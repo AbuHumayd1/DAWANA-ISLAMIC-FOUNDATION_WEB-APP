@@ -49,6 +49,35 @@ class UsernameAuthenticationTests(APITestCase):
         self.assertEqual(response.status_code, 403, response.data)
         self.assertFalse(ParticipantPortalGrant.objects.exists())
 
+    def test_login_recovers_late_success_on_abandoned_reference(self):
+        from .payment_views import _apply_verified_transaction
+        from .models import PaymentAttempt
+        from django.core.cache import cache
+        attempt = self.create_pending_attempt()
+        data = self.provider_result(attempt.reference, status='abandoned', paid_at=None)
+        _apply_verified_transaction(attempt.pk, data)
+        PaymentAttempt.objects.filter(pk=attempt.pk).update(
+            verified_at=timezone.now()-timedelta(minutes=3))
+        cache.delete(f'dic-payment-recovery:{attempt.pk}')
+        with patch('dic.payment_recovery.PaystackClient') as factory:
+            factory.return_value.timeout = 10
+            factory.return_value.verify_transaction.return_value = self.provider_result(attempt.reference)
+            response = self.login()
+            self.assertEqual(response.status_code, 200, response.data)
+            factory.return_value.verify_transaction.assert_called_once_with(attempt.reference)
+            factory.return_value.initialize_transaction.assert_not_called()
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, 'paid')
+        self.assertEqual(self.order.status, 'confirmed')
+        self.assertEqual(self.order.payment_attempts.count(), 1)
+
+    def test_wrong_password_never_triggers_payment_recovery(self):
+        self.create_pending_attempt()
+        with patch('dic.payment_recovery.PaystackClient') as factory:
+            self.assertEqual(self.login(password='wrong').status_code, 403)
+            factory.assert_not_called()
+        self.assertFalse(ParticipantPortalGrant.objects.exists())
+
     def test_paid_login_logout_scope_and_refund_revocation_without_email(self):
         self.settle()
         self.client = APIClient(enforce_csrf_checks=True)

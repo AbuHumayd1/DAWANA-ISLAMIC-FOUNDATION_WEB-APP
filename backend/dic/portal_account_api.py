@@ -58,6 +58,8 @@ class PasswordLoginView(PortalView):
         data = values(Credentials, request)
         accounts.rate_limit(request, data['identifier'], 'password')
         account = accounts.password_account(data['identifier'], data['password'])
+        from .payment_recovery import recover_account
+        recover_account(account)
         return session_response(accounts.issue_session(account, request, 'password', data['remember_device']))
 
 

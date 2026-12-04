@@ -969,6 +969,16 @@ class PaystackWebhookView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        # A signed success notification can precede provider verification
+        # consistency. Do not acknowledge it as processed while still unpaid.
+        if attempt.status not in (
+                PaymentAttempt.Status.SUCCESSFUL, PaymentAttempt.Status.DUPLICATE_SUCCESS,
+                PaymentAttempt.Status.RECONCILIATION_REQUIRED, PaymentAttempt.Status.AMOUNT_MISMATCH):
+            event.payment_attempt = attempt
+            event.processing_status = PaystackWebhookEvent.ProcessingStatus.RETRY
+            event.save(update_fields=("payment_attempt", "processing_status"))
+            return Response({"detail": "Payment verification is not final."},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
         event.payment_attempt = attempt
         event.processing_status = PaystackWebhookEvent.ProcessingStatus.PROCESSED
         event.processed_at = timezone.now()
