@@ -22,6 +22,8 @@ class AccountOrderRecoveryView(PortalView):
         data = values(Credentials, request)
         accounts.rate_limit(request, data['identifier'], 'recover-orders')
         account = accounts.password_account(data['identifier'], data['password'])
+        from .payment_recovery import recover_account
+        recover_account(account)
         version = account.credential_version
         result = []
         # This grants neither a participant dashboard nor a Django staff session.
