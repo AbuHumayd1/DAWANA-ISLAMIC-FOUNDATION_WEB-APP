@@ -179,6 +179,76 @@ class CleanupAndInitiationTests(APITestCase):
             self.assertEqual(attempt.status, PaymentAttempt.Status.AMOUNT_MISMATCH)
             self.assertNotEqual(self.order.payment_status, 'paid')
 
+    def test_abandoned_fee_mismatch_recovery_allows_only_explicit_retry(self):
+        from .settlement_evidence import order_has_verified_settlement
+        attempt = self.create_pending_attempt('synthetic-abandoned-fee')
+        data = self.provider_result(attempt.reference, status='abandoned',
+            paid_at=None, amount=attempt.amount_kobo+32995)
+        PaymentAttempt.objects.filter(pk=attempt.pk).update(
+            status=PaymentAttempt.Status.AMOUNT_MISMATCH,
+            failure_code='provider_data_mismatch', provider_status='abandoned',
+            provider_reported_amount_kobo=data['amount'])
+        self.manager()
+        with patch('dic.payments.PaystackClient') as factory:
+            factory.return_value.verify_transaction.return_value = data
+            response = self.action('operations-registration-recheck-payment')
+            self.assertEqual(response.status_code, 200, response.data)
+            factory.return_value.initialize_transaction.assert_not_called()
+        attempt.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(attempt.status, PaymentAttempt.Status.FAILED)
+        self.assertEqual(attempt.provider_status, 'abandoned')
+        self.assertEqual(attempt.failure_code, '')
+        self.assertEqual(self.order.status, 'submitted')
+        self.assertEqual(self.order.payment_status, 'failed')
+        self.assertFalse(order_has_verified_settlement(self.order))
+        self.assertFalse(DICAdminAuditEvent.objects.filter(
+            action='paystack_fee_amount_verified', target_id=str(attempt.pk)).exists())
+        self.assertEqual(self.order.payment_attempts.count(), 1)
+        with patch('dic.payment_views.PaystackClient') as factory:
+            factory.return_value.initialize_transaction.side_effect = lambda **kwargs: {
+                'reference': kwargs['reference'],
+                'authorization_url': 'https://checkout.paystack.com/synthetic-retry'}
+            response = self.client.post(reverse('dic:payment-initialize',
+                args=[self.order.public_id]), {}, format='json', **self.auth)
+            self.assertEqual(response.status_code, 200, response.data)
+            factory.return_value.initialize_transaction.assert_called_once()
+        self.assertEqual(self.order.payment_attempts.count(), 2)
+
+    def test_abandoned_checkout_with_invalid_evidence_stays_blocked(self):
+        attempt = self.create_pending_attempt('synthetic-invalid-abandoned')
+        for override in ({'requested_amount': attempt.amount_kobo+1},
+                         {'currency': 'USD'}, {'domain': 'live'},
+                         {'reference': 'wrong-reference'}, {'id': None},
+                         {'paid_at': '2026-12-04T01:00:00Z'},
+                         {'amount': attempt.amount_kobo-1}):
+            data = self.provider_result(attempt.reference, status='abandoned',
+                paid_at=None, amount=attempt.amount_kobo+32995)
+            data.update(override)
+            _apply_verified_transaction(attempt.pk, data)
+            attempt.refresh_from_db()
+            self.order.refresh_from_db()
+            self.assertEqual(attempt.status, PaymentAttempt.Status.AMOUNT_MISMATCH)
+            self.assertNotEqual(self.order.payment_status, 'paid')
+            self.assertNotEqual(self.order.status, 'confirmed')
+
+    def test_abandoned_then_late_success_still_requires_verified_settlement(self):
+        from .settlement_evidence import order_has_verified_settlement
+        attempt = self.create_pending_attempt('synthetic-late-abandoned-success')
+        data = self.provider_result(attempt.reference, status='abandoned',
+            paid_at=None, amount=attempt.amount_kobo+32995)
+        _apply_verified_transaction(attempt.pk, data)
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, PaymentAttempt.Status.FAILED)
+        invalid = self.provider_result(attempt.reference, amount=data['amount'])
+        _apply_verified_transaction(attempt.pk, invalid)
+        self.order.refresh_from_db()
+        self.assertFalse(order_has_verified_settlement(self.order))
+        invalid['requested_amount'] = attempt.amount_kobo
+        _apply_verified_transaction(attempt.pk, invalid)
+        self.order.refresh_from_db()
+        self.assertTrue(order_has_verified_settlement(self.order))
+
     def test_partial_debit_and_unexplained_overcharge_are_rejected(self):
         attempt = self.create_pending_attempt('synthetic-amount-guard')
         for amount, requested in (
