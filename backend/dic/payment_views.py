@@ -227,11 +227,24 @@ def _apply_verified_transaction(attempt_id, provider_data):
                 type(requested_amount) is int and requested_amount == attempt.amount_kobo
             ))
         )
+        # A provider-confirmed abandoned checkout is not a settlement. Accept
+        # its fee-inclusive observation only with matching identity and no paid
+        # timestamp. Successful settlement still requires strict fee evidence.
+        abandoned_observation = (
+            provider_status == "abandoned"
+            and provider_data.get("paid_at") in (None, "")
+            and type(amount) is int
+            and attempt.amount_kobo <= amount <= 9_223_372_036_854_775_807
+            and (requested_amount is None or (
+                type(requested_amount) is int and requested_amount == attempt.amount_kobo
+            ))
+        )
         amount_matches = (
             type(amount) is int
             and (
                 amount == attempt.amount_kobo
                 or ongoing_fee_observation
+                or abandoned_observation
                 or (
                     provider_status == "success"
                     and attempt.amount_kobo < amount <= 9_223_372_036_854_775_807
@@ -324,7 +337,33 @@ def _apply_verified_transaction(attempt_id, provider_data):
                     and previous_reported_amount == amount
                     and previous_paid_at is None
                 )
-                if (ongoing_fee_observation and not deleted
+                recoverable_abandoned_mismatch = (
+                    attempt.status == PaymentAttempt.Status.AMOUNT_MISMATCH
+                    and attempt.failure_code == "provider_data_mismatch"
+                    and previous_provider_status in ("ongoing", "pending", "processing", "abandoned")
+                    and previous_reported_amount == amount
+                    and previous_paid_at is None
+                )
+                if (abandoned_observation and not deleted
+                        and order.status == RegistrationOrder.Status.SUBMITTED
+                        and order.payment_status in (
+                            RegistrationOrder.PaymentStatus.PENDING,
+                            RegistrationOrder.PaymentStatus.FAILED,
+                        )
+                        and (recoverable_abandoned_mismatch or attempt.status in (
+                            PaymentAttempt.Status.INITIALIZING,
+                            PaymentAttempt.Status.PENDING,
+                            PaymentAttempt.Status.INITIALIZATION_UNKNOWN,
+                            PaymentAttempt.Status.VERIFICATION_PENDING,
+                            PaymentAttempt.Status.FAILED,
+                        ))):
+                    # Reuse the established failed-attempt retry path; preserve
+                    # the provider's actual abandoned status and transaction ID.
+                    attempt.status = PaymentAttempt.Status.FAILED
+                    attempt.failure_code = ""
+                    order.payment_status = RegistrationOrder.PaymentStatus.FAILED
+                    order.save(update_fields=("payment_status",))
+                elif (ongoing_fee_observation and not deleted
                         and order.status != RegistrationOrder.Status.CANCELLED
                         and order.payment_status == RegistrationOrder.PaymentStatus.PENDING
                         and (recoverable_ongoing_mismatch or attempt.status in (
