@@ -55,18 +55,22 @@ def process_authorized_housing(orders):
                     if edition.year == 2026 and not created:
                         with transaction.atomic():
                             locked = HousingJob.objects.select_for_update().get(pk=job.pk)
-                            if (locked.state == 'held' and locked.reason in (
+                            from .registration_age import asserted_adult
+                            from .housing_policy import age_reference
+                            adult_hold = (locked.reason == 'Exact DOB withheld: age-dependent housing/guardian policy requires authorized review.'
+                                          and asserted_adult(locked.participant, age_reference(edition)))
+                            if (locked.state == 'held' and (adult_hold or locked.reason in (
                                 'Dependent child has no approved guardian; hold for supervisor review.',
                                 'Dependent child requires an approved female guardian; hold for review.',
                                 'A guardian relationship awaits approval; hold the entire group.',
-                            )):
+                            ))):
                                 locked.state = 'pending'
                                 locked.reason = ''
                                 locked.retry_at = None
                                 locked.claimed_at = None
                                 locked.save(update_fields=('state', 'reason', 'retry_at', 'claimed_at', 'updated_at'))
                                 DICAdminAuditEvent.objects.create(
-                                    actor=actor, action='housing_legacy_guardian_hold_recovered',
+                                    actor=actor, action='housing_legacy_adult_hold_recovered' if adult_hold else 'housing_legacy_guardian_hold_recovered',
                                     target_type='HousingJob', target_id=str(locked.pk),
                                     details={'policy': 'dic2026_independent_housing'})
             claimed = claim_for_participants(edition.pk, ids, actor)
