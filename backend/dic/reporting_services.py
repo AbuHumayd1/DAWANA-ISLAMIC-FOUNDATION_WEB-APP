@@ -24,7 +24,7 @@ DOMAINS={
     'finance':('Verified payments',('dic.can_view_dic_finance',)),
     'accommodation':('Accommodation',('dic.view_house','dic.view_houseallocation')),
     'attendance':('QR arrival and movement',('dic_movement.can_view_movements','dic.can_check_in_dic_participants')),
-    'academic':('Academic classes',()),
+    'academic':('Camp classes',()),
     'feedback':('Feedback and evaluations',('dic.can_view_dic_feedback',)),
     'welfare':('Welfare statistics',('dic.can_view_dic_welfare',)),
 }
@@ -436,7 +436,7 @@ def welfare(edition, selected, actor):
 
 def report(edition, selected, actor, domain):
     require_report(actor,domain)
-    if domain=='academic': return unavailable('No persisted teaching-class assignment model exists. Registration categories and houses are not academic classes. Phase 4 remains postponed.')
+    if domain=='academic': return unavailable('No persisted teaching-class assignment model exists. Registration categories and houses are not camp classes. Phase 4 remains postponed.')
     handlers={'overview':registration,'registration':registration,'finance':finance,'accommodation':accommodation,
         'attendance':attendance,'feedback':feedback,'welfare':welfare}
     return handlers[domain](edition,selected,actor)
