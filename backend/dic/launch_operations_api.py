@@ -193,6 +193,10 @@ class OperationsClassDetailView(LaunchOperationsBase):
         return Response(class_row(row))
 
 
+class AutoAssignmentInput(StrictInput):
+    action = serializers.ChoiceField(choices=('auto_allocate',))
+
+
 class OperationsAssignmentsView(LaunchOperationsBase):
     def get(self, request):
         edition = edition_for(request)
@@ -227,6 +231,13 @@ class OperationsAssignmentsView(LaunchOperationsBase):
 
     @transaction.atomic
     def post(self, request):
+        if request.data.get('action') == 'auto_allocate':
+            validated(AutoAssignmentInput, request.data)
+            from .academic_automation import assign_unassigned
+            edition = edition_for(request)
+            if edition.year != 2026:
+                raise ValidationError('Automatic allocation is configured for DIC 2026 only.')
+            return Response({'assigned_count': call_service(assign_unassigned, edition, actor=request.user)})
         data = validated(AssignmentInput, request.data)
         edition = edition_for(request)
         # Serialize lookup and creation with Admin and service writes for this edition.
