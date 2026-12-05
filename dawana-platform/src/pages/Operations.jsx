@@ -260,7 +260,7 @@ function OperationsShell({ user, onLogout }) {
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />
         <Link className="ops-website-link" to="/">Main website</Link><AppearanceControls />
-        <span className="ops-edition-chip"><i /> DIC Campsite Operations</span>
+        
         {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
         <button type="button" className="ops-admin-link" onClick={() => setPasswordOpen(true)}>Change password</button>
         <div className="ops-profile"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></div>
@@ -269,7 +269,7 @@ function OperationsShell({ user, onLogout }) {
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
           <OperationsNavigation user={user} onSelect={() => { if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false) }} renderIcon={name => <Icon name={name} />} />
-          <div className="ops-sidebar-footer"><span className="ops-live-dot" />Private staff portal<span>Only authorized staff can access this workspace.</span></div>
+          <div className="ops-sidebar-footer"><span className="ops-live-dot" />Staff workspace</div>
         </aside>
         <main className="ops-main"><Outlet /></main>
       </div>
@@ -312,7 +312,7 @@ function DashboardPage() {
         {metrics.reconciliation_cases !== null && <MetricCard title="Reconciliation cases" value={metrics.reconciliation_cases} note="Finance review required" icon="alert" tone="red" to="/dic/operations/payments?status=reconcile" />}
         <MetricCard title="Eligible, unallocated" value={metrics.eligible_unallocated_participants} note="Verified participants without a house" icon="home" tone="gold" to="/dic/operations/houses" />
       </section>
-      <p className="ops-count-explanation">Confirmed campers excludes abandoned, pending, failed and expired attempts. Registration attempts and category activity are retained for follow-up; neither figure represents physical arrivals.</p>
+      <details className="ops-help"><summary>Understanding registration counts</summary><p>Confirmed campers exclude abandoned, pending, failed and expired attempts. Registration attempts do not represent physical arrivals.</p></details>
       <label className="ops-filter">Activity period <select value={period} onChange={(event) => setPeriod(event.target.value)}><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label>
       <section className="ops-chart-grid">
         <article className="ops-panel ops-activity-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">LAST {period} DAYS</span><h2>Registration attempt activity</h2></div><Link to="/dic/operations/registrations" className="ops-text-link">All registrations <Icon name="arrow" /></Link></div><ActivityChart rows={data.registration_activity} /></article>
