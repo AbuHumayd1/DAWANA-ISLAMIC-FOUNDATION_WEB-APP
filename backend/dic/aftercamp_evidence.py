@@ -121,14 +121,14 @@ def additional_sections(edition, actor, *, for_download=False):
         classes = AcademicClass.objects.filter(edition=edition)
         assignments = AcademicAssignment.objects.filter(edition=edition)
         sections.append(_section('teaching', 'Academic organization and teaching',[
-            _metric('Configured academic classes', classes.count()),
+            _metric('Configured camp classes', classes.count()),
             _metric('Assigned camper-class relationships', assignments.count()),
-        ], summary='Academic classes and assignments demonstrate class organization only; they do not verify that lessons were delivered or that campers achieved learning outcomes.',
+        ], summary='Camp classes and assignments demonstrate class organization only; they do not verify that lessons were delivered or that campers achieved learning outcomes.',
         notes=['Teaching delivery, Qur’an memorisation progress and assessment outcomes require verified teaching records.']))
     else:
         sections.append({'domain':'teaching','title':'Academic organization and teaching',
                          'state':'restricted','metrics':[],'charts':[],
-                         'summary':'Academic class assignments are unavailable or restricted for this account.','notes':[]})
+                         'summary':'Camp class assignments are unavailable or restricted for this account.','notes':[]})
 
     if reports.storage(CampAnnouncement):
         announcements = CampAnnouncement.objects.filter(edition=edition)
