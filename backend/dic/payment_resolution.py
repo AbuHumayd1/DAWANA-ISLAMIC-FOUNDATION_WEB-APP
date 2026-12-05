@@ -86,9 +86,9 @@ def _resolve(actor, reference, request_id, decision, reason, provider_refund_id=
             order.payment_attempts.filter(status__in=lifecycle.IN_FLIGHT).exclude(pk=attempt.pk).update(
                 status='superseded', failure_code='order_paid_by_another_attempt', updated_at=timezone.now())
             from .payment_followups import enqueue_housing
-            from .fulfillment import enqueue_verified
+            from .fulfillment import schedule_recovery
             enqueue_housing(order)
-            enqueue_verified(order, attempt)
+            schedule_recovery(order, attempt)
         elif decision == 'refund_confirmed':
             if not attempt.resolutions.filter(decision='refund_requested').exists():
                 raise ValidationError('Record the refund decision before confirming its completion.')
