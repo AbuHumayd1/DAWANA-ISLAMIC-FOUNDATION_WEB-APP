@@ -110,6 +110,40 @@ class FeedbackVersionPolicyTests(SimpleTestCase):
 
 
 class FulfillmentPolicyTests(SimpleTestCase):
+    @override_settings(DIC_AUTO_FULFILLMENT_ENABLED=True)
+    def test_settlement_handoff_runs_only_after_commit(self):
+        order = SimpleNamespace(pk=33)
+        attempt = object()
+        with patch.object(fulfillment.transaction, 'atomic'), patch.object(fulfillment.transaction, 'on_commit') as commit, patch.object(fulfillment, 'enqueue_verified') as enqueue, patch.object(fulfillment, 'recover_order') as recover:
+            fulfillment.schedule_recovery(order, attempt)
+            enqueue.assert_called_once_with(order, attempt)
+            recover.assert_not_called()
+            commit.assert_called_once()
+            commit.call_args.args[0]()
+            recover.assert_called_once_with(33)
+
+    @override_settings(DIC_AUTO_FULFILLMENT_ENABLED=True)
+    def test_enqueue_failure_keeps_post_commit_recovery(self):
+        with patch.object(fulfillment.transaction, 'atomic'), patch.object(fulfillment.transaction, 'on_commit') as commit, patch.object(fulfillment, 'enqueue_verified', side_effect=RuntimeError('synthetic')), patch.object(fulfillment, 'recover_order') as recover:
+            fulfillment.schedule_recovery(SimpleNamespace(pk=33), object())
+            commit.call_args.args[0]()
+            recover.assert_called_once_with(33)
+
+    @override_settings(DIC_AUTO_FULFILLMENT_ENABLED=True)
+    def test_authenticated_recovery_is_bounded_to_authorized_orders(self):
+        with patch.object(fulfillment, 'recover_order') as recover:
+            fulfillment.recover_authorized_orders([SimpleNamespace(pk=pk) for pk in (31, 33, 34)])
+            self.assertEqual([call.args for call in recover.call_args_list], [(31,), (33,)])
+
+    @override_settings(DIC_AUTO_FULFILLMENT_ENABLED=False)
+    def test_disabled_recovery_does_not_create_work(self):
+        with patch.object(fulfillment, 'authority') as authority, patch.object(fulfillment, 'enqueue_verified') as enqueue:
+            self.assertIsNone(fulfillment.recover_order(33))
+            fulfillment.schedule_recovery(None, None)
+            authority.assert_not_called()
+            enqueue.assert_not_called()
+
+
     def test_successful_sibling_is_not_reissued_when_another_needs_review(self):
         order = SimpleNamespace(registration_basis='paid', status='confirmed', payment_status='paid')
         job = SimpleNamespace(order_id=1)

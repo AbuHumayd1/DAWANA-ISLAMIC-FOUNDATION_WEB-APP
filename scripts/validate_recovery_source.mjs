@@ -47,7 +47,7 @@ assert.match(service, /settlement_reason\(attempt\)/)
 assert.match(service, /select_for_update\(\)/)
 assert.match(service, /get_or_create\(order=order\)/)
 assert.doesNotMatch(service, /allocate_batch\(|process_claim\(|HouseAllocation\.objects|HousingJob\.objects/)
-assert.match(read('backend/dic/payment_views.py'), /enqueue_housing\(order\)[\s\S]*enqueue_verified\(order, attempt\)/)
+assert.match(read('backend/dic/payment_views.py'), /enqueue_housing\(order\)[\s\S]*schedule_recovery\(order, attempt\)/)
 const command = read('backend/dic/management/commands/process_camper_fulfillment.py')
 for (const gate of ["options['approve_writes']", "options['database_name']", "options['edition'] > 0",
   "settings.DATABASE_ROUTERS", "1 <= options['limit'] <= 100", "django.db.backends.postgresql"]) {

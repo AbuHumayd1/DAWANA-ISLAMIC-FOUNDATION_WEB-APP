@@ -192,9 +192,9 @@ def _apply_verified_transaction(attempt_id, provider_data):
             from .registration_cleanup import is_deleted
             if not is_deleted(order) and order_has_verified_settlement(order):
                 from .payment_followups import enqueue_housing
-                from .fulfillment import enqueue_verified
+                from .fulfillment import schedule_recovery
                 enqueue_housing(order)
-                enqueue_verified(order, attempt)
+                schedule_recovery(order, attempt)
                 from .academic_automation import assign_order
                 transaction.on_commit(lambda: assign_order(order), robust=True)
             return attempt, order
@@ -511,8 +511,8 @@ def _apply_verified_transaction(attempt_id, provider_data):
                 import logging
                 logging.getLogger(__name__).warning(
                     'Housing enqueue failed; payment evidence is unaffected.')
-            from .fulfillment import enqueue_verified
-            enqueue_verified(order, attempt)
+            from .fulfillment import schedule_recovery
+            schedule_recovery(order, attempt)
             from .academic_automation import assign_order
             transaction.on_commit(lambda: assign_order(order), robust=True)
         return attempt, order

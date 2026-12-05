@@ -252,7 +252,10 @@ class PortalHousingRefreshView(PortalView):
     def post(self, request):
         grant = authorized_grant(request)
         from .housing_self_service import process_authorized_housing
-        process_authorized_housing(scoped_orders(grant))
+        from .fulfillment import recover_authorized_orders
+        orders = list(scoped_orders(grant))
+        recover_authorized_orders(orders)
+        process_authorized_housing(orders)
         return Response({'housing': 'awaiting_or_updated'})
 
 

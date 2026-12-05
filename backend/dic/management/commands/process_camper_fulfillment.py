@@ -3,7 +3,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 from django.utils import timezone
-from dic.fulfillment import enabled, process, retry
+from dic.fulfillment import enabled, process, retry, recover_order, authority, FulfillmentHold
 from dic.models import CamperFulfillmentJob
 
 
@@ -17,6 +17,7 @@ class Command(BaseCommand):
         parser.add_argument('--limit', type=int, default=20)
         parser.add_argument('--retry-job', type=int)
         parser.add_argument('--actor', type=int)
+        parser.add_argument('--backfill', action='store_true')
 
     def handle(self, *args, **options):
         if not (enabled() and options['approve_writes']
@@ -25,6 +26,30 @@ class Command(BaseCommand):
                 and not settings.DATABASE_ROUTERS and 1 <= options['limit'] <= 100
                 and options['edition'] > 0):
             raise CommandError('Enabled rollout, exact PostgreSQL target, edition and explicit write approval required.')
+        if options['backfill']:
+            if options['retry_job'] or options['actor']:
+                raise CommandError('Backfill cannot be combined with a supervised retry.')
+            try:
+                authority()
+            except FulfillmentHold as exc:
+                raise CommandError('ID automation authority is unavailable.') from exc
+            from dic.registration_scope import active_orders
+            from dic.models import DigitalIDIssue, RegistrationOrderItem
+            from django.db.models import Exists, OuterRef
+            missing = RegistrationOrderItem.objects.filter(order_id=OuterRef('pk')).annotate(
+                has_history=Exists(DigitalIDIssue.objects.filter(enrollment__source_item_id=OuterRef('pk')))
+            ).filter(has_history=False)
+            orders = active_orders().filter(edition_id=options['edition'],
+                registration_basis='paid', status='confirmed', payment_status='paid'
+            ).annotate(missing_id=Exists(missing)).filter(missing_id=True).exclude(
+                fulfillment_job__state__in=['held', 'failed', 'completed', 'processing']
+            ).order_by('pk').values_list('pk', flat=True)[:options['limit']]
+            counts = {}
+            for order_id in list(orders):
+                state = recover_order(order_id) or 'deferred'
+                counts[state] = counts.get(state, 0) + 1
+            self.stdout.write(str(counts))
+            return
         if options['retry_job']:
             if not options['actor']:
                 raise CommandError('A reviewed ID retry requires an authorized staff actor.')
