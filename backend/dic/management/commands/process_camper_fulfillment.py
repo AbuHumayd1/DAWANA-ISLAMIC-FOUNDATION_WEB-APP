@@ -42,7 +42,7 @@ class Command(BaseCommand):
             orders = active_orders().filter(edition_id=options['edition'],
                 registration_basis='paid', status='confirmed', payment_status='paid'
             ).annotate(missing_id=Exists(missing)).filter(missing_id=True).exclude(
-                camperfulfillmentjob__state__in=['held', 'failed', 'completed', 'processing']
+                fulfillment_job__state__in=['held', 'failed', 'completed', 'processing']
             ).order_by('pk').values_list('pk', flat=True)[:options['limit']]
             counts = {}
             for order_id in list(orders):
