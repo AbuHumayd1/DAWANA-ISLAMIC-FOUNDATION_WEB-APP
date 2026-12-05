@@ -24,7 +24,7 @@ def capabilities():
         'google': {'available': available,
             'message': 'Google sign-in is available for explicitly linked accounts.' if available else 'Google sign-in is not configured. Use your verified booking contact.'},
         'classes': {'available': True,
-            'message': 'Approved academic classes appear after authorized staff assignment; setup may be pending.'}}
+            'message': 'Approved camp classes appear after authorized staff assignment; setup may be pending.'}}
 
 
 def class_assignment(registration_basis, participant_id=None, edition=None):
