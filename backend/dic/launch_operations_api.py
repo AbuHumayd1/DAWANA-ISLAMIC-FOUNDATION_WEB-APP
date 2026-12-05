@@ -136,7 +136,7 @@ class LaunchOperationsBase(OperationsBaseView):
         require_campsite_staff(request.user)
         permissions = ('manage_dic_classes',) if self.domain == 'classes' else ('manage_dic_announcements', 'publish_dic_announcements')
         if not any(request.user.has_perm('dic.' + value) for value in permissions):
-            raise PermissionDenied('Explicit academic or announcement permission is required.')
+            raise PermissionDenied('Explicit Camp Classes or announcement permission is required.')
         require_launch_storage(self.domain)
 
 
@@ -218,7 +218,8 @@ class OperationsAssignmentsView(LaunchOperationsBase):
         result = []
         for camper in page['results']:
             row = assigned.get(str(camper.pk))
-            result.append(dict(id=str(camper.pk), name=camper.full_name,
+            from .academic_automation import class_name
+            result.append(dict(id=str(camper.pk), name=camper.full_name, recommended_class=class_name(camper, edition),
                 assignment=dict(id=row.pk, academic_class=row.academic_class_id, class_name=row.academic_class.name,
                     active=row.academic_class.active, version=row.updated_at.isoformat()) if row else None))
         page['results'] = result
