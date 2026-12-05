@@ -26,15 +26,16 @@ def class_name(participant, edition):
 
 
 @transaction.atomic
-def assign_unassigned(edition, participant_ids=None):
+def assign_unassigned(edition, participant_ids=None, *, actor=None):
     if edition.year != 2026 or getattr(settings, 'DAWANA_WEBSITE_ONLY', False):
         return 0
     if not {AcademicClass._meta.db_table, AcademicAssignment._meta.db_table}.issubset(connection.introspection.table_names()):
         return 0
     from django.contrib.auth import get_user_model
-    actor = get_user_model().objects.filter(pk=getattr(settings, 'DIC_AUTOMATION_ACTOR_ID', 0),
-        is_active=True, is_staff=True).first()
-    if not actor or not actor.has_perm('dic.manage_dic_classes'):
+    if actor is None:
+        actor = get_user_model().objects.filter(pk=getattr(settings, 'DIC_AUTOMATION_ACTOR_ID', 0),
+            is_active=True, is_staff=True).first()
+    if not actor or not actor.is_active or not actor.is_staff or not actor.has_perm('dic.manage_dic_classes'):
         return 0
     edition = CampEdition.objects.select_for_update().get(pk=edition.pk)
     classes = {c.name: c for c in AcademicClass.objects.filter(edition=edition, active=True)}

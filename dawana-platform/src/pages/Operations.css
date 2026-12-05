@@ -593,3 +593,58 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
   .ops-housing-review-card .ops-housing-review-controls { display:grid; grid-template-columns:minmax(0,1fr); }
   .ops-housing-review-card .ops-button { width:100%; min-height:44px; }
 }
+
+/* Operations workspace: shared, scoped control hierarchy and responsive directory. */
+.ops-app { --ops-action:#176447; --ops-action-hover:#104b36; --ops-control-border:#aebfb6; }
+.ops-app .ops-button, .ops-app .cm-page button, .ops-app .ops-pagination button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  box-sizing:border-box; min-height:40px; padding:8px 13px; font-weight:650;
+  line-height:1.3; font-size:.875rem; border:1px solid var(--ops-control-border);
+  border-radius:8px; color:#174c38; background:#fff; cursor:pointer;
+  text-decoration:none; white-space:normal; text-align:center;
+}
+.ops-app .ops-button-primary, .ops-app .cm-form button[type="submit"] {
+  color:#fff; background:var(--ops-action); border-color:var(--ops-action);
+}
+.ops-app .ops-button-primary:hover:not(:disabled), .ops-app .cm-form button[type="submit"]:hover:not(:disabled) {
+  color:#fff; background:var(--ops-action-hover);
+}
+.ops-app .ops-button-secondary:hover:not(:disabled), .ops-app .cm-page button[type="button"]:hover:not(:disabled) {
+  color:#174c38; background:#eaf3ed; border-color:#56846a;
+}
+.ops-app button:disabled { cursor:not-allowed; opacity:.58; }
+.ops-app .ops-panel { min-width:0; }
+.ops-app .ops-page-heading { margin-bottom:18px; }
+.ops-app .ops-page-heading h1 { font-size:clamp(1.45rem,2.4vw,2rem); line-height:1.2; margin-block:5px; }
+.ops-app .ops-page-heading p { max-width:72ch; margin-block:5px; }
+.ops-app .ops-panel h2 { font-size:1.05rem; line-height:1.4; }
+.ops-app .ops-table-wrap { max-width:100%; overflow-x:auto; }
+.ops-app .ops-table th, .ops-app .ops-table td { padding:10px 12px; vertical-align:middle; }
+.ops-app .ops-table td:first-child { overflow-wrap:normal; word-break:normal; }
+.ops-app .ops-id-directory { padding:6px 16px; }
+.ops-id-row { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(100px,.65fr) minmax(0,1.6fr); align-items:center; gap:12px; padding:13px 0; border-bottom:1px solid var(--line); }
+.ops-id-row:last-child { border-bottom:0; }
+.ops-id-person { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.ops-id-person small { color:var(--text-muted); line-height:1.4; }
+.ops-id-badge { display:inline-block; justify-self:start; padding:4px 9px; border:1px solid #d4ddd7; background:#f4f5f3; color:#40584a; border-radius:20px; font-size:.75rem; font-weight:600; }
+.ops-id-badge.is-current { background:#e4f2e9; color:#205d40; border-color:#bcd8c7; }
+.ops-id-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+.ops-id-more summary { cursor:pointer; font-weight:600; font-size:.8rem; color:var(--heading); padding:8px; }
+.ops-id-menu { display:grid; gap:6px; padding:6px; }
+.ops-dialog-backdrop { position:fixed; inset:0; z-index:1000; background:rgba(13,35,25,.5); display:grid; place-items:center; padding:16px; }
+.ops-action-dialog { width:min(100%,480px); max-height:calc(100dvh - 32px); overflow:auto; background:#fff; padding:22px; box-sizing:border-box; border-radius:14px; }
+.ops-action-dialog form { display:grid; gap:14px; }
+.ops-action-dialog .ops-filter { display:grid; gap:5px; }
+.ops-success { color:#176447; font-weight:600; }
+@media(max-width:1000px) {
+  .ops-id-row { grid-template-columns:minmax(0,1fr) auto; }
+  .ops-id-row .ops-id-actions { grid-column:1/-1; }
+}
+@media(max-width:680px) {
+  .ops-app .ops-button, .ops-app .cm-page button, .ops-app .ops-pagination button { min-height:44px; }
+  .ops-app .ops-panel { padding:14px; }
+  .ops-app .ops-id-directory { padding:2px 12px; }
+  .ops-id-row { gap:10px; }
+  .ops-id-actions > button { flex:1 1 115px; }
+  .ops-app .ops-table td,.ops-app .ops-table th { padding:9px 10px; }
+}
