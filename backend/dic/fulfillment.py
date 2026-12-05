@@ -4,6 +4,7 @@ Disabled by default. Payment settlement only enqueues; workers process later.
 No redirect, portal read, or UI rendering can issue a credential.
 """
 import secrets
+import logging
 from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -78,6 +79,56 @@ def dispatch(job_id):
     """Explicit ID dispatch; payment itself never executes fulfillment."""
     if enabled():
         return process(job_id)
+
+
+def recover_order(order_id):
+    """Trusted post-commit or authenticated booking recovery, never a GET."""
+    if not enabled() or getattr(settings, 'DAWANA_WEBSITE_ONLY', False):
+        return None
+    try:
+        # Validate the dedicated authority before creating work. Configuration
+        # errors must not leave otherwise eligible jobs permanently held.
+        authority()
+        from .registration_scope import active_orders
+        from .settlement_evidence import order_has_verified_settlement
+        from .models import PaymentAttempt
+        with transaction.atomic():
+            order = active_orders(RegistrationOrder.objects.select_for_update()).filter(
+                pk=order_id, registration_basis='paid', status='confirmed',
+                payment_status='paid').first()
+            if not order or not order_has_verified_settlement(order):
+                return None
+            attempt = PaymentAttempt.objects.filter(order=order, status='successful').first()
+            if not attempt:
+                return None
+            job_id = enqueue_verified(order, attempt)
+        if job_id:
+            return dispatch(job_id)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            'Digital ID recovery deferred; verified payment is unchanged.')
+    return None
+
+
+def schedule_recovery(order, attempt):
+    """Persist the outbox with settlement; execute only after commit."""
+    if not enabled():
+        return
+    try:
+        with transaction.atomic():
+            enqueue_verified(order, attempt)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            'Digital ID enqueue deferred; verified payment is unchanged.')
+    transaction.on_commit(lambda: recover_order(order.pk), robust=True)
+
+
+def recover_authorized_orders(orders):
+    """Only server-authorized booking scopes; at most two orders per request."""
+    if not enabled():
+        return
+    for order in list(orders)[:2]:
+        recover_order(order.pk)
 
 
 def _group_items(order, *, lock=True):
