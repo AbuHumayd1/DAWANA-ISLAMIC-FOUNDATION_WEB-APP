@@ -31,3 +31,7 @@
   .cm-table-wrap th,.cm-table-wrap td { padding:.5rem; }
   .cm-record-list > li { align-items:stretch; }
 }
+
+.cm-assignment-review { border-top:1px solid var(--line); padding-top:12px; margin-top:14px; }
+.cm-assignment-review p { margin-block:0 8px; }
+.cm-record-list > li > div { overflow-wrap:anywhere; }

@@ -91,9 +91,9 @@ export default function AftercampReport() {
     return()=>controller.abort()
   },[edition,refresh])
   const data=report.data
-  return <main className="aftercamp-page">
+  return <section className="aftercamp-page" aria-labelledby="aftercamp-heading">
     <div className="ops-page-heading aftercamp-header">
-      <div><span className="aftercamp-eyebrow">EDITION PERFORMANCE · EVIDENCE BRIEF</span><h1>Comprehensive camp report</h1><p>A consolidated view of available camp records. No repeated filters or technical spreadsheets.</p></div>
+      <div><span className="aftercamp-eyebrow">EDITION PERFORMANCE · EVIDENCE BRIEF</span><h1 id="aftercamp-heading">Comprehensive camp report</h1><p>A consolidated view of available camp records. No repeated filters or technical spreadsheets.</p></div>
       <button type="button" className="ops-button ops-button-secondary" onClick={()=>setRefresh(n=>n+1)}>↻ Refresh report</button>
     </div>
     <div className="aftercamp-controls">
@@ -144,5 +144,5 @@ export default function AftercampReport() {
       {data.editorial_drafts?.length>0&&<CommitteeEditor edition={edition} items={data.editorial_drafts} onSaved={()=>setRefresh(n=>n+1)}/>}
       <details className="aftercamp-notes aftercamp-general-notes"><summary>Scope, methodology and missing sources</summary><ul>{data.methodology.map((note,i)=><li key={i}>{note}</li>)}</ul></details>
     </>}
-  </main>
+  </section>
 }

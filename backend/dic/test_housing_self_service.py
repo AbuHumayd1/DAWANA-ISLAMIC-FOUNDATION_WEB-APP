@@ -212,3 +212,72 @@ class PortalHousingTests(HousingFixtures, TestCase):
         for person, name in zip(people[2:] + [private], ("Ta'lim", "Tahdheeb", "Tahdheeb", "Da'wah", "Da'wah", "Da'wah")):
             self.assertEqual(AcademicAssignment.objects.get(edition=self.edition, participant=person).academic_class.name, name)
         self.assertFalse(AcademicAssignment.objects.filter(participant__in=[people[0], unpaid]).exists())
+
+    def test_dic2026_operations_auto_allocation_is_csrf_protected_audited_and_idempotent(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+        from .models import AcademicAssignment, AcademicClass, DICAdminAuditEvent
+
+        self._set_up_independent_dic2026()
+        self.edition.is_active = True
+        self.edition.save(update_fields=['is_active'])
+        eligible = self.participant(age=10, name='Synthetic eligible camper')
+        manual = self.participant(age=16, name='Synthetic manually assigned camper')
+        unpaid = self.participant(age=18, name='Synthetic unpaid camper', paid=False)
+        original = AcademicAssignment.objects.create(edition=self.edition, participant=manual,
+            academic_class=AcademicClass.objects.get(edition=self.edition, name="Ta'lim"))
+        actor = get_user_model().objects.create_user(username='synthetic-class-manager', is_staff=True)
+        actor.user_permissions.set(Permission.objects.filter(content_type__app_label='dic',
+            codename__in=['can_view_dic_operations', 'manage_dic_classes']))
+        client = APIClient(enforce_csrf_checks=True)
+        url = reverse('dic:operations-class-assignments') + f'?edition={self.edition.pk}'
+        self.assertEqual(client.post(url, {'action': 'auto_allocate'}, format='json').status_code, 403)
+        client.force_login(actor)
+        self.assertEqual(client.post(url, {'action': 'auto_allocate'}, format='json').status_code, 403)
+        token = client.get(reverse('dic:operations-csrf')).json()['csrfToken']
+        def allocate():
+            return client.post(url, {'action': 'auto_allocate'}, format='json', HTTP_X_CSRFTOKEN=token)
+        with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=0):
+            recommendations = {row['id']: row['recommended_class'] for row in client.get(url).json()['results']}
+            self.assertEqual(recommendations[str(eligible.pk)], 'Tahdheeb')
+            response = allocate()
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.json(), {'assigned_count': 1})
+            self.assertEqual(allocate().json(), {'assigned_count': 0})
+        assigned = AcademicAssignment.objects.get(participant=eligible, edition=self.edition)
+        self.assertEqual(assigned.academic_class.name, 'Tahdheeb')
+        self.assertEqual(AcademicAssignment.objects.get(pk=original.pk).academic_class.name, "Ta'lim")
+        self.assertFalse(AcademicAssignment.objects.filter(participant=unpaid).exists())
+        event = DICAdminAuditEvent.objects.get(target_type='AcademicAssignment', target_id=str(assigned.pk))
+        self.assertEqual(event.actor_id, actor.pk)
+
+    def test_dic2026_class_command_previews_and_refuses_stale_expected_count(self):
+        from io import StringIO
+        from django.core.management import call_command, CommandError
+        from django.db import connection
+        from .models import AcademicAssignment, AcademicClass
+
+        self._set_up_independent_dic2026()
+        self.edition.is_active = True
+        self.edition.save(update_fields=['is_active'])
+        self.participant(age=9)
+        stdout = StringIO()
+        options = dict(database_name=connection.settings_dict['NAME'], edition=self.edition.pk,
+                       actor=self.actor.pk, stdout=stdout)
+        with override_settings(DAWANA_WEBSITE_ONLY=False):
+            call_command('backfill_dic_camp_classes', **options)
+            self.assertIn('Eligible unassigned campers: 1. No changes made.', stdout.getvalue())
+            self.assertFalse(AcademicAssignment.objects.exists())
+            with self.assertRaisesMessage(CommandError, 'eligible allocation count changed'):
+                call_command('backfill_dic_camp_classes', apply=True, expected_count=2, **options)
+            self.assertFalse(AcademicAssignment.objects.exists())
+            AcademicClass.objects.filter(edition=self.edition, name="Da'wah").update(active=False)
+            with self.assertRaisesMessage(CommandError, 'Configure active'):
+                call_command('backfill_dic_camp_classes', **options)
+            AcademicClass.objects.filter(edition=self.edition, name="Da'wah").update(active=True)
+            call_command('backfill_dic_camp_classes', apply=True, expected_count=1, **options)
+            self.assertEqual(AcademicAssignment.objects.count(), 1)
+            call_command('backfill_dic_camp_classes', apply=True, expected_count=0, **options)
+            self.assertEqual(AcademicAssignment.objects.count(), 1)

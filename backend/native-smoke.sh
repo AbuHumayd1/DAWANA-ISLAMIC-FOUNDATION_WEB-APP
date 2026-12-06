@@ -23,7 +23,9 @@ if worker_output=$(bash backend/native-start.sh worker 2>&1); then
   echo 'Worker unexpectedly accepted minimal web configuration.' >&2
   exit 1
 fi
-printf '%s' "$worker_output" | grep -q 'Explicit application mode and automation actor are required'
+# ZevCloud's full-launch profile enables the worker role. The minimal web
+# configuration must still fail closed on the missing automation actor.
+printf '%s' "$worker_output" | grep -q 'Worker automation actor requires a valid positive integer DIC_AUTOMATION_ACTOR_ID'
 bash backend/native-start.sh web &
 web_pid=$!
 cleanup() {
@@ -52,9 +54,10 @@ done
 [ "$(probe /dic/participant)" = 404 ]
 [ "$(probe /api/v1/not-a-route/)" = 404 ]
 [ "$(probe /assets/missing.js)" = 404 ]
-# A working API/CSRF endpoint must not make unavailable DB/worker readiness pass.
+# Dependency readiness must fail closed. The separate web-only probe must
+# stay healthy so a database outage does not restart the web process.
 [ "$(probe /api/v1/health/)" = 503 ]
-[ "$(probe /api/v1/health/web/)" = 503 ]
+[ "$(probe /api/v1/health/web/)" = 200 ]
 [ "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'Host: native.example.test' http://127.0.0.1:8080/)" = 400 ]
 # Exercise real cross-origin CSRF bootstrap/preflight without database access.
 headers=$(curl --silent --fail --dump-header - --output /dev/null --max-time 10 \

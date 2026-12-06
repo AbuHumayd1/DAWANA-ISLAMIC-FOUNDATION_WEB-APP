@@ -1,6 +1,6 @@
 export const navigation = [
   { label: 'Timetables', to: '/dic/operations/timetables', icon: 'clipboard', permission: 'timetables' },
-  { label: 'Classes', to: '/dic/operations/classes', icon: 'users', permission: 'classes', campsite: true },
+  { label: 'Camp Classes', to: '/dic/operations/classes', icon: 'users', permission: 'classes', campsite: true },
   { label: 'Announcements', to: '/dic/operations/announcements', icon: 'clipboard', permission: 'announcements', campsite: true },
   { label: 'Overview', to: '/dic/operations', icon: 'grid' },
   { label: 'Camp Check-in', to: '/dic/operations/check-in', icon: 'clipboard', campsite: true },

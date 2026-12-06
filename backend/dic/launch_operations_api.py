@@ -136,7 +136,7 @@ class LaunchOperationsBase(OperationsBaseView):
         require_campsite_staff(request.user)
         permissions = ('manage_dic_classes',) if self.domain == 'classes' else ('manage_dic_announcements', 'publish_dic_announcements')
         if not any(request.user.has_perm('dic.' + value) for value in permissions):
-            raise PermissionDenied('Explicit academic or announcement permission is required.')
+            raise PermissionDenied('Explicit Camp Classes or announcement permission is required.')
         require_launch_storage(self.domain)
 
 
@@ -151,10 +151,13 @@ class LaunchOptionsView(LaunchOperationsBase):
             raise PermissionDenied('Editor permission is required.')
 
     def get(self, request):
-        return Response(dict(editions=list(CampEdition.objects.order_by('-year', '-pk').values('id', 'name')),
+        editions = [dict(id=row['id'], name=row['name'],
+                         supports_auto_allocation=row['year'] == 2026 and row['is_active'])
+                    for row in CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year', 'is_active')]
+        return Response(dict(editions=editions,
             supports=dict(capacity=False, teachers=False, assignment_ending=False,
                 audience_selection=False, approval_submission=False, content_versions=False),
-            academic_eligibility='Registered non-tutor camper in this edition, as defined by the existing academic assignment validator.'))
+            academic_eligibility='Registered non-tutor camper in this edition, as defined by the existing Camp Classes assignment rules.'))
 
 
 class OperationsClassesView(LaunchOperationsBase):
@@ -193,6 +196,10 @@ class OperationsClassDetailView(LaunchOperationsBase):
         return Response(class_row(row))
 
 
+class AutoAssignmentInput(StrictInput):
+    action = serializers.ChoiceField(choices=('auto_allocate',))
+
+
 class OperationsAssignmentsView(LaunchOperationsBase):
     def get(self, request):
         edition = edition_for(request)
@@ -215,10 +222,11 @@ class OperationsAssignmentsView(LaunchOperationsBase):
             rows = rows.filter(pk__in=assignments.filter(academic_class_id=class_id).values('participant_id'))
         page = page_of(rows, request)
         assigned = {str(row.participant_id): row for row in assignments.filter(participant_id__in=[p.pk for p in page['results']])}
+        from .academic_automation import class_name
         result = []
         for camper in page['results']:
             row = assigned.get(str(camper.pk))
-            result.append(dict(id=str(camper.pk), name=camper.full_name,
+            result.append(dict(id=str(camper.pk), name=camper.full_name, recommended_class=class_name(camper, edition),
                 assignment=dict(id=row.pk, academic_class=row.academic_class_id, class_name=row.academic_class.name,
                     active=row.academic_class.active, version=row.updated_at.isoformat()) if row else None))
         page['results'] = result
@@ -226,7 +234,13 @@ class OperationsAssignmentsView(LaunchOperationsBase):
 
     @transaction.atomic
     def post(self, request):
-        data = validated(AssignmentInput, request.data)
+        payload = request.data
+        if isinstance(payload, dict) and payload.get('action') == 'auto_allocate':
+            validated(AutoAssignmentInput, payload)
+            from .academic_automation import assign_unassigned
+            edition = edition_for(request)
+            return Response({'assigned_count': call_service(assign_unassigned, edition, actor=request.user, strict=True)})
+        data = validated(AssignmentInput, payload)
         edition = edition_for(request)
         # Serialize lookup and creation with Admin and service writes for this edition.
         CampEdition.objects.select_for_update().get(pk=edition.pk)

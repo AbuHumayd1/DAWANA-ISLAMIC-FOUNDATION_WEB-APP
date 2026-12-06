@@ -19,7 +19,7 @@ QUESTIONS = {**LEGACY_QUESTIONS,
         'meals': "Today's meals", 'comfort': 'Accommodation and comfort',
         'organisation': "Today's activities and general organization"},
         'comments': {'suggestions': 'Comments and suggestions (optional)'}},
-    'final': {'ratings': {'overall': 'Overall camp experience', 'knowledge': 'Academic classes and lectures',
+    'final': {'ratings': {'overall': 'Overall camp experience', 'knowledge': 'Camp classes and lectures',
         'meals': 'Feeding', 'comfort': 'Accommodation and comfort',
         'organisation': 'Camp organization', 'welfare': 'Welfare and care', 'activities': 'Camp activities'},
         'comments': {'suggestions': 'Suggestions for future editions (optional)'}, 'recommend': True}}

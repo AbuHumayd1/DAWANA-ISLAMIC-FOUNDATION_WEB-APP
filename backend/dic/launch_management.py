@@ -47,7 +47,7 @@ def audit_launch(row, actor, action, before, reason=''):
 def save_academic(row, actor, *, expected=None, reason=''):
     require_launch_permission(actor, 'manage_dic_classes')
     if not isinstance(row, (AcademicClass, AcademicAssignment)):
-        raise ValidationError('Only academic class or assignment records are supported.')
+        raise ValidationError('Only camp class or assignment records are supported.')
     CampEdition.objects.select_for_update().get(pk=row.edition_id)
     before = None
     if row.pk:

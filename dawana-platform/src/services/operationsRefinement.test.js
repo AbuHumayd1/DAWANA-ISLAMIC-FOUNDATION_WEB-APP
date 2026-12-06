@@ -146,3 +146,10 @@ test('new scoring workspaces retain permission gates and never create a separate
   assert.doesNotMatch(source, /import MediaManagement from/)
   assert.match(source, /path="media-management" element=\{<Navigate to="\/media-studio" replace/)
 })
+
+test('comprehensive camp report exposes a labelled section without adding a nested main landmark', () => {
+  const source = fs.readFileSync(new URL('../pages/AftercampReport.jsx', import.meta.url), 'utf8')
+  assert.match(source, /<section className="aftercamp-page" aria-labelledby="aftercamp-heading">/)
+  assert.match(source, /<h1 id="aftercamp-heading">Comprehensive camp report<\/h1>/)
+  assert.doesNotMatch(source, /<\/?main\b/)
+})
