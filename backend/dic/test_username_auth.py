@@ -78,6 +78,41 @@ class UsernameAuthenticationTests(APITestCase):
             factory.assert_not_called()
         self.assertFalse(ParticipantPortalGrant.objects.exists())
 
+    def test_explicit_scoped_payment_reconciliation_previews_reads_and_never_initializes(self):
+        from io import StringIO
+        from django.core.cache import cache
+        from django.core.management import call_command, CommandError
+        from django.db import connection
+        from dic.payments import PaystackConfigurationError
+
+        attempt = self.create_pending_attempt()
+        cache.delete(f'dic-payment-recovery:{attempt.pk}')
+        output = StringIO()
+        options = dict(edition=self.order.edition_id, payments_only=True, limit=1, stdout=output)
+        self.order.edition.is_active = True
+        self.order.edition.save(update_fields=['is_active'])
+        with patch('dic.payment_recovery.PaystackClient') as factory:
+            call_command('reconcile_dic_payments', **options)
+            self.assertIn('Eligible payment references: 1; no changes made.', output.getvalue())
+            with self.assertRaisesMessage(CommandError, 'database-name confirmation'):
+                call_command('reconcile_dic_payments', apply=True, database_name='incorrect', **options)
+            factory.assert_not_called()
+            factory.side_effect = PaystackConfigurationError('Private diagnostic must not be emitted.')
+            with self.assertRaisesMessage(CommandError, 'Payment verification is not configured'):
+                call_command('reconcile_dic_payments', apply=True, database_name=connection.settings_dict['NAME'], **options)
+            factory.side_effect = None
+            factory.return_value.timeout = 10
+            factory.return_value.verify_transaction.return_value = self.provider_result(attempt.reference)
+            call_command('reconcile_dic_payments', apply=True, database_name=connection.settings_dict['NAME'], **options)
+            self.assertEqual(factory.return_value.timeout, 4)
+            factory.return_value.verify_transaction.assert_called_once_with(attempt.reference)
+            factory.return_value.initialize_transaction.assert_not_called()
+        self.assertIn("'settled': 1", output.getvalue())
+        self.assertNotIn('classes_assigned', output.getvalue())
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, 'paid')
+        self.assertEqual(self.order.payment_attempts.count(), 1)
+
     def test_paid_login_logout_scope_and_refund_revocation_without_email(self):
         self.settle()
         self.client = APIClient(enforce_csrf_checks=True)

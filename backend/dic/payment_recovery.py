@@ -22,15 +22,21 @@ def candidates():
     ).exclude(failure_code='provider_rejected_initialization')
 
 
-def recover_attempts(query, limit=1, timeout=4):
+def recover_attempts(query, limit=1, timeout=4, *, require_configuration=False):
     """Bound provider traffic; cache lease also throttles unavailable responses."""
     counts = dict(checked=0, settled=0, unavailable=0)
     try:
         client = PaystackClient()
     except PaystackConfigurationError:
+        if require_configuration:
+            raise
         return counts
     client.timeout = min(client.timeout, timeout)
-    for attempt in query.order_by(F('verified_at').asc(nulls_first=True), 'pk')[:limit]:
+    # A leased first item must not prevent the next due item being considered.
+    # Cap both the database scan and actual provider calls.
+    for attempt in query.order_by(F('verified_at').asc(nulls_first=True), 'pk')[:5 * limit]:
+        if counts['checked'] >= limit:
+            break
         key = f'dic-payment-recovery:{attempt.pk}'
         if not cache.add(key, 1, timeout=120):
             continue
