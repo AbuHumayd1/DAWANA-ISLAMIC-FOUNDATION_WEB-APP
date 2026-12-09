@@ -12,7 +12,7 @@ class TimetableEntry(models.Model):
     timetable_type = models.CharField(max_length=12, choices=TYPES)
     title = models.CharField(max_length=200, blank=True)
     lecturer = models.CharField(max_length=200, blank=True)
-    audience = models.CharField(max_length=12, choices=[('all','General camp'),('talim',"Ta'lim: 5-9"),('tahdheeb','Tahdheeb: 10-15'),('dawah',"Da'wah: 16+"),('adults','Adults: 18+')], default='all')
+    audience = models.CharField(max_length=12, choices=[('all','General camp'),('talim',"Ta'lim"),('tahdheeb','Tahdheeb (both groups)'),('tahdheeb_l','Tahdheeb Lower'),('tahdheeb_u','Tahdheeb Upper'),('dawah',"Da'wah"),('adults','Adults: 18+')], default='all')
     gender = models.CharField(max_length=6, choices=[('all','Everyone'),('male','Brothers'),('female','Sisters')], default='all')
     meal = models.CharField(max_length=10, blank=True, choices=[('breakfast','Breakfast'),('lunch','Lunch'),('dinner','Dinner')])
     date = models.DateField()
@@ -47,6 +47,16 @@ class TimetableEntry(models.Model):
             models.CheckConstraint(condition=Q(certainty__in=['confirmed', 'proposed', 'unspecified']), name='dic_tt_valid_certainty'),
         ]
 
+    def overlapping_audiences(self):
+        if self.audience == 'all':
+            return Q()
+        groups = {
+            'dawah': ['adults'], 'adults': ['dawah'],
+            'tahdheeb': ['tahdheeb_l', 'tahdheeb_u'],
+            'tahdheeb_l': ['tahdheeb'], 'tahdheeb_u': ['tahdheeb'],
+        }
+        return Q(audience__in=['all', self.audience] + groups.get(self.audience, []))
+
     def clean(self):
         super().clean()
         if self.edition_id and self.date:
@@ -65,7 +75,7 @@ class TimetableEntry(models.Model):
                     timetable_type=self.timetable_type, start_time__lt=self.end_time,
                     end_time__gt=self.start_time).exclude(pk=self.pk).filter(
                         Q(gender='all') | Q(gender=self.gender) if self.gender != 'all' else Q()
-                    ).filter(Q(audience='all') | Q(audience=self.audience) | Q(audience__in=['dawah','adults']) if self.audience in ('dawah','adults') else (Q(audience='all') | Q(audience=self.audience) if self.audience != 'all' else Q())).exists():
+                    ).filter(self.overlapping_audiences()).exists():
                 raise ValidationError('This time range overlaps another entry in this timetable and edition.')
 
     def save(self, *args, **kwargs):
