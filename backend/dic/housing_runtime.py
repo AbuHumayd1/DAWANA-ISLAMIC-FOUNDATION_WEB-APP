@@ -11,10 +11,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import connections
+from django.db.models import Q
+from django.utils import timezone
 
-from .housing_queue import claim, discover, process_claim
+from .housing_queue import LEASE, claim, discover, process_claim
 from .housing_service import permitted, require_automation
-from .models import CampEdition
+from .models import CampEdition, HousingJob
 
 logger = logging.getLogger(__name__)
 INTERVAL = 15
@@ -35,6 +37,12 @@ def process_housing_cycle(*, discover_missing=False):
     permitted(actor, 'can_allocate_participants')
     processed = 0
     for edition in CampEdition.objects.filter(is_active=True).order_by('pk'):
+        now = timezone.now()
+        due = HousingJob.objects.filter(edition=edition).filter(
+            Q(state='pending') | Q(state='processing', claimed_at__lt=now - LEASE)
+        ).filter(Q(retry_at__isnull=True) | Q(retry_at__lte=now))
+        if not discover_missing and not due.exists():
+            continue
         # Do not claim jobs when the approved configuration is unavailable.
         require_automation(edition)
         if discover_missing:
@@ -66,7 +74,11 @@ def run_housing_loop(stopped):
                 logger.warning('Automatic housing cycle unavailable; inspect approved configuration and queue.')
                 next_warning = now + DISCOVERY_INTERVAL
         finally:
-            connections.close_all()
+            try:
+                connections.close_all()
+            except Exception:
+                # A transient disconnect must not terminate the housing loop.
+                pass
         stopped.wait(INTERVAL)
 
 
