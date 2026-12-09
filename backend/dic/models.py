@@ -1571,3 +1571,18 @@ from .studio_publication_models import StudioCollection, StudioPublication  # no
 
 # Grouped, destination-aware media publications.
 from .studio_carousel_models import StudioCarousel, StudioCarouselSlide, StudioCarouselPlacement  # noqa: E402,F401
+
+
+class RegistrationTicketNumber(models.Model):
+    """Edition-local public number; never reuse issued numbers or alter QR identity."""
+    edition = models.ForeignKey(CampEdition, on_delete=models.PROTECT)
+    item = models.OneToOneField(RegistrationOrderItem, on_delete=models.PROTECT, related_name='public_ticket_number')
+    number = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('edition', 'number'), name='dic_ticket_edition_number_unique'),
+            models.CheckConstraint(condition=Q(number__gte=1), name='dic_ticket_number_positive'),
+        ]
+
+

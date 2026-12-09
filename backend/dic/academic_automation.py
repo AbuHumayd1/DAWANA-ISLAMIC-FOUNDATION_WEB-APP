@@ -11,7 +11,7 @@ from .allocation import paid_participants
 from .launch_management import save_academic
 
 logger = logging.getLogger(__name__)
-CLASS_NAMES = {"Da'wah", "Tahdheeb", "Ta'lim"}
+CLASS_NAMES = {"Da'wah", "Tahdheeb Lower", "Tahdheeb Upper", "Ta'lim"}
 
 
 def class_name(participant, edition):
@@ -23,7 +23,7 @@ def class_name(participant, edition):
         age = age_on(participant, edition)
     except ValidationError:
         return None
-    return "Da'wah" if age >= 16 else "Tahdheeb" if age >= 10 else "Ta'lim" if age >= 5 else None
+    return "Da'wah" if age >= 17 else "Tahdheeb Upper" if age >= 14 else "Tahdheeb Lower" if age >= 11 else "Ta'lim" if age >= 0 else None
 
 
 @transaction.atomic
@@ -53,7 +53,7 @@ def assign_unassigned(edition, participant_ids=None, *, actor=None, strict=False
         age_reference(edition)
     classes = {c.name: c for c in AcademicClass.objects.filter(edition=edition, active=True)}
     if not CLASS_NAMES.issubset(classes):
-        return unavailable("Configure active Ta'lim, Tahdheeb and Da'wah classes before auto allocation.")
+        return unavailable("Configure all four active Camp Classes before auto allocation.")
     assigned = AcademicAssignment.objects.filter(edition=edition).values('participant_id')
     participants = paid_participants(edition, participant_ids).exclude(pk__in=assigned)
     if participant_ids is not None:
