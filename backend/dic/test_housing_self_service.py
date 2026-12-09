@@ -205,13 +205,14 @@ class PortalHousingTests(HousingFixtures, TestCase):
         manual = AcademicAssignment.objects.create(edition=self.edition, participant=people[1],
             academic_class=AcademicClass.objects.get(edition=self.edition, name="Da'wah"))
         with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=self.actor.pk):
-            self.assertEqual(assign_unassigned(self.edition), 6)
+            self.assertEqual(assign_unassigned(self.edition), 7)
             self.assertEqual(assign_unassigned(self.edition), 0)
         manual.refresh_from_db()
         self.assertEqual(manual.academic_class.name, "Da'wah")
-        for person, name in zip(people[2:] + [private], ("Ta'lim", "Tahdheeb", "Tahdheeb", "Da'wah", "Da'wah", "Da'wah")):
+        for person, name in zip(people[2:] + [private], ("Ta'lim", "Ta'lim", "Tahdheeb Upper", "Tahdheeb Upper", "Da'wah", "Da'wah")):
             self.assertEqual(AcademicAssignment.objects.get(edition=self.edition, participant=person).academic_class.name, name)
-        self.assertFalse(AcademicAssignment.objects.filter(participant__in=[people[0], unpaid]).exists())
+        self.assertEqual(AcademicAssignment.objects.get(participant=people[0], edition=self.edition).academic_class.name, "Ta'lim")
+        self.assertFalse(AcademicAssignment.objects.filter(participant=unpaid).exists())
 
     def test_dic2026_operations_auto_allocation_is_csrf_protected_audited_and_idempotent(self):
         from django.contrib.auth import get_user_model
@@ -241,13 +242,13 @@ class PortalHousingTests(HousingFixtures, TestCase):
             return client.post(url, {'action': 'auto_allocate'}, format='json', HTTP_X_CSRFTOKEN=token)
         with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=0):
             recommendations = {row['id']: row['recommended_class'] for row in client.get(url).json()['results']}
-            self.assertEqual(recommendations[str(eligible.pk)], 'Tahdheeb')
+            self.assertEqual(recommendations[str(eligible.pk)], "Ta'lim")
             response = allocate()
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual(response.json(), {'assigned_count': 1})
             self.assertEqual(allocate().json(), {'assigned_count': 0})
         assigned = AcademicAssignment.objects.get(participant=eligible, edition=self.edition)
-        self.assertEqual(assigned.academic_class.name, 'Tahdheeb')
+        self.assertEqual(assigned.academic_class.name, "Ta'lim")
         self.assertEqual(AcademicAssignment.objects.get(pk=original.pk).academic_class.name, "Ta'lim")
         self.assertFalse(AcademicAssignment.objects.filter(participant=unpaid).exists())
         event = DICAdminAuditEvent.objects.get(target_type='AcademicAssignment', target_id=str(assigned.pk))
@@ -274,7 +275,7 @@ class PortalHousingTests(HousingFixtures, TestCase):
                 call_command('backfill_dic_camp_classes', apply=True, expected_count=2, **options)
             self.assertFalse(AcademicAssignment.objects.exists())
             AcademicClass.objects.filter(edition=self.edition, name="Da'wah").update(active=False)
-            with self.assertRaisesMessage(CommandError, 'Configure active'):
+            with self.assertRaisesMessage(CommandError, 'Configure all four'):
                 call_command('backfill_dic_camp_classes', **options)
             AcademicClass.objects.filter(edition=self.edition, name="Da'wah").update(active=True)
             call_command('backfill_dic_camp_classes', apply=True, expected_count=1, **options)
