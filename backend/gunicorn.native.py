@@ -19,3 +19,20 @@ errorlog = '-'
 # Include bind/worker lifecycle events without debug configuration dumps.
 loglevel = 'info'
 capture_output = False
+
+
+def post_worker_init(worker):
+    # Only the existing Render API service needs the housing-only fallback.
+    # Other deployment targets retain their explicitly managed workers.
+    if os.environ.get('RENDER') == 'true':
+        from django.conf import settings
+        if not settings.DAWANA_WEBSITE_ONLY and not settings.DIC_BACKGROUND_WORKER_ENABLED:
+            from dic.housing_runtime import start_housing_loop
+            worker.dic_housing_stop, worker.dic_housing_thread = start_housing_loop()
+
+
+def worker_exit(server, worker):
+    stopped = getattr(worker, 'dic_housing_stop', None)
+    if stopped is not None:
+        stopped.set()
+        worker.dic_housing_thread.join(timeout=2)
