@@ -324,13 +324,14 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-skeleton-list { display:grid; gap:9px; padding:14px 0; }
 .ops-skeleton { height:43px; border-radius:7px; background:linear-gradient(90deg, var(--panel-soft) 20%, var(--panel-green) 40%, var(--panel-soft) 60%); background-size:200% 100%; animation:ops-shimmer 1.5s infinite; }
 .ops-login-page, .ops-full-state { display:grid; min-height:100vh; place-items:center; padding:25px; background:radial-gradient(circle at 84% 15%, rgba(200,155,60,.12), transparent 30%), linear-gradient(145deg, var(--panel), var(--panel-green)); }
-.ops-login-card { width:min(440px, 100%); padding:clamp(25px, 6vw, 42px); border:1px solid var(--line); border-radius:15px; background:var(--panel); box-shadow:0 20px 60px rgba(20, 61, 40, .09); }
+.ops-login-page { grid-template-columns:minmax(0, 1fr); }
+.ops-login-card { width:min(440px, 100%); min-width:0; padding:clamp(25px, 6vw, 42px); border:1px solid var(--line); border-radius:15px; background:var(--panel); box-shadow:0 20px 60px rgba(20, 61, 40, .09); }
 .ops-login-heading { margin:36px 0 24px; }
 .ops-login-heading h1 { margin:8px 0; color:var(--heading); font:600 1.875rem var(--font-heading); }
 .ops-login-heading p, .ops-login-footnote { color:var(--heading); font-size:0.875rem; line-height:1.7; }
 .ops-login-form { display:grid; gap:15px; }
 .ops-login-form label { display:grid; gap:7px; color:var(--heading); font-size:0.875rem; font-weight:700; }
-.ops-login-form input { min-height:43px; padding:0 11px; border:1px solid var(--line); border-radius:7px; outline-color:var(--line); background:var(--panel); color:var(--heading); }
+.ops-login-form input { width:100%; min-width:0; min-height:43px; padding:0 11px; border:1px solid var(--line); border-radius:7px; outline-color:var(--line); background:var(--panel); color:var(--heading); }
 .ops-login-form .ops-button { min-height:45px; margin-top:2px; }
 .ops-form-error { margin:0; color:var(--danger-text); font-size:0.875rem; line-height:1.5; }
 .ops-login-footnote { margin:19px 0 0; font-size:0.875rem; }

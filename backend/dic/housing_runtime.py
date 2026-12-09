@@ -24,8 +24,8 @@ DISCOVERY_INTERVAL = 300
 LIMIT = 10
 
 
-def process_housing_cycle(*, discover_missing=False):
-    if getattr(settings, 'DAWANA_WEBSITE_ONLY', True):
+def process_housing_cycle(*, discover_missing=False, stopped=None):
+    if getattr(settings, 'DAWANA_WEBSITE_ONLY', True) or (stopped is not None and stopped.is_set()):
         return 0
     actor_id = getattr(settings, 'DIC_AUTOMATION_ACTOR_ID', 0)
     if type(actor_id) is not int or actor_id <= 0:
@@ -37,6 +37,8 @@ def process_housing_cycle(*, discover_missing=False):
     permitted(actor, 'can_allocate_participants')
     processed = 0
     for edition in CampEdition.objects.filter(is_active=True).order_by('pk'):
+        if stopped is not None and stopped.is_set():
+            break
         now = timezone.now()
         due = HousingJob.objects.filter(edition=edition).filter(
             Q(state='pending') | Q(state='processing', claimed_at__lt=now - LEASE)
@@ -45,9 +47,11 @@ def process_housing_cycle(*, discover_missing=False):
             continue
         # Do not claim jobs when the approved configuration is unavailable.
         require_automation(edition)
-        if discover_missing:
+        if discover_missing and (stopped is None or not stopped.is_set()):
             discover(edition.pk, actor, LIMIT)
-        while processed < LIMIT:
+        # Finish any claim already handed off, but leave the rest in the durable
+        # queue once Gunicorn signals shutdown.
+        while processed < LIMIT and (stopped is None or not stopped.is_set()):
             job = claim(edition.pk, actor)
             if job is None:
                 break
@@ -65,9 +69,11 @@ def run_housing_loop(stopped):
         now = time.monotonic()
         try:
             do_discover = now >= next_discovery
+            process_housing_cycle(discover_missing=do_discover, stopped=stopped)
             if do_discover:
+                # A transient startup fault must not defer the first recovery
+                # for five minutes. Retry on the next ordinary queue poll.
                 next_discovery = now + DISCOVERY_INTERVAL
-            process_housing_cycle(discover_missing=do_discover)
         except Exception:
             # Never log personal data, payment evidence or connection details.
             if now >= next_warning:
