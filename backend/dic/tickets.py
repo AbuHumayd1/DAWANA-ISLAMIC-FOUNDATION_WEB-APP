@@ -1,11 +1,13 @@
-"""Read-only tickets derived from authoritative paid registration records."""
+"""Tickets derived from verified registrations; only public-number assignment writes."""
 import io
 from decimal import Decimal
 from django.core import signing
 from django.http import HttpResponse
 from django.urls import reverse
 from rest_framework.exceptions import NotFound, ValidationError
-from .models import RegistrationOrderItem, CampEnrollment
+from .models import RegistrationOrderItem, CampEnrollment, CampEdition, RegistrationTicketNumber
+from django.db import transaction
+from django.db.models import Max
 from .checkin_services import candidate_for
 from .registration_scope import operational_eligibility
 
@@ -19,6 +21,27 @@ def eligible_item(item):
         return False
     result = operational_eligibility(candidate_for(item, enrollment))
     return result['eligible'] and result['code'] == 'verified_paid'
+
+@transaction.atomic
+def ensure_ticket_numbers(edition):
+    """Serialize initial and subsequent numbering, including previously paid campers."""
+    CampEdition.objects.select_for_update().get(pk=edition.pk)
+    numbers = RegistrationTicketNumber.objects.filter(edition=edition)
+    last = numbers.aggregate(last=Max('number'))['last'] or 0
+    pending = RegistrationOrderItem.objects.filter(
+        order__edition=edition, order__payment_status='paid',
+        public_ticket_number__isnull=True).select_related(
+            'order__edition', 'participant', 'category').order_by('pk')
+    for item in pending:
+        if eligible_item(item):
+            last += 1
+            RegistrationTicketNumber.objects.create(edition=edition, item=item, number=last)
+
+
+def public_reference(item):
+    number = RegistrationTicketNumber.objects.get(item=item, edition_id=item.order.edition_id).number
+    return f'DIC-{item.order.edition.year}-{number}'
+
 
 def ticket_token(item):
     return PREFIX + signing.Signer(salt=SALT).sign(str(item.pk))
@@ -47,6 +70,7 @@ def ticket_rows(order):
     prices = {row.order_item_id: row.fee_snapshot_ngn for row in revision.items.all()}
     if set(prices) != {item.pk for item in items} or sum(prices.values(), Decimal(0)) != revision.total_amount_ngn:
         raise NotFound('Verified pricing requires review.')
+    ensure_ticket_numbers(order.edition)
     return [(item, prices[item.pk]) for item in items]
 
 def ticket_manifest(order, route, **kwargs):
@@ -55,7 +79,7 @@ def ticket_manifest(order, route, **kwargs):
     join = '&' if '?' in url else '?'
     return {'group_url': url, 'total': str(order.total_amount_ngn),
             'individuals': [{'name': item.participant.full_name, 'fee': str(fee), 'category': item.category_name_snapshot,
-                             'reference': f'DIC-{order.edition.year}-{item.pk}',
+                             'reference': public_reference(item),
                              'url': url + join + 'ticket_item=' + str(item.pk)}
                             for item, fee in rows]}
 
@@ -144,7 +168,7 @@ def ticket_pdf(order, item_id=None):
         text(order.edition.venue_name,24,107,390,28,10)
         box(24,47,390,27,'#E5EDE4',r=5)
         text('PAYMENT VERIFIED  |  '+money(fee),34,66,370,16,11,'PremiumBold')
-        text('Ticket '+f'DIC-{order.edition.year}-{item.pk}',24,39,390,12,9,'PremiumBold')
+        text('Ticket '+public_reference(item),24,39,390,12,9,'PremiumBold')
         text('Booking: '+str(order.public_id),24,24,390,14,8)
         box(435,16,197,193,white,'#D9D1B9',8)
         text('SCAN AT ARRIVAL',449,196,169,17,10,'PremiumBold')
@@ -173,7 +197,7 @@ def ticket_pdf(order, item_id=None):
             text(item.participant.full_name,46,y-13,width-204,36,16,'PremiumBold',green,10)
             text(item.category_name_snapshot,46,y-53,width-204,18,10)
             text(money(fee),46,y-72,width-204,16,12,'PremiumBold')
-            text(f'DIC-{order.edition.year}-{item.pk}',46,y-92,width-204,13,9)
+            text(public_reference(item),46,y-92,width-204,13,9)
             qr(item,width-144,y-105,96)
             y-=124
     pdf.save()
