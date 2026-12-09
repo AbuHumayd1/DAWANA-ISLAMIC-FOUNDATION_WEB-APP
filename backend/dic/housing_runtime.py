@@ -1,0 +1,78 @@
+"""Bounded housing-only processing on the existing Render web runtime.
+
+The durable HousingJob queue remains the sole authority. No Paystack requests,
+email delivery, identity issuance or new infrastructure are introduced here.
+"""
+import logging
+import threading
+import time
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
+from django.db import connections
+
+from .housing_queue import claim, discover, process_claim
+from .housing_service import permitted, require_automation
+from .models import CampEdition
+
+logger = logging.getLogger(__name__)
+INTERVAL = 15
+DISCOVERY_INTERVAL = 300
+LIMIT = 10
+
+
+def process_housing_cycle(*, discover_missing=False):
+    if getattr(settings, 'DAWANA_WEBSITE_ONLY', True):
+        return 0
+    actor_id = getattr(settings, 'DIC_AUTOMATION_ACTOR_ID', 0)
+    if type(actor_id) is not int or actor_id <= 0:
+        raise PermissionDenied('Housing automation actor is not configured.')
+    actor = get_user_model().objects.filter(pk=actor_id, is_active=True, is_staff=True).first()
+    if actor is None:
+        raise PermissionDenied('Housing automation actor is not active staff.')
+    permitted(actor, 'can_process_housing_queue')
+    permitted(actor, 'can_allocate_participants')
+    processed = 0
+    for edition in CampEdition.objects.filter(is_active=True).order_by('pk'):
+        # Do not claim jobs when the approved configuration is unavailable.
+        require_automation(edition)
+        if discover_missing:
+            discover(edition.pk, actor, LIMIT)
+        while processed < LIMIT:
+            job = claim(edition.pk, actor)
+            if job is None:
+                break
+            process_claim(*job, actor)
+            processed += 1
+        if processed >= LIMIT:
+            break
+    return processed
+
+
+def run_housing_loop(stopped):
+    next_discovery = 0
+    next_warning = 0
+    while not stopped.is_set():
+        now = time.monotonic()
+        try:
+            do_discover = now >= next_discovery
+            if do_discover:
+                next_discovery = now + DISCOVERY_INTERVAL
+            process_housing_cycle(discover_missing=do_discover)
+        except Exception:
+            # Never log personal data, payment evidence or connection details.
+            if now >= next_warning:
+                logger.warning('Automatic housing cycle unavailable; inspect approved configuration and queue.')
+                next_warning = now + DISCOVERY_INTERVAL
+        finally:
+            connections.close_all()
+        stopped.wait(INTERVAL)
+
+
+def start_housing_loop():
+    stopped = threading.Event()
+    thread = threading.Thread(target=run_housing_loop, args=(stopped,),
+                              name='dic-housing-queue', daemon=True)
+    thread.start()
+    return stopped, thread
