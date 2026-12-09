@@ -113,6 +113,8 @@ def graph(executor, pinned=True):
         ('dic', '0046_aftercamp_assessments'),
         ('dic', '0047_studio_publications'),
         ('dic', '0048_studio_carousels'),
+        ('dic', '0049_registrationticketnumber'),
+        ('dic', '0050_four_class_timetable_audiences'),
     )
     for previous, current in zip((TARGET,) + successors, successors):
         if current in loader.graph.nodes:
