@@ -155,7 +155,7 @@ def initialize(edition, actor):
             continue
         TimetableEntry.objects.create(edition=edition, modified_by=actor, **row)
         count += 1
-    for name in ("Ta'lim", 'Tahdheeb', "Da'wah"):
+    for name in ("Ta'lim", "Tahdheeb Lower", "Tahdheeb Upper", "Da'wah"):
         AcademicClass.objects.get_or_create(
             edition=edition, name=name, defaults={'modified_by': actor})
     CertificateRelease.objects.get_or_create(edition=edition)
