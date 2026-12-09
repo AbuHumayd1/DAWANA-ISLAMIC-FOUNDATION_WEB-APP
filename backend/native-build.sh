@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 cd backend
 # Deliberately failed, owner-gated one-time schema application. This NEVER
 # promotes the candidate; it preserves the currently live web service.
+if [[ "${DAWANA_0050_APPROVAL:-}" == 'APPROVE-DAWANA-DIC2026-0050' ]]; then
+  if ! python -B -m config.dic2026_0050_migration; then
+    echo '[dic2026-0050] STOP: migration unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[dic2026-0050] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
 if [[ "${DAWANA_0048_APPROVAL:-}" == 'APPROVE-DAWANA-CAROUSELS-0048' ]]; then
   # Only the exact approved one-time build can apply 0048; this wrapper
   # intentionally fails after success so production remains on the prior code.
