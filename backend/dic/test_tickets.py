@@ -46,3 +46,18 @@ class TicketTests(APITestCase):
             pdf = ticket_pdf(self.order)
             self.assertIn(b'/MediaBox [ 0 0 648 324 ]', pdf.content)
             self.assertIn(str(rows[0][0].pk)+'.pdf', pdf['Content-Disposition'])
+
+    def test_public_number_is_edition_local_and_repeat_safe(self):
+        from .models import RegistrationTicketNumber
+        from .tickets import public_reference
+        self.settle()
+        rows = ticket_rows(self.order)
+        expected = list(range(1, len(rows) + 1))
+        before = list(RegistrationTicketNumber.objects.filter(
+            edition=self.order.edition).order_by('number').values_list('number', flat=True))
+        self.assertEqual(before, expected)
+        references = [public_reference(item) for item, _ in rows]
+        ticket_pdf(self.order)
+        self.assertEqual([public_reference(item) for item, _ in ticket_rows(self.order)], references)
+        for item, _ in rows:
+            self.assertEqual(resolve_ticket(ticket_token(item), self.order.edition).pk, item.pk)
