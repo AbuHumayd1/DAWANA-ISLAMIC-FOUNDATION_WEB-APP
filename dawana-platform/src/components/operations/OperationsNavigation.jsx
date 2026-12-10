@@ -5,7 +5,7 @@ import { visibleOperationsNavigation } from '../../services/operationsNavigation
 const groups = [
   ['Overview','grid',['','registration-overview']],
   ['Registrations','users',['check-in','assisted-registration','registrations','participants']],
-  ['Camp Management','home',['houses','classes','timetables','announcements']],
+  ['Camp Management','home',['headcount','houses','classes','timetables','announcements']],
   ['Identity','card',['participant-ids','id-printing']],
   ['Scoring','activity',['individual-scoring','scoring','scoring-history']],
   ['Welfare','users',['feedback','feedback-submit','welfare']],
