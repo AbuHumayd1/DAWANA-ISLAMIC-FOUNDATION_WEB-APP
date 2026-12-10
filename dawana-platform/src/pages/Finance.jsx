@@ -156,5 +156,5 @@ function Fields({ names }) {
 }
 function FinanceTable({ rows, columns, onDetail }) {
   if (!rows.length) return <p>No matching records.</p>
-  return <div className="finance-table" tabIndex="0" role="region" aria-label="Financial records"><table><thead><tr>{columns.map(c => <th key={c}>{financeColumnLabel(c)}</th>)}<th>Detail</th></tr></thead><tbody>{rows.map((row, index) => <tr key={row.id || index}>{columns.map(c => <td key={c}>{c.endsWith('_kobo') ? naira(row[c]) : String(row[c] ?? '')}</td>)}<td><button onClick={() => onDetail(row)}>View</button></td></tr>)}</tbody></table></div>
+  return <div className="finance-table" tabIndex="0" role="region" aria-label="Financial records"><table><thead><tr>{columns.map(c => <th key={c}>{financeColumnLabel(c)}</th>)}<th>Detail</th></tr></thead><tbody>{rows.map((row, index) => <tr key={row.id || index}>{columns.map(c => <td key={c} data-label={financeColumnLabel(c)}>{c.endsWith('_kobo') ? naira(row[c]) : String(row[c] ?? '')}</td>)}<td><button onClick={() => onDetail(row)}>View</button></td></tr>)}</tbody></table></div>
 }
