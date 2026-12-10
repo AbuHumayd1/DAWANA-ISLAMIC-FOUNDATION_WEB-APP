@@ -77,3 +77,45 @@ def assign_order(order):
             assign_unassigned(order.edition, list(order.items.values_list('participant_id', flat=True)))
     except Exception:
         logger.warning('Automatic class allocation deferred; payment remains unchanged.')
+
+
+@transaction.atomic
+def reconcile_classes(edition, actor, *, expected_plan=None, selected=None):
+    """Preview mismatches; apply only individually reviewed, version-bound transfers."""
+    import hashlib
+    import json
+    from .launch_management import require_launch_permission, StaleLaunchRecord
+    require_launch_permission(actor, 'manage_dic_classes')
+    edition = CampEdition.objects.select_for_update().get(pk=edition.pk)
+    if edition.year != 2026 or not edition.is_active or getattr(settings, 'DAWANA_WEBSITE_ONLY', False):
+        raise ValidationError('Reconciliation requires the active DIC 2026 edition.')
+    classes = {c.name: c for c in AcademicClass.objects.filter(edition=edition, active=True)}
+    if not CLASS_NAMES.issubset(classes):
+        raise ValidationError('Configure all four active Camp Classes first.')
+    paid = paid_participants(edition).values('pk')
+    rows = AcademicAssignment.objects.filter(edition=edition, participant_id__in=paid).select_related(
+        'participant', 'academic_class').order_by('pk')
+    candidates = {}
+    for row in rows:
+        target = class_name(row.participant, edition)
+        if target and target != row.academic_class.name:
+            candidates[row.pk] = (row, classes[target])
+    transfers = [dict(id=pk, name=row.participant.full_name, current_class=row.academic_class.name,
+                      target_class=target.name, version=row.updated_at.isoformat(), target_id=target.pk,
+                      current_id=row.academic_class_id)
+                 for pk, (row, target) in candidates.items()]
+    digest = hashlib.sha256(json.dumps(dict(edition=edition.pk, actor=actor.pk, transfers=transfers,
+        classes=sorted((c.pk,c.name,c.updated_at.isoformat()) for c in classes.values())),
+        sort_keys=True).encode()).hexdigest()
+    if expected_plan is None:
+        return dict(plan=digest, transfers=transfers)
+    if expected_plan != digest:
+        raise StaleLaunchRecord('Reconciliation changed. Review a fresh preview.')
+    if not selected or len(selected) != len(set(selected)) or not set(selected).issubset(candidates):
+        raise ValidationError('Select only the reviewed transfers.')
+    for pk in sorted(selected):
+        row, target = candidates[pk]
+        version = row.updated_at.isoformat()
+        row.academic_class = target
+        save_academic(row, actor, expected=version, reason='Reviewed DIC 2026 age-band reconciliation.')
+    return dict(transferred_count=len(selected))
