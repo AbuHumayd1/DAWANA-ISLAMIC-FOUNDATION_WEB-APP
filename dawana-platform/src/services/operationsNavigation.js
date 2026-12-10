@@ -1,4 +1,5 @@
 export const navigation = [
+  { label: 'Camp Headcount', to: '/dic/operations/headcount', icon: 'users', campsite: true, permission: 'check_in' },
   { label: 'Timetables', to: '/dic/operations/timetables', icon: 'clipboard', permission: 'timetables' },
   { label: 'Camp Classes', to: '/dic/operations/classes', icon: 'users', permission: 'classes', campsite: true },
   { label: 'Announcements', to: '/dic/operations/announcements', icon: 'clipboard', permission: 'announcements', campsite: true },
@@ -31,7 +32,7 @@ export function visibleOperationsNavigation(user) {
 
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
-  { label: 'Participants & Registration', paths: ['check-in', 'assisted-registration', 'registrations', 'participants', 'participant-ids', 'id-printing', 'houses'] },
+  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'assisted-registration', 'registrations', 'participants', 'participant-ids', 'id-printing', 'houses'] },
   { label: 'Camp Activities', paths: ['classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','feedback-submit','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },

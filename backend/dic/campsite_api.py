@@ -50,7 +50,9 @@ def campsite_metrics(edition):
     if CampCheckIn._meta.db_table in connection.introspection.table_names():
         arrived = set(CampCheckIn.objects.filter(edition=edition, participant_id__in=seen)
                       .values_list('participant_id', flat=True))
-    return dict(checked_in=len(arrived) if arrived is not None else None,
+    from .headcount_api import additional_count
+    additional = additional_count(edition)
+    return dict(additional_attendees=additional, total_recorded_arrivals=len(arrived)+additional if arrived is not None and additional is not None else None, checked_in=len(arrived) if arrived is not None else None,
         eligible_not_arrived=len(eligible-arrived) if arrived is not None else None,
         registered_participants=len(seen), eligible_participants=len(eligible),
         awaiting_payment_verification=len(awaiting_payment),
@@ -77,4 +79,6 @@ class CampsiteOverviewView(OperationsBaseView):
                 requiring_attention='Ineligible participants requiring review beyond pending registration/payment state, among active registrations.',
                 checked_in='Distinct active registrants with an initial physical arrival record.',
                 eligible_not_arrived='Eligible active registrants without an initial arrival record.',
+                additional_attendees='Additional name-only arrivals, excluding voided entries.',
+                total_recorded_arrivals='Registered check-ins plus additional arrivals; not current physical occupancy.',
                 attendance='Daily attendance is separate from initial check-in and is not measured here.')))

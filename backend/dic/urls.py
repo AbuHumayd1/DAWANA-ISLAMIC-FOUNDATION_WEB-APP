@@ -70,7 +70,14 @@ from .participant_api import (
     PortalLogoutView, PortalEnrollmentsView, PortalHousingRefreshView, PortalIDView, StaffEnrollmentView, StaffIDView,
 )
 
+from .house_documents import HouseDocumentsView
+from .class_register import ClassRegisterView
+
+from .headcount_api import HeadcountView
+
 urlpatterns = [
+    path('operations/headcount/', HeadcountView.as_view(), name='operations-headcount'),
+    path('operations/houses/<int:house_id>/documents/', HouseDocumentsView.as_view(), name='house-documents'),
     path('participant/tickets/', CamperTicketsView.as_view(), name='camper-tickets'),
     path('payments/return/<uuid:public_id>/tickets/', PaymentReturnTicketsView.as_view(), name='payment-return-tickets'),
     path('studio/editorial/collections/', EditorialCollectionsView.as_view(), name='studio-editorial-collections'),
@@ -322,6 +329,7 @@ from .participant_api import PortalCardView
 urlpatterns += [
     path('operations/camp-management/options/', LaunchOptionsView.as_view(), name='operations-launch-options'),
     path('operations/classes/', OperationsClassesView.as_view(), name='operations-classes'),
+    path('operations/classes/<int:class_id>/register/', ClassRegisterView.as_view(), name='operations-class-register'),
     path('operations/classes/<int:class_id>/', OperationsClassDetailView.as_view(), name='operations-class-detail'),
     path('operations/class-assignments/', OperationsAssignmentsView.as_view(), name='operations-class-assignments'),
     path('operations/announcements/', OperationsAnnouncementsView.as_view(), name='operations-announcements'),

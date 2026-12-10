@@ -21,6 +21,7 @@ import Finance from './Finance'
 import ParticipantIDPrinting from './ParticipantIDPrinting'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
 import CampCheckIn from './CampCheckIn'
+import CampHeadcount from './CampHeadcount'
 import HouseScoring from './HouseScoring'
 import FeedbackDashboard, { FeedbackEntry, WelfareDashboard } from './Feedback'
 import Reporting from './Reporting'
@@ -169,6 +170,7 @@ function Operations() {
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
         <Route path="announcements" element={user.can_access_campsite && user.permissions.announcements ? <AnnouncementsOperations user={user} /> : <EmptyState title="Announcement permission required" />} />
+        <Route path="headcount" element={user.can_access_campsite && user.permissions.check_in ? <CampHeadcount user={user}/> : <EmptyState title="Camp check-in permission required"/>} />
         <Route path="check-in" element={user.can_access_campsite ? <CampCheckIn user={user} /> : <EmptyState title="Campsite staff access required" />} />
         <Route path="scoring" element={user.can_access_campsite && user.permissions.scores ? <HouseScoring user={user} mode="house" /> : <EmptyState title="House Scoring permission required" />} />
         <Route path="individual-scoring" element={user.can_access_campsite && user.permissions.scores ? <HouseScoring user={user} mode="individual" /> : <EmptyState title="Scoring permission required" />} />
@@ -271,6 +273,7 @@ function OperationsShell({ user, onLogout }) {
         </details>
       </header>
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
+        {menuOpen && <button type="button" className="ops-drawer-backdrop" aria-label="Dismiss navigation" onClick={() => { setMenuOpen(false); document.querySelector('.ops-menu-toggle')?.focus() }} />}
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
           <OperationsNavigation user={user} onSelect={() => { if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false) }} renderIcon={name => <Icon name={name} />} />
           <div className="ops-compact-account" aria-label="Account actions">
@@ -589,7 +592,23 @@ function PaymentTable({ rows, count }) {
   return <div className="ops-table-wrap"><div className="ops-table-caption">{formatNumber(count)} payment attempts</div><table className="ops-table"><thead><tr><th>Order / payment reference</th><th>Registration lifecycle</th><th>Expected</th><th>Provider amount</th><th>Verification</th><th>Provider time</th><th>Reconciliation</th></tr></thead><tbody>{rows.map((row) => <tr key={row.reference}><td><Link className="ops-reference" to={`/dic/operations/registrations/${row.order_reference}`}>{row.order_reference.slice(0, 13)}…</Link><small className="ops-cell-secondary">{row.reference}</small></td><td>{row.registration_state}</td><td>{row.currency} {Number(row.expected_amount_ngn).toLocaleString('en-NG')}</td><td>{row.provider_amount_ngn ? `${row.provider_currency || row.currency} ${Number(row.provider_amount_ngn).toLocaleString('en-NG')}` : 'Unavailable'}</td><td><StatusPill value={row.verified_paid ? 'Verified paid' : row.status} positive={row.verified_paid} /></td><td>{formatDate(row.provider_paid_at, { timeStyle: 'short' })}</td><td>{row.reconciliation_reason || '—'}</td></tr>)}</tbody></table></div>
 }
 
+
+function HouseDocuments({ house, edition, onClose }) {
+  const path = '/houses/' + house.id + '/documents/?edition=' + edition
+  const {data, loading, error, retry} = useData(path)
+  const [day, setDay] = useState('')
+  const selected = day || data?.start_date || ''
+  const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
+  return <section className="ops-panel ops-detail-panel" aria-label="House membership">
+    <div className="ops-panel-heading"><h2>{house.name} — members</h2><button type="button" className="ops-button" onClick={onClose}>Close</button></div>
+    {loading && <LoadingState />}{error && <ErrorState error={error} onRetry={retry}/>}
+    {data && <><p>{data.members.length} assigned members</p><div className="ops-house-document-actions"><a className="ops-button ops-button-secondary" href={base + path + '&output=register'}>Download register (PDF)</a>{data.can_view_scores && <a className="ops-button ops-button-secondary" href={base+path+'&output=scores'}>Download scoring report (PDF)</a>}<label className="ops-form-field">Activity date<input type="date" min={data.start_date} max={data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label><a className="ops-button ops-button-primary" href={base+path+'&output=worksheet&date='+encodeURIComponent(selected)}>Download daily worksheet (PDF)</a></div>
+      <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Name</th><th>Participant ID</th></tr></thead><tbody>{data.members.map((member,i)=><tr key={i}><td>{member.name}</td><td>{member.number}</td></tr>)}</tbody></table></div></>}
+  </section>
+}
+
 function HousesPage() {
+  const [selectedHouse,setSelectedHouse] = useState(null)
   const [page, setPage] = useState(1)
   const { data, loading, error, retry } = useData(`/houses/?page=${page}`)
   const { data: reviews, retry: reloadReviews } = useData('/housing/jobs/')
@@ -626,7 +645,8 @@ function HousesPage() {
         {retryError && <p className="ops-form-error" role="alert">{retryError}</p>}
         {(reviews?.jobs || []).length ? <div className="ops-housing-review-list">{reviews.jobs.map(job => <article className="ops-housing-review-card" key={job.id}><div className="ops-housing-review-heading"><strong>{job.participant}</strong><StatusPill value={job.state} /></div><p>{job.reason || 'Review needed'}</p>{reviews.can_retry ? <div className="ops-housing-review-controls"><label className="ops-form-field">Review reason<input type="text" maxLength={500} value={reviewReasons[job.id] || ''} onChange={event => setReviewReasons(current => ({ ...current, [job.id]: event.target.value }))} placeholder="Reason for supervised retry" /></label><button type="button" className="ops-button ops-button-secondary" disabled={retryingJob !== null || (reviewReasons[job.id] || '').trim().length < 5} onClick={() => retryHousing(job)}>{retryingJob === job.id ? 'Queuing…' : 'Retry allocation'}</button></div> : <p>Housing supervisor required</p>}</article>)}</div> : <p>No held or failed housing cases require staff review.</p>}
       </section>
-      <section className="ops-house-grid">{data.houses.length ? data.houses.map((house) => <article className="ops-house-card" key={house.id}><span className="ops-house-icon" style={{ border: house.badge_colour && /^#[0-9a-fA-F]{6}$/.test(house.badge_colour) ? `3px solid ${house.badge_colour}` : undefined }}><Icon name="home" /></span><div><h2>{house.name}</h2><p>{statusLabel(house.gender)} <span>·</span> {statusLabel(house.status)}</p></div><strong>{formatNumber(house.allocated_count)}<small>{house.capacity ? ` / ${house.capacity}` : ' assigned'}</small></strong>{Number(house.capacity)>0 && <div className="ops-house-occupancy" role="meter" aria-label={`${house.name} occupancy`} aria-valuemin={0} aria-valuemax={Number(house.capacity)} aria-valuenow={Math.min(Number(house.capacity), Number(house.allocated_count)||0)} aria-valuetext={`${house.allocated_count} of ${house.capacity} assigned`}><i style={{width: `${Math.min(100,Math.max(0,100*Number(house.allocated_count)/Number(house.capacity)))}%`}} /></div>}</article>) : <div className="ops-panel"><EmptyState title="No houses configured" detail="House names and capacities are managed by authorized administrators." /></div>}</section>
+      <section className="ops-house-grid">{data.houses.length ? data.houses.map((house) => <article className="ops-house-card" key={house.id}><span className="ops-house-icon" style={{ border: house.badge_colour && /^#[0-9a-fA-F]{6}$/.test(house.badge_colour) ? `3px solid ${house.badge_colour}` : undefined }}><Icon name="home" /></span><div><h2>{house.name}</h2><p>{statusLabel(house.gender)} <span>·</span> {statusLabel(house.status)}</p></div><strong>{formatNumber(house.allocated_count)}<small>{house.capacity ? ` / ${house.capacity}` : ' assigned'}</small></strong>{Number(house.capacity)>0 && <div className="ops-house-occupancy" role="meter" aria-label={`${house.name} occupancy`} aria-valuemin={0} aria-valuemax={Number(house.capacity)} aria-valuenow={Math.min(Number(house.capacity), Number(house.allocated_count)||0)} aria-valuetext={`${house.allocated_count} of ${house.capacity} assigned`}><i style={{width: `${Math.min(100,Math.max(0,100*Number(house.allocated_count)/Number(house.capacity)))}%`}} /></div>}<button type="button" className="ops-button ops-button-secondary" onClick={()=>setSelectedHouse(house)}>View members and downloads</button></article>) : <div className="ops-panel"><EmptyState title="No houses configured" detail="House names and capacities are managed by authorized administrators." /></div>}</section>
+      {selectedHouse && data.edition && <HouseDocuments key={selectedHouse.id} house={selectedHouse} edition={data.edition.id} onClose={()=>setSelectedHouse(null)}/>}
       <section className="ops-panel ops-detail-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">ALLOCATION HISTORY</span><h2>Participant assignments</h2></div></div>{allocations.length ? <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Participant</th><th>House</th><th>Status</th><th>Assigned</th><th>Eligibility</th></tr></thead><tbody>{allocations.map((item, index) => <tr key={`${item.participant_id}-${index}`}><td>{item.participant}</td><td>{item.house}</td><td><StatusPill value={item.status} /></td><td>{formatDate(item.allocated_at, { timeStyle: 'short' })}</td><td><StatusPill value={item.verified_eligible ? 'Verified paid' : 'Review required'} positive={item.verified_eligible} /></td></tr>)}</tbody></table></div> : <EmptyState title="No allocations recorded" detail="There are no house assignments for this edition yet." />}</section>
     </>}
   </>

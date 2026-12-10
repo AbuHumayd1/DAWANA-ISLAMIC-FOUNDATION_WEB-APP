@@ -24,6 +24,8 @@ export function PlannedCampsiteModule({ moduleKey, user }) {
 }
 
 const metricDefinitions = [
+  ['total_recorded_arrivals','Total recorded arrivals','Registered check-ins plus additional attendees'],
+  ['additional_attendees','Additional attendees','Guests and officials recorded by name'],
   ['eligible_participants', 'Verified eligible campers', 'Confirmed payments or authorized tutors; entitlement checks passed'],
   ['registered_participants', 'Active registration attempts', 'Includes unpaid attempts; not confirmed camp registrations'],
   ['awaiting_payment_verification', 'Awaiting verification', 'Registration or payment pending'],
@@ -37,10 +39,10 @@ const metricDefinitions = [
 ]
 
 export function CampsiteMetrics({ metrics, definitions, phase }) {
-  const priority = {arrival:['checked_in','eligible_not_arrived','active_ids','awaiting_house_assignment'],during:['checked_in','requiring_attention','attendance'],final:['checked_in','attendance','requiring_attention'],after:['checked_in','attendance','eligible_participants']}[phase] || ['eligible_participants','awaiting_payment_verification','awaiting_house_assignment','active_ids']
+  const priority = {arrival:['total_recorded_arrivals','checked_in','eligible_not_arrived','active_ids','awaiting_house_assignment'],during:['total_recorded_arrivals','checked_in','requiring_attention','attendance'],final:['total_recorded_arrivals','checked_in','attendance','requiring_attention'],after:['checked_in','attendance','eligible_participants']}[phase] || ['eligible_participants','awaiting_payment_verification','awaiting_house_assignment','active_ids']
   const ordered = [...metricDefinitions].sort((a,b)=>(priority.includes(a[0])?priority.indexOf(a[0]):99)-(priority.includes(b[0])?priority.indexOf(b[0]):99))
   return <><section className="ops-metric-grid campsite-metrics" aria-label="Campsite readiness metrics">
-    {ordered.filter(([key]) => key in (metrics || {}) || !['checked_in','eligible_not_arrived'].includes(key)).map(([key,label,note]) => <article className="ops-metric-card" data-metric={key} key={key} title={definitions?.[key]}>
+    {ordered.filter(([key]) => key in (metrics || {}) || !['checked_in','eligible_not_arrived','total_recorded_arrivals','additional_attendees'].includes(key)).map(([key,label,note]) => <article className="ops-metric-card" data-metric={key} key={key} title={definitions?.[key]}>
       <div className="ops-metric-copy"><span>{label}</span><strong className={metrics?.[key] == null ? 'ops-metric-unavailable' : undefined}>{campsiteMetricValue(metrics?.[key])}</strong><small>{note}</small></div>
     </article>)}
   </section><HelpDetails><p>ID cards and house assignments do not confirm that someone has arrived at camp.</p>
@@ -89,6 +91,7 @@ export default function CampsiteFoundation({ user }) {
               <p className="ops-small-note">Metrics refresh every minute while this page is visible. Daily attendance is separate from initial arrival.</p></>}
         </>}
     <section className="ops-panel command-shortcuts"><h2>Operations shortcuts</h2><div className="campsite-module-grid">
+      {user.permissions.check_in && <Link to={scoped("headcount")}><strong>Camp Headcount</strong><span>Record visiting scholars, officials and guests.</span></Link>}
       {user.permissions.timetables && <Link style={shortcut("timetables")} to={scoped("timetables")}><strong>Timetables</strong><span>Manage published programme and meals.</span></Link>}
       {user.permissions.feedback && <Link style={shortcut("feedback")} to={scoped("feedback")}><strong>Feedback</strong><span>Review authorised feedback summaries.</span></Link>}
       {user.permissions.classes && <Link style={shortcut('classes')} to={scoped('classes')}><svg className="command-shortcut-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4zm3 3v7l6 3 6-3v-7"/></svg><strong>Classes</strong><span>Manage camp classes and camper assignments.</span></Link>}

@@ -1586,3 +1586,15 @@ class RegistrationTicketNumber(models.Model):
         ]
 
 
+
+class AdditionalCampAttendee(models.Model):
+    """Name-only arrival outside the registered camper workflow."""
+    edition = models.ForeignKey(CampEdition, on_delete=models.PROTECT)
+    name = models.CharField(max_length=200)
+    name_key = models.CharField(max_length=600, editable=False)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    voided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('edition','name_key'), condition=Q(voided_at__isnull=True), name='dic_additional_attendee_active_name_unique')]
