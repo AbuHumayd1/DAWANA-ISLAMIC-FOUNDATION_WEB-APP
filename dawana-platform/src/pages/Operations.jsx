@@ -254,16 +254,21 @@ function OperationsShell({ user, onLogout }) {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [])
   return (
-    <div className="ops-app">
+    <div className="ops-app ops-executive">
       <header className="ops-topbar">
         <button className="ops-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="ops-sidebar" onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></button>
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />
-        <Link className="ops-website-link" to="/">Main website</Link><AppearanceControls />
-        {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
-        <button type="button" className="ops-admin-link" onClick={() => setPasswordOpen(true)}>Change password</button>
-        <div className="ops-profile"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></div>
-        <button className="ops-logout" onClick={onLogout} aria-label="Sign out"><Icon name="logout" /><span>Sign out</span></button>
+        <details className="ops-account-menu">
+          <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
+          <div className="ops-account-popover">
+            <AppearanceControls />
+            <Link className="ops-website-link" to="/">Main website</Link>
+            {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
+            <button type="button" onClick={event => { event.currentTarget.closest('details').open = false; setPasswordOpen(true) }}>Change password</button>
+            <button onClick={onLogout} aria-label="Sign out"><Icon name="logout" />Sign out</button>
+          </div>
+        </details>
       </header>
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
