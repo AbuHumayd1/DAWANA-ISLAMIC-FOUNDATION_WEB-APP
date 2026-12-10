@@ -71,6 +71,7 @@ from .participant_api import (
 )
 
 from .house_documents import HouseDocumentsView
+from .class_register import ClassRegisterView
 
 from .headcount_api import HeadcountView
 
@@ -328,6 +329,7 @@ from .participant_api import PortalCardView
 urlpatterns += [
     path('operations/camp-management/options/', LaunchOptionsView.as_view(), name='operations-launch-options'),
     path('operations/classes/', OperationsClassesView.as_view(), name='operations-classes'),
+    path('operations/classes/<int:class_id>/register/', ClassRegisterView.as_view(), name='operations-class-register'),
     path('operations/classes/<int:class_id>/', OperationsClassDetailView.as_view(), name='operations-class-detail'),
     path('operations/class-assignments/', OperationsAssignmentsView.as_view(), name='operations-class-assignments'),
     path('operations/announcements/', OperationsAnnouncementsView.as_view(), name='operations-announcements'),
