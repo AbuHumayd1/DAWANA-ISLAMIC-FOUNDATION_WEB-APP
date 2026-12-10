@@ -13,9 +13,9 @@ APPROVAL = 'APPROVE-DAWANA-DIC2026-0051'
 PREREQUISITE = ('dic', '0050_four_class_timetable_audiences')
 TARGET = ('dic', '0051_additionalcampattendee')
 BLOB = '008cb8205b8a68fd402dd365cb89f06e0640b949'
-# A new release-specific verified backup digest must be reviewed and committed
-# before this one-time runner can execute. Never reuse an older approval.
-APPROVED_BACKUP_SHA256 = ''
+# Owner explicitly accepted the older 0049/0050 verified backup for this
+# additive 0051 release only. It is NOT a fresh backup of subsequent changes.
+APPROVED_BACKUP_SHA256 = '3FB530EB6B222E1D88D3B9374D29833D77FAB5DDCA6BF3AE961B57D3583E45ED'
 LOCK = (17428041, 51)
 
 def validate_approval(env, settings_module, config):
@@ -23,9 +23,10 @@ def validate_approval(env, settings_module, config):
     require(re.fullmatch('[a-f0-9]{40}', env.get('RENDER_GIT_COMMIT','')), 'RELEASE_COMMIT_REQUIRED')
     require(env.get('DAWANA_0051_RELEASE_COMMIT') == env['RENDER_GIT_COMMIT'], 'RELEASE_COMMIT_MISMATCH')
     require(env.get('DAWANA_0051_APPROVAL') == APPROVAL, 'OWNER_APPROVAL_REQUIRED')
-    require(re.fullmatch('[a-fA-F0-9]{64}', APPROVED_BACKUP_SHA256), 'FRESH_BACKUP_NOT_PINNED')
+    require(re.fullmatch('[a-fA-F0-9]{64}', APPROVED_BACKUP_SHA256), 'APPROVED_BACKUP_NOT_PINNED')
     require(env.get('DAWANA_0051_BACKUP_SHA256') == APPROVED_BACKUP_SHA256, 'BACKUP_DIGEST_MISMATCH')
     require(env.get('DAWANA_0051_RESTORE_VERIFIED') == 'yes', 'RESTORE_NOT_VERIFIED')
+    require(env.get('DAWANA_0051_ACCEPT_OLDER_BACKUP') == 'yes', 'OLDER_BACKUP_RISK_NOT_ACCEPTED')
     require(config.get('NAME') == 'dawana_db' and config.get('USER') == 'dawana_db_user'
             and str(config.get('PORT') or '5432') == '5432', 'DATABASE_IDENTITY_MISMATCH')
     return dict(database='dawana_db',role='dawana_db_user',cluster_id='7705861322388955175',
