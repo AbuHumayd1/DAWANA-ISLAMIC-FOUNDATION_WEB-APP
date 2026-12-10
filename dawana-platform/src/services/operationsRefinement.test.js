@@ -21,20 +21,23 @@ const user = { can_access_campsite: true, permissions: { finance: true, ids: tru
 const render = (Component, props = {}, route = '/dic/operations') => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [route] }, createElement(Component, props)))
 
 test('grouping preserves every allowed route once for all combinations of existing permissions', () => {
-  for (let mask = 0; mask < 8192; mask++) {
-    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements'].map((key,index) => [key, !!(mask & (1 << index))]))
-    const profile = { permissions, can_access_campsite: !!(mask & 4096) }
+  for (let mask = 0; mask < 16384; mask++) {
+    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements','check_in'].map((key,index) => [key, !!(mask & (1 << index))]))
+    const profile = { permissions, can_access_campsite: !!(mask & 8192) }
     const flat = visibleOperationsNavigation(profile).map(item => item.to).sort()
     const grouped = visibleOperationsGroups(profile).flatMap(group => group.items.map(item => item.to)).sort()
     assert.deepEqual(grouped, flat)
     assert.equal(new Set(grouped).size, grouped.length)
   }
   assert.deepEqual(visibleOperationsGroups(user).map(group => group.label), ['Camp Overview','Participants & Registration','Camp Activities','Finance & Reports','Administration'])
-  assert.equal(navigation.length, 23)
+  assert.equal(navigation.length, 24)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/media-management').length, 0)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/individual-scoring').length, 1)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/scoring-history').length, 1)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/check-in').length, 1)
+  assert.equal(navigation.filter(item => item.to === '/dic/operations/headcount').length, 1)
+  assert.equal(visibleOperationsNavigation({can_access_campsite:true,permissions:{check_in:false}}).some(item=>item.to.endsWith('/headcount')),false)
+  assert.equal(visibleOperationsNavigation({can_access_campsite:true,permissions:{check_in:true}}).some(item=>item.to.endsWith('/headcount')),true)
 })
 
 test('executive sidebar renders semantic accordion headings, current-page state and no forbidden links', () => {
