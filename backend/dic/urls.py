@@ -70,7 +70,10 @@ from .participant_api import (
     PortalLogoutView, PortalEnrollmentsView, PortalHousingRefreshView, PortalIDView, StaffEnrollmentView, StaffIDView,
 )
 
+from .house_documents import HouseDocumentsView
+
 urlpatterns = [
+    path('operations/houses/<int:house_id>/documents/', HouseDocumentsView.as_view(), name='house-documents'),
     path('participant/tickets/', CamperTicketsView.as_view(), name='camper-tickets'),
     path('payments/return/<uuid:public_id>/tickets/', PaymentReturnTicketsView.as_view(), name='payment-return-tickets'),
     path('studio/editorial/collections/', EditorialCollectionsView.as_view(), name='studio-editorial-collections'),
