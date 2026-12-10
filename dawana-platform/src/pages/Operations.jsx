@@ -21,6 +21,7 @@ import Finance from './Finance'
 import ParticipantIDPrinting from './ParticipantIDPrinting'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
 import CampCheckIn from './CampCheckIn'
+import CampHeadcount from './CampHeadcount'
 import HouseScoring from './HouseScoring'
 import FeedbackDashboard, { FeedbackEntry, WelfareDashboard } from './Feedback'
 import Reporting from './Reporting'
@@ -169,6 +170,7 @@ function Operations() {
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
         <Route path="announcements" element={user.can_access_campsite && user.permissions.announcements ? <AnnouncementsOperations user={user} /> : <EmptyState title="Announcement permission required" />} />
+        <Route path="headcount" element={user.can_access_campsite && user.permissions.check_in ? <CampHeadcount user={user}/> : <EmptyState title="Camp check-in permission required"/>} />
         <Route path="check-in" element={user.can_access_campsite ? <CampCheckIn user={user} /> : <EmptyState title="Campsite staff access required" />} />
         <Route path="scoring" element={user.can_access_campsite && user.permissions.scores ? <HouseScoring user={user} mode="house" /> : <EmptyState title="House Scoring permission required" />} />
         <Route path="individual-scoring" element={user.can_access_campsite && user.permissions.scores ? <HouseScoring user={user} mode="individual" /> : <EmptyState title="Scoring permission required" />} />
