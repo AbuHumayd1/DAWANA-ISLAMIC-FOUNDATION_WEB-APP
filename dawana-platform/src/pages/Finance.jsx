@@ -72,9 +72,9 @@ export default function Finance() {
   const permissions = data?.permissions || {}, summary = data?.summary || {}
   const kind = tab === 'Other income' ? 'income' : 'expense'
   return <div className="finance-page">
-    <header><span className="ops-eyebrow">DIC OPERATIONS</span><h1>Finance</h1><p>Money received, money spent and what remains.</p></header>
-    <label>Camp edition<select value={edition} onChange={e => { setData(null); setDetail(null); setError(''); setNotice(''); setEdition(e.target.value); setFilters({}) }}><option value="">Choose edition</option>{editions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-    <details className="finance-tools"><summary>More Finance tools</summary><nav aria-label="Finance sections">{financeSections.map(section => <button type="button" key={section} aria-current={tab === section ? 'page' : undefined} onClick={() => { setTab(section); setDetail(null) }}>{section}</button>)}</nav></details>
+    <header className="ops-page-heading finance-executive-heading"><div><span className="ops-eyebrow">Finance workspace</span><h1>Finance</h1><p>Money received, money spent and what remains.</p></div></header>
+    <label className="finance-edition-control">Camp edition<select value={edition} onChange={e => { setData(null); setDetail(null); setError(''); setNotice(''); setEdition(e.target.value); setFilters({}) }}><option value="">Choose edition</option>{editions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+    <nav className="finance-executive-tabs" aria-label="Finance sections">{financeSections.map(section => <button type="button" key={section} aria-current={tab === section ? 'page' : undefined} onClick={() => { setTab(section); setDetail(null) }}>{section}</button>)}</nav>
     <details className="finance-tools"><summary>Search and filters{Object.keys(filters).some(key => key !== 'page') ? ' (filters active)' : ''}</summary><form key={edition} className="finance-filters" onSubmit={e => { e.preventDefault(); changeFilters(Object.fromEntries([...new FormData(e.currentTarget)].filter(([, v]) => v))) }}>
       <label>Search reference or title<input name="q" /></label><label>From<input name="date_from" type="date" /></label><label>Through<input name="date_to" type="date" /></label>
       <label>Record status<input name="status" placeholder="e.g. successful, submitted, paid" /></label>
@@ -113,9 +113,9 @@ export function FinanceOverview({ summary, permissions, payments = [], entries =
       ['Money Received', receivedKobo(summary)], ['Money Spent', summary.expenditure_kobo],
       ['Recorded Net Position', summary.net_position_kobo],
     ].map(([label, value]) => <article key={label}><span>{label}</span><strong>{naira(value)}</strong></article>)}</div>
-    <p>Financial history includes Active, Archived and Deleted registrations. Registration deletion is not a refund, reversal or payment failure; genuine receipts remain in the totals.</p>
+    <details className="finance-tools finance-executive-method"><summary>Understand these balances</summary><p>Financial history includes Active, Archived and Deleted registrations. Registration deletion is not a refund, reversal or payment failure; genuine receipts remain in the totals.</p>
     <p>Online registration payments appear automatically once verified. Money Received also includes approved other income. Money Spent includes paid expenses only.</p>
-    <p className="finance-note">These figures follow the selected filters. Recorded Net Position is recorded income minus paid expenses, not a reconciled bank balance or available operating balance.</p>
+    <p className="finance-note">These figures follow the selected filters. Recorded Net Position is recorded income minus paid expenses, not a reconciled bank balance or available operating balance.</p></details>
     <div className="finance-quick-actions">
       <button type="button" disabled={busy || !permissions.view_details || !permissions.record_income} onClick={() => onAction('Other income')}>Add Money In</button>
       <button type="button" disabled={busy || !permissions.view_details || !permissions.submit_expense} onClick={() => onAction('Expenses')}>Record Expense</button>

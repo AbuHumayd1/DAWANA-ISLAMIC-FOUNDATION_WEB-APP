@@ -254,16 +254,21 @@ function OperationsShell({ user, onLogout }) {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [])
   return (
-    <div className="ops-app">
+    <div className="ops-app ops-executive">
       <header className="ops-topbar">
         <button className="ops-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="ops-sidebar" onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></button>
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />
-        <Link className="ops-website-link" to="/">Main website</Link><AppearanceControls />
-        {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
-        <button type="button" className="ops-admin-link" onClick={() => setPasswordOpen(true)}>Change password</button>
-        <div className="ops-profile"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></div>
-        <button className="ops-logout" onClick={onLogout} aria-label="Sign out"><Icon name="logout" /><span>Sign out</span></button>
+        <details className="ops-account-menu">
+          <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
+          <div className="ops-account-popover">
+            <AppearanceControls />
+            <Link className="ops-website-link" to="/">Main website</Link>
+            {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
+            <button type="button" onClick={event => { event.currentTarget.closest('details').open = false; setPasswordOpen(true) }}>Change password</button>
+            <button onClick={onLogout} aria-label="Sign out"><Icon name="logout" />Sign out</button>
+          </div>
+        </details>
       </header>
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
@@ -621,7 +626,7 @@ function HousesPage() {
         {retryError && <p className="ops-form-error" role="alert">{retryError}</p>}
         {(reviews?.jobs || []).length ? <div className="ops-housing-review-list">{reviews.jobs.map(job => <article className="ops-housing-review-card" key={job.id}><div className="ops-housing-review-heading"><strong>{job.participant}</strong><StatusPill value={job.state} /></div><p>{job.reason || 'Review needed'}</p>{reviews.can_retry ? <div className="ops-housing-review-controls"><label className="ops-form-field">Review reason<input type="text" maxLength={500} value={reviewReasons[job.id] || ''} onChange={event => setReviewReasons(current => ({ ...current, [job.id]: event.target.value }))} placeholder="Reason for supervised retry" /></label><button type="button" className="ops-button ops-button-secondary" disabled={retryingJob !== null || (reviewReasons[job.id] || '').trim().length < 5} onClick={() => retryHousing(job)}>{retryingJob === job.id ? 'Queuing…' : 'Retry allocation'}</button></div> : <p>Housing supervisor required</p>}</article>)}</div> : <p>No held or failed housing cases require staff review.</p>}
       </section>
-      <section className="ops-house-grid">{data.houses.length ? data.houses.map((house) => <article className="ops-house-card" key={house.id}><span className="ops-house-icon" style={{ border: house.badge_colour && /^#[0-9a-fA-F]{6}$/.test(house.badge_colour) ? `3px solid ${house.badge_colour}` : undefined }}><Icon name="home" /></span><div><h2>{house.name}</h2><p>{statusLabel(house.gender)} <span>·</span> {statusLabel(house.status)}</p></div><strong>{formatNumber(house.allocated_count)}<small>{house.capacity ? ` / ${house.capacity}` : ' assigned'}</small></strong></article>) : <div className="ops-panel"><EmptyState title="No houses configured" detail="House names and capacities are managed by authorized administrators." /></div>}</section>
+      <section className="ops-house-grid">{data.houses.length ? data.houses.map((house) => <article className="ops-house-card" key={house.id}><span className="ops-house-icon" style={{ border: house.badge_colour && /^#[0-9a-fA-F]{6}$/.test(house.badge_colour) ? `3px solid ${house.badge_colour}` : undefined }}><Icon name="home" /></span><div><h2>{house.name}</h2><p>{statusLabel(house.gender)} <span>·</span> {statusLabel(house.status)}</p></div><strong>{formatNumber(house.allocated_count)}<small>{house.capacity ? ` / ${house.capacity}` : ' assigned'}</small></strong>{Number(house.capacity)>0 && <div className="ops-house-occupancy" role="meter" aria-label={`${house.name} occupancy`} aria-valuemin={0} aria-valuemax={Number(house.capacity)} aria-valuenow={Math.min(Number(house.capacity), Number(house.allocated_count)||0)} aria-valuetext={`${house.allocated_count} of ${house.capacity} assigned`}><i style={{width: `${Math.min(100,Math.max(0,100*Number(house.allocated_count)/Number(house.capacity)))}%`}} /></div>}</article>) : <div className="ops-panel"><EmptyState title="No houses configured" detail="House names and capacities are managed by authorized administrators." /></div>}</section>
       <section className="ops-panel ops-detail-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">ALLOCATION HISTORY</span><h2>Participant assignments</h2></div></div>{allocations.length ? <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Participant</th><th>House</th><th>Status</th><th>Assigned</th><th>Eligibility</th></tr></thead><tbody>{allocations.map((item, index) => <tr key={`${item.participant_id}-${index}`}><td>{item.participant}</td><td>{item.house}</td><td><StatusPill value={item.status} /></td><td>{formatDate(item.allocated_at, { timeStyle: 'short' })}</td><td><StatusPill value={item.verified_eligible ? 'Verified paid' : 'Review required'} positive={item.verified_eligible} /></td></tr>)}</tbody></table></div> : <EmptyState title="No allocations recorded" detail="There are no house assignments for this edition yet." />}</section>
     </>}
   </>

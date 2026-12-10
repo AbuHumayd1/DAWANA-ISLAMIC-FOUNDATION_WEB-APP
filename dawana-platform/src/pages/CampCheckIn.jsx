@@ -74,8 +74,8 @@ export default function CampCheckIn({ user }) {
       if (currentPath.current === submittedPath) { setNotice({ path: submittedPath, message: failure.message }); reload() }
     } finally { submitting.current = false; setBusy('') }
   }
-  return <>
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1><p>Find a participant and record their arrival. This is separate from daily attendance.</p></div></div>
+  return <section className="executive-checkin-page">
+    <div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1><p>Verify tickets and record physical arrivals.</p></div>{view === 'active' && data?.edition && user.permissions.ids && (user.permissions.check_in || user.permissions.movement_view) && <button type="button" className="ops-button ops-button-primary" disabled={Boolean(busy)} onClick={() => setScanner({ edition: data.edition.id, participant: null })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan ID or ticket</button>}</div>
     <nav aria-label="Check-in record scope"><Link to="?view=active" aria-current={view === 'active' ? 'page' : undefined}>Active check-in</Link>{user.permissions.audit && <> · <Link to="?view=history" aria-current={view === 'history' ? 'page' : undefined}>Administrative check-in history</Link></>}</nav>
     <p>{view === 'active' ? 'Active registration totals exclude deleted and archived records.' : 'Historical registrations and initial arrivals, including deleted and archived records. Read only; original arrival records are retained.'}</p>
     <p role="status" aria-live="polite">{notice.path === path ? notice.message : ''}</p>
@@ -101,5 +101,5 @@ export default function CampCheckIn({ user }) {
         {data.count > 0 && <div className="checkin-pagination"><button className="ops-button ops-button-secondary" disabled={page <= 1 || Boolean(busy)} onClick={() => query(data.edition.id, search, page-1)}>Previous</button><span>Page {page} of {Math.ceil(data.count / data.page_size)} · {data.count} participants</span><button className="ops-button ops-button-secondary" disabled={page * data.page_size >= data.count || Boolean(busy)} onClick={() => query(data.edition.id, search, page+1)}>Next</button></div>}
         <p className="ops-small-note">The print list includes all search results, across every page. Printed lists require existing report export permission. Housing pending does not prevent an otherwise eligible arrival.</p>
       </>}
-  </>
+  </section>
 }
