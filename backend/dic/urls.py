@@ -72,7 +72,10 @@ from .participant_api import (
 
 from .house_documents import HouseDocumentsView
 
+from .headcount_api import HeadcountView
+
 urlpatterns = [
+    path('operations/headcount/', HeadcountView.as_view(), name='operations-headcount'),
     path('operations/houses/<int:house_id>/documents/', HouseDocumentsView.as_view(), name='house-documents'),
     path('participant/tickets/', CamperTicketsView.as_view(), name='camper-tickets'),
     path('payments/return/<uuid:public_id>/tickets/', PaymentReturnTicketsView.as_view(), name='payment-return-tickets'),
