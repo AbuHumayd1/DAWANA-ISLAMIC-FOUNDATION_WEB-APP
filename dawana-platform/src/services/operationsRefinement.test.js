@@ -37,9 +37,16 @@ test('grouping preserves every allowed route once for all combinations of existi
   assert.equal(navigation.filter(item => item.to === '/dic/operations/check-in').length, 1)
 })
 
-test('sidebar renders semantic headings, current-page state and planned badges without forbidden links', () => {
+test('executive sidebar renders semantic accordion headings, current-page state and no forbidden links', () => {
   const markup = render(Nav, { user, onSelect: () => {} }, '/dic/operations/finance')
-  for (const label of ['Camp Overview','Participants &amp; Registration','Camp Activities','Finance &amp; Reports','Administration']) assert.ok(markup.includes(label))
+  for (const label of ['Overview','Registrations','Camp Management','Identity','Scoring','Finance','Reports','Administration']) assert.ok(markup.includes(label))
+  assert.equal((markup.match(/<h2 class="ops-executive-group-heading">/g) || []).length, 8)
+  assert.equal((markup.match(/aria-expanded="true"/g) || []).length, 1)
+  assert.match(markup, /aria-label="Find an Operations page"/)
+  assert.match(markup, /aria-controls="ops-executive-group-5"/)
+  assert.equal((markup.match(/href="\/dic\/operations\/finance"/g) || []).length, 1)
+  for (const item of visibleOperationsNavigation(user)) assert.equal(markup.split(`href="${item.to}"`).length - 1, 1)
+  assert.doesNotMatch(markup, /href="\/media-studio"|href="\/dic\/operations\/media-management"/)
   assert.equal((markup.match(/aria-current="page"/g) || []).length, 1)
   assert.equal((markup.match(/class="campsite-planned"/g) || []).length, 0)
   const restricted = render(Nav, { user: { permissions: {}, can_access_campsite: true } })
