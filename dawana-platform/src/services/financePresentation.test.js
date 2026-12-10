@@ -16,11 +16,11 @@ const summary = { registration_revenue_kobo: 10000, other_income_kobo: 3000,
   approved_budget_kobo: 20000, remaining_budget_kobo: 18000 }
 const render = (component, props) => renderToStaticMarkup(createElement(component, props))
 
-test('simple overview shows three cash figures and keeps budgets outside cash cards', () => {
+test('simple overview shows five cash figures and keeps budgets outside cash cards', () => {
   const html = render(Overview, { summary, permissions: { view_details: true, record_income: true, submit_expense: true } })
-  assert.equal((html.match(/<article>/g) || []).length, 3)
-  for (const label of ['Money Received', 'Money Spent', 'Recorded Net Position', 'Add Money In', 'Record Expense', 'Recent transactions']) assert.ok(html.includes(label))
-  for (const amount of ['130.00', '20.00', '110.00']) assert.ok(html.includes(amount))
+  assert.equal((html.match(/<article>/g) || []).length, 5)
+  for (const label of ['Registration revenue', 'Other money received', 'Total money received', 'Total money spent', 'Money remaining (recorded)', 'Record money received', 'Record Expense', 'Recent transactions']) assert.ok(html.includes(label))
+  for (const amount of ['100.00', '30.00', '130.00', '20.00', '110.00']) assert.ok(html.includes(amount))
   assert.match(html, /Online registration payments appear automatically/)
   assert.match(html, /not a reconciled bank balance/)
   assert.match(html, /<details[^>]*><summary>Approvals, budgets/)
@@ -29,7 +29,7 @@ test('simple overview shows three cash figures and keeps budgets outside cash ca
 test('summary-only view disables entry actions and never renders supplied confidential rows', () => {
   const html = render(Overview, { summary: {}, permissions: {},
     entries: [{ id: 'private', title: 'confidential', kind: 'income', amount_kobo: 12345, date: '2026-01-01', status: 'approved' }] })
-  assert.match(html, /disabled=""[^>]*>Add Money In/)
+  assert.match(html, /disabled=""[^>]*>Record money received/)
   assert.match(html, /disabled=""[^>]*>Record Expense/)
   assert.doesNotMatch(html, /123\.45|confidential/)
   assert.match(html, /Unavailable/)
