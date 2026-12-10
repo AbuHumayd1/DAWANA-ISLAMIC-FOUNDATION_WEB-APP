@@ -200,6 +200,21 @@ class AutoAssignmentInput(StrictInput):
     action = serializers.ChoiceField(choices=('auto_allocate',))
 
 
+class ReconciliationInput(StrictInput):
+    action = serializers.ChoiceField(choices=('reconcile_preview', 'reconcile_apply'))
+    plan = serializers.RegexField(r'^[a-f0-9]{64}$', required=False)
+    selected = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
+                                     allow_empty=False, max_length=1000)
+
+    def validate(self, data):
+        if data['action'] == 'reconcile_apply':
+            if 'plan' not in data or 'selected' not in data:
+                raise ValidationError('Review a preview and select transfers first.')
+        elif 'plan' in data or 'selected' in data:
+            raise ValidationError('Preview does not accept changes.')
+        return data
+
+
 class OperationsAssignmentsView(LaunchOperationsBase):
     def get(self, request):
         edition = edition_for(request)
@@ -235,6 +250,11 @@ class OperationsAssignmentsView(LaunchOperationsBase):
     @transaction.atomic
     def post(self, request):
         payload = request.data
+        if isinstance(payload, dict) and payload.get('action') in ('reconcile_preview', 'reconcile_apply'):
+            data = validated(ReconciliationInput, payload)
+            from .academic_automation import reconcile_classes
+            return Response(call_service(reconcile_classes, edition_for(request), request.user,
+                                         expected_plan=data.get('plan'), selected=data.get('selected')))
         if isinstance(payload, dict) and payload.get('action') == 'auto_allocate':
             validated(AutoAssignmentInput, payload)
             from .academic_automation import assign_unassigned
