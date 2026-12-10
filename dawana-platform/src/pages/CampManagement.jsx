@@ -102,6 +102,7 @@ function ClassWorkspace({ edition, autoAvailable }) {
   const [editor, setEditor] = useState(null), [target, setTarget] = useState(null), [camper, setCamper] = useState(null), [autoOpen, setAutoOpen] = useState(false)
   const classes = useResource(managementPath('/classes/', edition, filters)), people = useResource(managementPath('/class-assignments/', edition, peopleFilters))
   const [destinationPage, setDestinationPage] = useState(1)
+  const [reconcileOpen, setReconcileOpen] = useState(false)
   const destinations = useResource(camper ? managementPath('/classes/', edition, { active: 'true', page: destinationPage }) : '')
   const closeAssignment = () => { setCamper(null); setTarget(null); setDestinationPage(1) }
   const mutation = useMutation(() => { destinations.reload(); classes.reload(); people.reload(); setAutoOpen(false); setEditor(null); closeAssignment() })
@@ -117,7 +118,7 @@ function ClassWorkspace({ edition, autoAvailable }) {
         {!classes.data.results.length && <p>No classes match these filters. Create a class or change the search.</p>}<ManagementPager data={classes.data} onPage={page => setFilters(value => ({ ...value, page }))} /></>}
     </section>
     {editor && <ClassEditor key={editor.id ? `${editor.id}:${editor.version}` : 'create'} row={editor.create ? null : editor} busy={mutation.busy} onCancel={() => setEditor(null)} onSave={data => mutation.save(managementPath(editor.id ? `/classes/${editor.id}/` : '/classes/', edition), data)} />}
-    <section className="ops-panel"><div className="cm-heading"><h2>Camper assignments</h2>{autoAvailable && <button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => setAutoOpen(true)}>Auto-allocate</button>}</div>
+    <section className="ops-panel"><div className="cm-heading"><h2>Camper assignments</h2>{autoAvailable && <button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => setAutoOpen(true)}>Auto-allocate</button>}{autoAvailable && <button type="button" disabled={mutation.busy} onClick={() => setReconcileOpen(true)}>Reconcile classes</button>}</div>
       {!autoAvailable && <p>Automatic allocation is available only for the active DIC 2026 edition.</p>}
       <form className="cm-filters" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setPeopleFilters({ q: values.get('q'), assignment_state: values.get('assignment_state'), academic_class: '', page: 1 }); setCamper(null) }}>
         <label>Search campers<input name="q" type="search" maxLength={200} /></label><label>Assignment status<select name="assignment_state"><option value="">All registered campers</option><option value="unassigned">Without an assignment</option><option value="assigned">Assigned to active class</option><option value="inactive_class">Assignment to inactive class</option></select></label><button type="submit">Search</button>
@@ -133,8 +134,53 @@ function ClassWorkspace({ edition, autoAvailable }) {
       {target && <AssignmentEditor embedded key={`${camper.id}:${target.id}`} camper={camper} target={target} busy={mutation.busy} onCancel={closeAssignment} onSave={data => mutation.save(managementPath('/class-assignments/', edition), data)} />}
     </OperationsDialog>}
     {autoOpen && <OperationsDialog label="Automatic class allocation" busy={mutation.busy} onDismiss={() => setAutoOpen(false)}><h2>Allocate unassigned campers</h2><p>Assign eligible paid campers using their age on 23 December 2026. Existing assignments will not change.</p>{mutation.error && <p role="alert">{mutation.error}</p>}<div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setAutoOpen(false)}>Cancel</button><button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => mutation.save(managementPath('/class-assignments/', edition), { action: 'auto_allocate' })}>{mutation.busy ? 'Allocating…' : 'Confirm allocation'}</button></div></OperationsDialog>}
+    {reconcileOpen && <ReconciliationDialog edition={edition} onClose={() => setReconcileOpen(false)} onSaved={() => { classes.reload(); people.reload() }} />}
     <ManagementHistory key={`classes:${edition}`} edition={edition} domain="classes" />
   </>
+}
+
+export function ReconciliationDialog({ edition, onClose, onSaved }) {
+  const [preview, setPreview] = useState(null), [selected, setSelected] = useState([])
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('')
+  const pending = useRef(false), transport = useRef(null)
+  useEffect(() => {
+    transport.current = new AbortController()
+    return () => transport.current.abort()
+  }, [])
+  async function request(apply = false) {
+    if (pending.current) return
+    pending.current = true; setBusy(true); setError(''); setMessage('')
+    try {
+      const result = await postOperationsData(managementPath('/class-assignments/', edition),
+        apply ? { action: 'reconcile_apply', plan: preview.plan, selected } : { action: 'reconcile_preview' },
+        { signal: transport.current?.signal })
+      if (transport.current?.signal.aborted) return
+      if (apply) {
+        setPreview(null); setSelected([]); setMessage(result.transferred_count + ' campers transferred.'); onSaved()
+      } else { setPreview(result); setSelected([]) }
+    } catch (failure) {
+      if (!transport.current?.signal.aborted) {
+        setError(failure.message || 'Reconciliation failed. Review a fresh preview.')
+        setPreview(null); setSelected([])
+      }
+    } finally {
+      pending.current = false
+      if (!transport.current?.signal.aborted) setBusy(false)
+    }
+  }
+  return <OperationsDialog label="Reconcile Camp Classes" busy={busy} onDismiss={onClose}>
+    <h2>Reconcile Camp Classes</h2>
+    <p>Review paid campers whose current class differs from their age-based recommendation. Only selected transfers will change. Leave intentional manual assignments unselected.</p>
+    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    <button type="button" disabled={busy} onClick={() => request()}>{busy ? 'Working…' : 'Preview recommended transfers'}</button>
+    {preview && <><p>{preview.transfers.length} recommended transfers.</p>
+      <fieldset disabled={busy}><legend>Choose campers to transfer</legend>
+        {preview.transfers.map(row => <label className="cm-check" key={row.id}><input type="checkbox" checked={selected.includes(row.id)} onChange={event => setSelected(old => event.target.checked ? [...old, row.id] : old.filter(id => id !== row.id))}/><span>{row.name}: {row.current_class} → {row.target_class}</span></label>)}
+      </fieldset>
+      <button type="button" className="ops-button ops-button-primary" disabled={busy || !selected.length} onClick={() => request(true)}>Confirm {selected.length} selected transfers</button>
+    </>}
+    <button type="button" disabled={busy} onClick={onClose}>Close</button>
+  </OperationsDialog>
 }
 
 export function AnnouncementPreview({ title, body }) {
