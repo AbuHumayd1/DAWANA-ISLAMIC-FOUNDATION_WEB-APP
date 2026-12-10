@@ -864,3 +864,5 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
  .ops-executive .ops-id-row{padding:12px}
 }
 @media print{.ops-executive .ops-topbar,.ops-executive .ops-sidebar{display:none!important}.ops-executive .ops-body{display:block!important}}
+
+.ops-executive .ops-executive-group-heading{margin:0;padding:0;font:inherit;line-height:inherit}
