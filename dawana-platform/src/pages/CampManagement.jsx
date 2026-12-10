@@ -97,7 +97,28 @@ export function AssignmentEditor({ camper, target, busy, onSave, onCancel, embed
   </form>
 }
 
+function ClassRegisterDialog({edition,row,onClose}) {
+  const path = '/classes/'+row.id+'/register/?edition='+encodeURIComponent(edition)
+  const resource = useResource(path)
+  const [scope,setScope] = useState('checked-in'), [day,setDay] = useState('')
+  const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
+  const selected = day || resource.data?.start_date || ''
+  const url = base+path+'&scope='+scope
+  return <OperationsDialog label={'Print '+row.name+' register'} onDismiss={onClose}>
+    <h2>{row.name} — class registers</h2><Status resource={resource}/>
+    {resource.data&&<><p>{resource.data.total} assigned campers · {resource.data.checked_in} checked in</p>
+      <label className="cm-field">Include<select value={scope} onChange={e=>setScope(e.target.value)}><option value="checked-in">Checked-in campers only</option><option value="all">All current assigned campers</option></select></label>
+      <p>Choose checked-in campers for meal distribution. Registers reflect the current roster at download time.</p>
+      <div className="cm-actions"><a className="ops-button ops-button-secondary" href={url+'&output=register'}>Download class register (PDF)</a></div>
+      <label className="cm-field">Meal register date<input type="date" min={resource.data.start_date} max={resource.data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label>
+      <div className="cm-actions"><a className="ops-button ops-button-primary" href={url+'&output=meals&date='+encodeURIComponent(selected)}>Download attendance and meal register (PDF)</a></div>
+    </>}
+    <button type="button" onClick={onClose}>Close</button>
+  </OperationsDialog>
+}
+
 function ClassWorkspace({ edition, autoAvailable }) {
+  const [register,setRegister] = useState(null)
   const [filters, setFilters] = useState({ q: '', active: '', page: 1 }), [peopleFilters, setPeopleFilters] = useState({ q: '', assignment_state: '', academic_class: '', page: 1 })
   const [editor, setEditor] = useState(null), [target, setTarget] = useState(null), [camper, setCamper] = useState(null), [autoOpen, setAutoOpen] = useState(false)
   const classes = useResource(managementPath('/classes/', edition, filters)), people = useResource(managementPath('/class-assignments/', edition, peopleFilters))
@@ -114,9 +135,10 @@ function ClassWorkspace({ edition, autoAvailable }) {
       <form className="cm-filters" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setFilters({ q: values.get('q'), active: values.get('active'), page: 1 }) }}>
         <label>Search classes<input name="q" type="search" maxLength={120} /></label><label>Status<select name="active"><option value="">All classes</option><option value="true">Active</option><option value="false">Inactive</option></select></label><button type="submit">Apply filters</button>
       </form><Status resource={classes} />
-      {classes.data && <><div className="cm-table-wrap"><table><caption>Camp classes</caption><thead><tr><th scope="col">Class</th><th scope="col">Status</th><th scope="col">Assigned campers</th><th scope="col">Actions</th></tr></thead><tbody>{classes.data.results.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td><span className={'ops-pill '+(row.active?'ops-pill-success':'ops-pill-neutral')}>{row.active ? 'Active' : 'Inactive'}</span></td><td className="cm-count">{row.assigned_count}</td><td><div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit {row.name}</button><button type="button" disabled={mutation.busy} onClick={() => { setPeopleFilters(value => ({ ...value, academic_class: row.id, page: 1 })); setCamper(null) }}>View campers</button></div></td></tr>)}</tbody></table></div>
+      {classes.data && <><div className="cm-table-wrap"><table><caption>Camp classes</caption><thead><tr><th scope="col">Class</th><th scope="col">Status</th><th scope="col">Assigned campers</th><th scope="col">Actions</th></tr></thead><tbody>{classes.data.results.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td><span className={'ops-pill '+(row.active?'ops-pill-success':'ops-pill-neutral')}>{row.active ? 'Active' : 'Inactive'}</span></td><td className="cm-count">{row.assigned_count}</td><td><div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit {row.name}</button><button type="button" disabled={mutation.busy} onClick={() => { setPeopleFilters(value => ({ ...value, academic_class: row.id, page: 1 })); setCamper(null) }}>View campers</button>{row.active && <button type="button" onClick={()=>setRegister(row)}>Print register</button>}</div></td></tr>)}</tbody></table></div>
         {!classes.data.results.length && <p>No classes match these filters. Create a class or change the search.</p>}<ManagementPager data={classes.data} onPage={page => setFilters(value => ({ ...value, page }))} /></>}
     </section>
+    {register && <ClassRegisterDialog key={register.id} edition={edition} row={register} onClose={()=>setRegister(null)}/>}
     {editor && <OperationsDialog label={editor.create ? "Create class" : "Edit class"} busy={mutation.busy} onDismiss={() => setEditor(null)}><ClassEditor key={editor.id ? `${editor.id}:${editor.version}` : 'create'} row={editor.create ? null : editor} busy={mutation.busy} onCancel={() => setEditor(null)} onSave={data => mutation.save(managementPath(editor.id ? `/classes/${editor.id}/` : '/classes/', edition), data)} />{mutation.error && <p role="alert">{mutation.error}</p>}</OperationsDialog>}
     <section className="ops-panel cm-assignment-directory"><div className="cm-heading"><h2>Camper assignments</h2>{autoAvailable && <button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => setAutoOpen(true)}>Auto-allocate</button>}{autoAvailable && <button type="button" disabled={mutation.busy} onClick={() => setReconcileOpen(true)}>Reconcile classes</button>}</div>
       {!autoAvailable && <p>Automatic allocation is available only for the active DIC 2026 edition.</p>}
