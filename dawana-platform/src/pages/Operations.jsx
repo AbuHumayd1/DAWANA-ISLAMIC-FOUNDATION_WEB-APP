@@ -271,6 +271,7 @@ function OperationsShell({ user, onLogout }) {
         </details>
       </header>
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
+        {menuOpen && <button type="button" className="ops-drawer-backdrop" aria-label="Dismiss navigation" onClick={() => { setMenuOpen(false); document.querySelector('.ops-menu-toggle')?.focus() }} />}
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
           <OperationsNavigation user={user} onSelect={() => { if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false) }} renderIcon={name => <Icon name={name} />} />
           <div className="ops-compact-account" aria-label="Account actions">
