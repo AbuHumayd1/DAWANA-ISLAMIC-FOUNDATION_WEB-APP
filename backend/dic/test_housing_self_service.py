@@ -254,6 +254,49 @@ class PortalHousingTests(HousingFixtures, TestCase):
         event = DICAdminAuditEvent.objects.get(target_type='AcademicAssignment', target_id=str(assigned.pk))
         self.assertEqual(event.actor_id, actor.pk)
 
+    def test_reviewed_class_reconciliation_is_selective_and_stale_safe(self):
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+        from .models import AcademicAssignment, AcademicClass, DICAdminAuditEvent
+
+        self._set_up_independent_dic2026()
+        self.edition.is_active = True
+        self.edition.save(update_fields=['is_active'])
+        first = self.participant(age=12, name='Synthetic transfer')
+        second = self.participant(age=15, name='Synthetic manual exception')
+        unpaid = self.participant(age=12, paid=False)
+        original = AcademicClass.objects.get(edition=self.edition, name="Ta'lim")
+        a = AcademicAssignment.objects.create(edition=self.edition, participant=first, academic_class=original)
+        b = AcademicAssignment.objects.create(edition=self.edition, participant=second, academic_class=original)
+        client = APIClient(enforce_csrf_checks=True)
+        url = reverse('dic:operations-class-assignments') + f'?edition={self.edition.pk}'
+        self.assertEqual(client.post(url, {'action':'reconcile_preview'}, format='json').status_code, 403)
+        client.force_login(self.actor)
+        self.assertEqual(client.post(url, {'action':'reconcile_preview'}, format='json').status_code, 403)
+        token = client.get(reverse('dic:operations-csrf')).json()['csrfToken']
+        def post(payload):
+            return client.post(url, payload, format='json', HTTP_X_CSRFTOKEN=token)
+        with override_settings(DAWANA_WEBSITE_ONLY=False):
+            preview = post({'action':'reconcile_preview'})
+            self.assertEqual(preview.status_code, 200, preview.data)
+            plan = preview.json()
+            self.assertEqual({r['id'] for r in plan['transfers']}, {a.pk,b.pk})
+            a.refresh_from_db()
+            self.assertEqual(a.academic_class_id, original.pk)
+            self.assertEqual(post({'action':'reconcile_apply','plan':plan['plan'],'selected':[a.pk,a.pk]}).status_code,400)
+            result = post({'action':'reconcile_apply','plan':plan['plan'],'selected':[a.pk]})
+            self.assertEqual(result.status_code,200,result.data)
+            self.assertEqual(result.json(), {'transferred_count':1})
+            self.assertEqual(post({'action':'reconcile_apply','plan':plan['plan'],'selected':[a.pk]}).status_code,409)
+            next_plan = post({'action':'reconcile_preview'}).json()
+            self.assertEqual([r['id'] for r in next_plan['transfers']], [b.pk])
+        a.refresh_from_db(); b.refresh_from_db()
+        self.assertEqual(a.academic_class.name,'Tahdheeb Lower')
+        self.assertEqual(b.academic_class_id, original.pk)
+        self.assertFalse(AcademicAssignment.objects.filter(participant=unpaid).exists())
+        self.assertTrue(DICAdminAuditEvent.objects.filter(target_type='AcademicAssignment',
+            target_id=str(a.pk),actor=self.actor).exists())
+
     def test_dic2026_class_command_previews_and_refuses_stale_expected_count(self):
         from io import StringIO
         from django.core.management import call_command, CommandError
