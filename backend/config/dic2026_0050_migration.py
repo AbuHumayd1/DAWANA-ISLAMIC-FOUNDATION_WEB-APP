@@ -17,7 +17,7 @@ EXPECTED = (('dic', '0049_registrationticketnumber'),
 BLOBS = ('7135ef2989fb14255e8ee59cd07c15dc2e80c0a2',
          'e335f9966ca9f18e6f5db7fa21da5329bf5c30da')
 # Fail closed until fresh owner-controlled backup/restore evidence is reviewed.
-APPROVED_BACKUP_SHA256 = ''
+APPROVED_BACKUP_SHA256 = '3FB530EB6B222E1D88D3B9374D29833D77FAB5DDCA6BF3AE961B57D3583E45ED'
 LOCK = (17428041, 50)
 
 
