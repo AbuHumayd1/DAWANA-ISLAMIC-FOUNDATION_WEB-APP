@@ -106,6 +106,6 @@ class CampsiteFoundationTests(SimpleTestCase):
             self.assertEqual(issues.filter.call_args.kwargs['enrollment__participant_id__in'],{1,2})
             self.assertEqual(eligibility_check.call_count,4)
             enrollment_model.assert_called_once_with(participant=rows[1].participant,edition=edition,source_item=rows[1])
-        self.assertEqual(result,dict(checked_in=None,eligible_not_arrived=None,registered_participants=4,eligible_participants=2,
+        self.assertEqual(result,dict(additional_attendees=None,total_recorded_arrivals=None,checked_in=None,eligible_not_arrived=None,registered_participants=4,eligible_participants=2,
             awaiting_payment_verification=1,assigned_participants=1,awaiting_house_assignment=1,
             active_ids=1,requiring_attention=1,complimentary_tutors=0,attendance=None))
