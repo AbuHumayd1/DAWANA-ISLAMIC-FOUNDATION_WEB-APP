@@ -110,14 +110,15 @@ export function FinanceOverview({ summary, permissions, payments = [], entries =
   const rows = permissions.view_details ? recentFinanceRows(payments, entries) : []
   return <section aria-label="Finance overview">
     <div className="finance-metrics">{[
-      ['Money Received', receivedKobo(summary)], ['Money Spent', summary.expenditure_kobo],
-      ['Recorded Net Position', summary.net_position_kobo],
+      ['Registration revenue', summary.registration_revenue_kobo], ['Other money received', summary.other_income_kobo],
+      ['Total money received', receivedKobo(summary)], ['Total money spent', summary.expenditure_kobo],
+      ['Money remaining (recorded)', summary.net_position_kobo],
     ].map(([label, value]) => <article key={label}><span>{label}</span><strong>{naira(value)}</strong></article>)}</div>
     <details className="finance-tools finance-executive-method"><summary>Understand these balances</summary><p>Financial history includes Active, Archived and Deleted registrations. Registration deletion is not a refund, reversal or payment failure; genuine receipts remain in the totals.</p>
     <p>Online registration payments appear automatically once verified. Money Received also includes approved other income. Money Spent includes paid expenses only.</p>
-    <p className="finance-note">These figures follow the selected filters. Recorded Net Position is recorded income minus paid expenses, not a reconciled bank balance or available operating balance.</p></details>
+    <p className="finance-note">These figures follow the selected filters. Money remaining is recorded income minus paid expenses, not a reconciled bank balance or available operating balance.</p></details>
     <div className="finance-quick-actions">
-      <button type="button" disabled={busy || !permissions.view_details || !permissions.record_income} onClick={() => onAction('Other income')}>Add Money In</button>
+      <button type="button" disabled={busy || !permissions.view_details || !permissions.record_income} onClick={() => onAction('Other income')}>Record money received</button>
       <button type="button" disabled={busy || !permissions.view_details || !permissions.submit_expense} onClick={() => onAction('Expenses')}>Record Expense</button>
     </div>
     {(!permissions.view_details || !permissions.record_income || !permissions.submit_expense) && <p className="finance-note">Entry actions require transaction-detail access and the relevant recording permission.</p>}
@@ -129,7 +130,7 @@ export function FinanceOverview({ summary, permissions, payments = [], entries =
     <details className="finance-tools"><summary>Approvals, budgets and payment checks</summary>
       <p>Approved but unpaid: {naira(summary.approved_unpaid_kobo)}. Approved budget: {naira(summary.approved_budget_kobo)}. Budget remaining: {naira(summary.remaining_budget_kobo)}.</p>
       <p>Gross verified collections: {naira(summary.gross_verified_collections_kobo)}. Recorded refunds/reversals: {naira(summary.recorded_adjustments_kobo)}. Net verified collections: {naira(summary.net_verified_collections_kobo)}. Available operating balance: {naira(summary.available_operating_balance_kobo)}.</p>
-      <p>Pending online payments: {summary.pending_attempts} · Failed: {summary.failed_attempts} · Exceptions: {summary.exceptions}. Review these in Registration revenue or Reconciliation under More Finance tools.</p>
+      <p>Pending online payments: {summary.pending_attempts} · Failed: {summary.failed_attempts} · Exceptions: {summary.exceptions}. Review these in Registration revenue or Reconciliation in the Finance tabs.</p>
     </details>
   </section>
 }
@@ -140,20 +141,20 @@ export function FinanceEntryForm({ kind, categories, busy, onSubmit }) {
     <h2>{kind === 'income' ? 'Add Money In' : 'Record Expense'}</h2>
     <p>{kind === 'income' ? 'For money received outside online registration. Online payments are added automatically; do not enter them again.' : 'Save an expense draft for review. Saving or approval does not mark it paid.'} The totals change only after the existing approval or payment steps.</p>
     <label>Category<select name="category" required><option value="">Choose category</option>{available.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-    <Fields names={['title', 'amount', 'date', 'method', 'reference', 'reason']} />
-    <details className="finance-entry-extras"><summary>Extra details and payment evidence (optional)</summary><Fields names={['payee', 'responsible', 'description', 'evidence']} /><p>Payment confirmation needs an evidence reference or a private receipt. A receipt can be attached while the entry is a draft.</p></details>
+    <Fields names={['amount', 'title', 'payee', 'date', 'method', 'reference', 'reason']} />
+    <details className="finance-entry-extras"><summary>Extra details and payment evidence (optional)</summary><Fields names={['responsible', 'description', 'evidence']} /><p>Payment confirmation needs an evidence reference or a private receipt. A receipt can be attached while the entry is a draft.</p></details>
     {!available.length && <p>An authorized budget manager must add an appropriate category before you can save.</p>}
     <button disabled={busy || !available.length}>Save draft for review</button>
   </form>
 }
 
 const fieldLabels = { title: 'What is this for?', amount: 'Amount (NGN)', date: 'Date', method: 'Payment method',
-  reference: 'Payment or document reference', reason: 'Reason for this record', payee: 'Paid to / received from',
+  reference: 'Payment or document reference', reason: 'Reason for this record', payee: 'Received from / paid to',
   responsible: 'Responsible official', description: 'Additional notes', evidence: 'Payment evidence reference', name: 'Category name' }
 function Fields({ names }) {
   return names.map(name => <label key={name}>{fieldLabels[name] || name.replaceAll('_', ' ')}{['description', 'evidence', 'reason'].includes(name) ? <textarea name={name} required={name === 'reason'} maxLength="10000" /> : <input name={name} required={['title', 'name', 'amount', 'date', 'method', 'reference'].includes(name)} type={name === 'date' ? 'date' : name === 'amount' ? 'number' : 'text'} min={name === 'amount' ? '0.01' : undefined} step={name === 'amount' ? '0.01' : undefined} maxLength={name === 'method' ? 40 : name === 'reference' ? 100 : 160} />}</label>)
 }
 function FinanceTable({ rows, columns, onDetail }) {
-  if (!rows.length) return <p>No matching records. No financial data has been invented.</p>
+  if (!rows.length) return <p>No matching records.</p>
   return <div className="finance-table" tabIndex="0" role="region" aria-label="Financial records"><table><thead><tr>{columns.map(c => <th key={c}>{financeColumnLabel(c)}</th>)}<th>Detail</th></tr></thead><tbody>{rows.map((row, index) => <tr key={row.id || index}>{columns.map(c => <td key={c}>{c.endsWith('_kobo') ? naira(row[c]) : String(row[c] ?? '')}</td>)}<td><button onClick={() => onDetail(row)}>View</button></td></tr>)}</tbody></table></div>
 }
