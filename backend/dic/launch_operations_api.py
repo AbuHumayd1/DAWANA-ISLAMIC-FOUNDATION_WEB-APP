@@ -200,6 +200,166 @@ class AutoAssignmentInput(StrictInput):
     action = serializers.ChoiceField(choices=('auto_allocate',))
 
 
+class ReconciliationInput(StrictInput):
+    action = serializers.ChoiceField(choices=('reconcile_preview', 'reconcile_apply'))
+    plan = serializers.RegexField(r'^[a-f0-9]{64}
+    def get(self, request):
+        edition = edition_for(request)
+        from .registration_scope import active_orders
+        registered = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).exclude(order__registration_basis='tutor')
+        rows = Participant.objects.filter(pk__in=registered.values('participant_id')).order_by('full_name', 'pk')
+        assignments = AcademicAssignment.objects.filter(edition=edition).select_related('academic_class')
+        if request.query_params.get('q'):
+            rows = rows.filter(full_name__icontains=request.query_params['q'].strip()[:200])
+        mode = request.query_params.get('assignment_state', '')
+        if mode not in ('', 'unassigned', 'assigned', 'inactive_class'):
+            raise ValidationError('Choose a valid assignment filter.')
+        if mode == 'unassigned':
+            rows = rows.exclude(pk__in=assignments.values('participant_id'))
+        elif mode:
+            rows = rows.filter(pk__in=assignments.filter(academic_class__active=mode == 'assigned').values('participant_id'))
+        class_id = request.query_params.get('academic_class')
+        if class_id:
+            class_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(class_id)
+            rows = rows.filter(pk__in=assignments.filter(academic_class_id=class_id).values('participant_id'))
+        page = page_of(rows, request)
+        assigned = {str(row.participant_id): row for row in assignments.filter(participant_id__in=[p.pk for p in page['results']])}
+        from .academic_automation import class_name
+        result = []
+        for camper in page['results']:
+            row = assigned.get(str(camper.pk))
+            result.append(dict(id=str(camper.pk), name=camper.full_name, recommended_class=class_name(camper, edition),
+                assignment=dict(id=row.pk, academic_class=row.academic_class_id, class_name=row.academic_class.name,
+                    active=row.academic_class.active, version=row.updated_at.isoformat()) if row else None))
+        page['results'] = result
+        return Response(page)
+
+    @transaction.atomic
+    def post(self, request):
+        payload = request.data
+        if isinstance(payload, dict) and payload.get('action') in ('reconcile_preview', 'reconcile_apply'):
+            data = validated(ReconciliationInput, payload)
+            from .academic_automation import reconcile_classes
+            return Response(call_service(reconcile_classes, edition_for(request), request.user,
+                                         expected_plan=data.get('plan'), selected=data.get('selected')))
+        if isinstance(payload, dict) and payload.get('action') == 'auto_allocate':
+            validated(AutoAssignmentInput, payload)
+            from .academic_automation import assign_unassigned
+            edition = edition_for(request)
+            return Response({'assigned_count': call_service(assign_unassigned, edition, actor=request.user, strict=True)})
+        data = validated(AssignmentInput, payload)
+        edition = edition_for(request)
+        # Serialize lookup and creation with Admin and service writes for this edition.
+        CampEdition.objects.select_for_update().get(pk=edition.pk)
+        class_id = data['academic_class']
+        target = AcademicClass.objects.filter(pk=class_id, edition=edition, active=True).first()
+        if not target:
+            raise ValidationError('Choose an active class in this edition.')
+        assignment_id = data.get('assignment')
+        expected = require_version(data) if assignment_id else None
+        if not assignment_id and data.get('version'):
+            raise ValidationError('A new assignment cannot specify a version.')
+        if assignment_id:
+            row = AcademicAssignment.objects.filter(pk=assignment_id, edition=edition, participant_id=data['participant']).first()
+            if not row:
+                raise NotFound('Assignment unavailable in this edition.')
+            if row.academic_class_id == target.pk:
+                raise ValidationError('Choose a different class for a transfer.')
+            row.academic_class = target
+        else:
+            row = AcademicAssignment(edition=edition, participant_id=data['participant'], academic_class=target)
+        call_service(save_academic, row, request.user, expected=expected, reason=data['reason'])
+        return Response(dict(id=row.pk, version=row.updated_at.isoformat()), status=200 if assignment_id else 201)
+
+
+class OperationsAnnouncementsView(LaunchOperationsBase):
+    domain = 'announcements'
+
+    def get(self, request):
+        rows = CampAnnouncement.objects.filter(edition=edition_for(request)).order_by('-created_at', '-pk')
+        status = request.query_params.get('status', '')
+        if status not in ('', 'draft', 'published'):
+            raise ValidationError('Choose draft or published status.')
+        if request.query_params.get('audience', '') not in ('', 'edition'):
+            raise ValidationError('Only the existing edition audience is supported.')
+        if status:
+            rows = rows.filter(status=status)
+        if request.query_params.get('q'):
+            query = request.query_params['q'].strip()[:160]
+            rows = rows.filter(Q(title__icontains=query) | Q(body__icontains=query))
+        page = page_of(rows, request)
+        page['results'] = [announcement_row(row) for row in page['results']]
+        return Response(page)
+
+    def post(self, request):
+        call_service(require_launch_permission, request.user, 'manage_dic_announcements')
+        data = validated(DraftInput, request.data)
+        if data.pop('version', None):
+            raise ValidationError('A new draft must not specify a version.')
+        row = CampAnnouncement(edition=edition_for(request), **data)
+        call_service(save_announcement_draft, row, request.user)
+        return Response(announcement_row(row), status=201)
+
+
+class OperationsAnnouncementDetailView(LaunchOperationsBase):
+    domain = 'announcements'
+
+    def post(self, request, announcement_id):
+        call_service(require_launch_permission, request.user, 'manage_dic_announcements')
+        data = validated(DraftInput, request.data)
+        expected = require_version(data)
+        row = CampAnnouncement.objects.filter(pk=announcement_id, edition=edition_for(request)).first()
+        if not row:
+            raise NotFound('Announcement unavailable in this edition.')
+        for key, value in data.items():
+            setattr(row, key, value)
+        call_service(save_announcement_draft, row, request.user, expected=expected)
+        return Response(announcement_row(row))
+
+
+class OperationsAnnouncementPublicationView(LaunchOperationsBase):
+    domain = 'announcements'
+
+    def post(self, request, announcement_id):
+        call_service(require_launch_permission, request.user, 'publish_dic_announcements')
+        data = validated(PublicationInput, request.data)
+        row = call_service(publish_announcement, edition_for(request).pk, announcement_id,
+            request.user, data['action'], expected=data['version'], reason=data['reason'])
+        return Response(announcement_row(row))
+
+
+class OperationsLaunchHistoryView(LaunchOperationsBase):
+    def get(self, request, domain):
+        if domain not in ('classes', 'announcements'):
+            raise NotFound()
+        # initial() also checks the domain supplied in the URL before reading history.
+        edition = edition_for(request)
+        kinds = ('AcademicClass', 'AcademicAssignment') if domain == 'classes' else ('CampAnnouncement',)
+        rows = DICAdminAuditEvent.objects.filter(target_type__in=kinds, details__edition=edition.pk).select_related('actor').order_by('-created_at', '-pk')
+        page = page_of(rows, request)
+        audit_allowed = request.user.has_perm('dic.can_view_dic_audit')
+        page['results'] = [dict(id=row.pk, action=row.action, target_type=row.target_type,
+            target_id=row.target_id, time=row.created_at.isoformat(), before=row.details.get('before'),
+            after=row.details.get('after'), reason=row.details.get('reason', ''),
+            **({'actor': row.actor.get_username() if row.actor else None} if audit_allowed else {})) for row in page['results']]
+        return Response(page)
+
+    def initial(self, request, *args, **kwargs):
+        self.domain = kwargs.get('domain', 'classes')
+        super().initial(request, *args, **kwargs)
+, required=False)
+    selected = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
+                                     allow_empty=False, max_length=1000)
+
+    def validate(self, data):
+        if data['action'] == 'reconcile_apply':
+            if 'plan' not in data or 'selected' not in data:
+                raise ValidationError('Review a preview and select transfers first.')
+        elif 'plan' in data or 'selected' in data:
+            raise ValidationError('Preview does not accept changes.')
+        return data
+
+
 class OperationsAssignmentsView(LaunchOperationsBase):
     def get(self, request):
         edition = edition_for(request)
