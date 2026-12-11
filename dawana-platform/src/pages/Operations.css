@@ -874,3 +874,14 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 @media(pointer:coarse){.ops-executive .ops-nav-search kbd{display:none}}
 
 .ops-executive .ops-nav-group-links[hidden]{display:none!important}.ops-house-document-actions{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}.ops-house-document-actions>*{min-width:0;max-width:100%}.ops-house-document-actions input{max-width:100%;min-width:0}.ops-house-card>.ops-button{grid-column:1/-1;white-space:normal}.ops-executive summary::-webkit-details-marker{display:none}
+
+/* Round two: consistent operational spacing and compact visible appearance control. */
+.ops-executive .ops-header-appearance { flex:none; display:flex; align-items:center; margin-inline:8px; }
+.ops-header-appearance .theme-toggle { transform:scale(.82); transform-origin:center; }
+.ops-executive .ops-page-heading { margin-block-end:20px; gap:12px; }
+.ops-executive .ops-headcount-form { display:grid; gap:16px; justify-items:start; }
+.ops-headcount-form .ops-form-field { width:100%; }
+.ops-executive .ops-panel + .ops-panel { margin-block-start:14px; }
+.ops-executive .ops-table :is(th,td) { word-break:normal; overflow-wrap:normal; white-space:nowrap; }
+.ops-executive .ops-table-wrap { overflow-x:auto; }
+@media(max-width:600px){.ops-executive .ops-header-appearance{margin-inline:2px;}.ops-executive .ops-page-heading{margin-block-end:16px;}}
