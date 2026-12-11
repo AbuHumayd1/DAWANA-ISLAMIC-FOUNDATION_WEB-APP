@@ -77,7 +77,7 @@ class ReportingView(OperationsBaseView):
         services.require_report(request.user,domain)
         if request.query_params.get('metadata')=='1':
             return Response(dict(domains=services.capabilities(request.user),
-                editions=list(CampEdition.objects.order_by('-year','-pk').values('id','name')),
+                editions=list(CampEdition.objects.order_by('-year','-pk').values('id','name','is_active')),
                 timezone='Africa/Lagos'))
         try:
             edition_id=int(request.query_params.get('edition',''))
