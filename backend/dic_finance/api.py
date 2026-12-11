@@ -54,7 +54,7 @@ class FinanceView(OperationsBaseView):
         if report:
             require(request.user,'export'); require(request.user,'view_details')
         output=request.query_params.get('output','csv')
-        if output not in ('csv','print'): raise ValidationError('Choose CSV or print output.')
+        if output not in ('csv','print','pdf','xlsx'): raise ValidationError('Choose PDF, Excel, CSV or print output.')
         data = snapshot(edition,filters)
         data['registration_categories']=list(RegistrationCategory.objects.filter(edition=edition).values('id','name'))
         if report:
@@ -63,6 +63,18 @@ class FinanceView(OperationsBaseView):
                 'expenses':[r for r in data['entries'] if r['kind']=='expense'],
                 'budgets':data['budgets'],'summary':[data['summary']]}
             if report not in choices: raise ValidationError('Choose a supported Finance CSV report.')
+            if output in ('pdf','xlsx'):
+                from .reader_exports import TITLES, pdf, workbook
+                if report not in TITLES: raise ValidationError('Choose a supported financial statement.')
+                period = ('Reporting period: ' + (filters['date_from'] or 'Start of records') + ' to ' + (filters['date_to'] or 'Latest records'))
+                other_filters = [key.replace('_',' ') + ': ' + value for key,value in filters.items() if value and key not in ('date_from','date_to')]
+                if other_filters: period += ' | ' + '; '.join(other_filters)
+                payload = pdf(data,report,edition,period) if output=='pdf' else workbook(data,report,edition,period)
+                audit(request.user,'export',edition,report=report,filters=filters,output=output)
+                response=HttpResponse(payload, content_type='application/pdf' if output=='pdf' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                response['Content-Disposition']=f'attachment; filename="dic-finance-{edition.pk}-{report}.{output}"'
+                response['Cache-Control']='private, no-store'
+                return response
             rows = choices[report]
             if len(rows)>5000: raise ValidationError('Narrow your filters to 5,000 rows or fewer.')
             headers = list(rows[0]) if rows else ['No matching records']
