@@ -346,17 +346,49 @@ def attendance(edition, selected, actor):
         previous=event['participant_id'];events.append(event)
     if previous is not None:
         state,n=movement_findings(previous in arrival_ids,events);issues+=n;open_departures+=state=='outside'
+    from .models import AdditionalCampAttendee
+    additional_metrics = []
+    additional_series = {}
+    additional_notes = []
+    if not selected['category'] and storage(AdditionalCampAttendee):
+        extra = period(AdditionalCampAttendee.objects.filter(edition=edition, voided_at__isnull=True), 'recorded_at', selected)
+        # A matching normalized name is a potential duplicate, not proof of identity.
+        # Do not silently add ambiguous records to a unique-person total.
+        from .headcount_api import normalize_name
+        arrival_names = set()
+        for name in window_arrivals.values_list('participant__full_name', flat=True):
+            if name:
+                try:
+                    arrival_names.add(normalize_name(name)[1])
+                except ValidationError:
+                    pass
+        ambiguous_ids = [pk for pk, key in extra.values_list('pk','name_key') if key in arrival_names]
+        unambiguous = extra.exclude(pk__in=ambiguous_ids)
+        additional_metrics = [metric('Additional attendee records in window', extra.count()),
+            metric('Potential overlapping arrival records', len(ambiguous_ids)),
+            metric('Combined arrival records excluding potential overlaps',
+                   window_arrivals.values('participant_id').distinct().count() + unambiguous.count(),
+                   'Recorded arrivals, not verified unique persons or current occupancy.')]
+        for field, title in [('gender','Additional attendee gender'),('age_group','Additional attendee age group'),
+                             ('attendee_category','Additional attendee category')]:
+            labels = dict(AdditionalCampAttendee._meta.get_field(field).choices)
+            additional_series[title] = [dict(label=labels.get(row['label'], 'Not recorded'), value=row['value'])
+                                        for row in grouped(extra, field)]
+        additional_notes = ['Additional attendee demographics cover non-voided records in the selected window; unknown values remain not recorded.',
+            'Name matches are potential overlaps only; no identity is merged. Additional attendees have no tracked departure state.']
+    else:
+        additional_notes = ['Additional attendee totals are unavailable for registration-category filters or missing storage.']
     return dict(available=True,metrics=[metric('Recorded arrivals in window',window_arrivals.count()),
         metric('Recorded departures in window',window_moves.filter(kind='departure').count()),metric('Recorded returns in window',window_moves.filter(kind='return').count()),
         metric('Inside by latest recorded evidence',arrived-departed),metric('Outside by latest recorded evidence',departed),
         metric('No arrival evidence / unknown',max(0,registered-arrived)),metric('Confirmed absent',None,'A missing scan is not proof of absence.'),
-        metric('Open departures (no recorded return)',open_departures),metric('Inconsistent transitions',issues)],
+        metric('Open departures (no recorded return)',open_departures),metric('Inconsistent transitions',issues)]+additional_metrics,
         series={'Daily recorded arrivals':trends(window_arrivals,'checked_in_at'),
-            'Daily movement scans':trends(window_moves,'recorded_at')},rows=rows,row_pagination=pagination,
+            'Daily movement scans':trends(window_moves,'recorded_at'),**additional_series},rows=rows,row_pagination=pagination,
         notes=['Historical attendance includes retained check-ins for deleted and archived registrations. These totals differ from active Camp Check-in.',
             'Arrival is one initial camp check-in, not daily attendance. Presence is inferred from recorded events only, as of the selected end date.',
             'An open departure is not necessarily an error; no daily checkout deadline is invented. Movement details require participant-view permission in addition to movement/check-in access.',
-            'UUID search and status filter scope the event drill-down; KPI totals retain the selected date/category population.'])
+            'UUID search and status filter scope the event drill-down; KPI totals retain the selected date/category population.']+additional_notes)
 
 
 def registered_cohort_dates(edition):
