@@ -44,7 +44,11 @@ test('public camp details use API fees/theme without opening closed registration
   const options = { name: 'Configured edition', venue: 'Configured venue', general_information: { theme: 'Approved theme' }, registration_is_open: false,
     categories: [{ id: 1, name: 'Approved category', early_bird_fee_ngn: '4000.00', regular_fee_ngn: '5000.00' }] }
   const html = render(Info, { options, optionsState: 'ready' })
-  for (const text of ['Approved category', '4,000', '5,000', 'Early Bird', 'Regular']) assert.ok(html.includes(text))
+  for (const text of ['Approved category', '5,000', 'Regular']) assert.ok(html.includes(text))
+  assert.doesNotMatch(html, /4,000/)
+  const expired = render(Info, { options: { ...options, early_bird_cutoff_at: '2000-01-01T00:00:00Z' }, optionsState: 'ready' })
+  assert.match(expired, /Early Bird registration has ended/)
+  assert.doesNotMatch(expired, /4,000/)
   const landing = render(Landing, { options, optionsState: 'ready' })
   assert.match(landing, /<h2 class="dic-theme">Approved theme<\/h2>/)
   assert.match(html, /disabled=""/)
@@ -90,7 +94,7 @@ test('current security boundary, private drafts and safe payment callbacks survi
   assert.match(portal, /assertAccess\(ticket\)/)
   assert.doesNotMatch(source('../components/dic/DigitalIDPresentation.jsx'), /<iframe|fetch\(|issue.*POST/)
   const ops = source('../pages/Operations.jsx')
-  assert.match(ops, /user.can_access_campsite \? <AssistedRegistration/)
+  assert.match(ops, /path="assisted-registration" element=\{<EmptyState title="Assisted registration has been discontinued"/)
   assert.match(ops, /<Link className="ops-website-link" to="\/">Main website<\/Link>/)
 })
 
