@@ -57,6 +57,11 @@ def workbook(data, report, edition, period):
         ws.append([str(edition.name)])
         ws.append([period])
         ws.append(headers)
+        for row in ws.iter_rows(min_row=1,max_row=3):
+            for cell in row:
+                if isinstance(cell.value, str):
+                    cell.data_type = 's'
+        ws['A1'].font = Font(bold=True, size=14, color='164B37')
         for row in rows:
             ws.append([Decimal(value)/100 if i in money_cols else str(value) for i,value in enumerate(row)])
             for i in range(len(row)):
@@ -65,6 +70,10 @@ def workbook(data, report, edition, period):
                     cell.number_format = '#,##0.00;[Red](#,##0.00)'
                 else:
                     cell.data_type = 's'
+                    cell.alignment = Alignment(vertical='top', wrap_text=True)
+        if title != 'Financial summary':
+            for cell in ws[ws.max_row]:
+                cell.font = Font(bold=True, color='164B37')
         for cell in ws[4]:
             cell.font = Font(bold=True,color='FFFFFF')
             cell.fill = PatternFill('solid',fgColor='164B37')
@@ -99,11 +108,16 @@ def pdf(data, report, edition, period):
         cells = [[Paragraph(escape(str(v)),styles['BodyText']) for v in headers]]
         for row in rows:
             cells.append([Paragraph(escape(f'{Decimal(v)/100:,.2f}' if i in money_cols else str(v)),styles['BodyText']) for i,v in enumerate(row)])
-        table = LongTable(cells, repeatRows=1, colWidths=[480/len(headers)]*len(headers))
+        widths = [310,170] if len(headers)==2 else [85,280,115] if len(headers)==3 else [78,120,94,94,94]
+        table = LongTable(cells, repeatRows=1, colWidths=widths)
         table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#DDEBE3')),
             ('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#164B37')),
             ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F3F6F4')]),
             ('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
+        for i in money_cols:
+            table.setStyle(TableStyle([('ALIGN',(i,1),(i,-1),'RIGHT')]))
+        if title != 'Financial summary':
+            table.setStyle(TableStyle([('LINEABOVE',(0,-1),(-1,-1),1,colors.HexColor('#164B37')),('BACKGROUND',(0,-1),(-1,-1),colors.HexColor('#DDEBE3'))]))
         story.append(table)
     def footer(canvas, doc):
         canvas.setFont('Helvetica',9)
