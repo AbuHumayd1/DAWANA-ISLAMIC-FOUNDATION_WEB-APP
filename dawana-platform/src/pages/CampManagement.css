@@ -35,3 +35,5 @@
 .cm-assignment-review { border-top:1px solid var(--line); padding-top:12px; margin-top:14px; }
 .cm-assignment-review p { margin-block:0 8px; }
 .cm-record-list > li > div { overflow-wrap:anywhere; }
+
+.cm-class-directory td:last-child .cm-actions{justify-content:flex-end;gap:8px;flex-wrap:nowrap}.cm-class-directory th:last-child{text-align:right}.cm-class-directory .cm-actions button{min-height:38px;white-space:nowrap;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--heading)}.cm-class-directory td{vertical-align:middle}
