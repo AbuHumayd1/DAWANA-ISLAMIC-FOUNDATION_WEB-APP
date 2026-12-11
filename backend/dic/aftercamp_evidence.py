@@ -64,7 +64,7 @@ def additional_sections(edition, actor, *, for_download=False):
             entries = Entry.objects.filter(edition=edition,currency='NGN')
             settled = entries.filter(status='paid')
             expenses = settled.filter(category__kind='expense')
-            other_income = settled.filter(category__kind='income')
+            other_income = entries.filter(category__kind='income',status='approved')
             approved_expenses = entries.filter(category__kind='expense',status='approved')
             expense_total = expenses.aggregate(total=Sum('amount_kobo'))['total'] or 0
             income_total = other_income.aggregate(total=Sum('amount_kobo'))['total'] or 0
@@ -76,17 +76,17 @@ def additional_sections(edition, actor, *, for_download=False):
                      'display':str(expenses.count())},
                     {'label':'Paid expenses (recorded)','value':expense_total,'unit':'NGN kobo',
                      'display':'₦{:,.2f}'.format(expense_total/100)},
-                    {'label':'Other paid income entries','value':other_income.count(),'unit':'count',
+                    {'label':'Other approved income entries','value':other_income.count(),'unit':'count',
                      'display':str(other_income.count())},
-                    {'label':'Other paid income (recorded)','value':income_total,'unit':'NGN kobo',
+                    {'label':'Other approved income (recorded)','value':income_total,'unit':'NGN kobo',
                      'display':'₦{:,.2f}'.format(income_total/100)},
                     {'label':'Approved expenses pending recorded payment',
                      'value':approved_expenses.count(),'unit':'count',
                      'display':str(approved_expenses.count())},
                 ],
                 'charts':[],
-                'summary':'Recorded paid expenses total ₦{:,.2f}; other paid income entries total ₦{:,.2f}. These entries are distinct from registration-payment verification and must not be added together without reconciliation.'.format(expense_total/100,income_total/100),
-                'notes':['Only finance entries explicitly marked paid are counted as paid. Approved but unpaid expenses are reported separately.',
+                'summary':'Recorded paid expenses total ₦{:,.2f}; other approved income entries total ₦{:,.2f}. These entries are distinct from registration-payment verification and must not be added together without reconciliation.'.format(expense_total/100,income_total/100),
+                'notes':['Income uses approved entries; expenses use paid entries, consistently with Finance. Approved unpaid expenses are separate.',
                          'This section is not an audited income statement or proof of bank settlement.'],
             })
 
