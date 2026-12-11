@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { getOperationsData, postOperationsData } from '../services/operationsApi'
 import { assignmentPayload, draftPayload, localDateTime, managementPath } from '../services/campManagement'
 import OperationsDialog from '../components/operations/OperationsDialog'
@@ -112,9 +113,12 @@ function ClassRegisterDialog({edition,row,onClose}) {
 
 function ClassWorkspace({ edition, autoAvailable }) {
   const [register,setRegister] = useState(null)
-  const [filters, setFilters] = useState({ q: '', active: '', page: 1 }), [peopleFilters, setPeopleFilters] = useState({ q: '', assignment_state: '', academic_class: '', page: 1 })
+  const [workspaceParams,setWorkspaceParams] = useSearchParams()
+  const assignmentsOpen = workspaceParams.get('view') === 'assignments'
+  const openAssignments = (classId = '') => { setPeopleFilters(value => ({ ...value, academic_class: classId, page: 1 })); setWorkspaceParams({view:'assignments', ...(classId ? {class:String(classId)} : {})}); setCamper(null) }
+  const [filters, setFilters] = useState({ q: '', active: 'true', page: 1 }), [peopleFilters, setPeopleFilters] = useState({ q: '', assignment_state: '', academic_class: workspaceParams.get('class') || '', page: 1 })
   const [editor, setEditor] = useState(null), [target, setTarget] = useState(null), [camper, setCamper] = useState(null), [autoOpen, setAutoOpen] = useState(false)
-  const classes = useResource(managementPath('/classes/', edition, filters)), people = useResource(managementPath('/class-assignments/', edition, peopleFilters))
+  const classes = useResource(managementPath('/classes/', edition, filters)), people = useResource(assignmentsOpen ? managementPath('/class-assignments/', edition, peopleFilters) : '')
   const [destinationPage, setDestinationPage] = useState(1)
   const [reconcileOpen, setReconcileOpen] = useState(false)
   const destinations = useResource(camper ? managementPath('/classes/', edition, { active: 'true', page: destinationPage }) : '')
@@ -122,24 +126,24 @@ function ClassWorkspace({ edition, autoAvailable }) {
   const mutation = useMutation(() => { destinations.reload(); classes.reload(); people.reload(); setAutoOpen(false); setEditor(null); closeAssignment() })
   function reload() { setEditor(null); closeAssignment(); classes.reload(); people.reload() }
   return <>
-    <div className="cm-heading cm-workspace-toolbar"><p>Manage classes and camper assignments.</p><button type="button" onClick={() => { reload(); destinations.reload() }} disabled={mutation.busy}>Refresh</button></div>
+    <div className="cm-heading cm-workspace-toolbar"><button type="button" onClick={() => assignmentsOpen ? setWorkspaceParams({}) : openAssignments()}>{assignmentsOpen ? "Back to camp classes" : "Camper assignments"}</button><button type="button" onClick={() => { reload(); destinations.reload() }} disabled={mutation.busy}>Refresh</button></div>
     <div aria-live="polite">{mutation.message && <p role="status">{mutation.message}</p>}{mutation.error && !camper && !autoOpen && <p role="alert">{mutation.error} Close the editor and reload if the record changed.</p>}</div>
-    <section className="ops-panel cm-class-directory"><div className="cm-heading"><h2>Camp classes</h2><button type="button" disabled={mutation.busy} onClick={() => setEditor({ create: true })}>Create class</button></div>
+    {!assignmentsOpen && <section className="ops-panel cm-class-directory"><div className="cm-heading"><h2>Camp classes</h2><button type="button" disabled={mutation.busy} onClick={() => setEditor({ create: true })}>Create class</button></div>
       <form className="cm-filters" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setFilters({ q: values.get('q'), active: values.get('active'), page: 1 }) }}>
-        <label>Search classes<input name="q" type="search" maxLength={120} /></label><label>Status<select name="active"><option value="">All classes</option><option value="true">Active</option><option value="false">Inactive</option></select></label><button type="submit">Apply filters</button>
+        <label>Search classes<input name="q" type="search" maxLength={120} /></label><label>Status<select name="active" defaultValue="true"><option value="true">Active</option><option value="">All classes</option><option value="false">Inactive</option></select></label><button type="submit">Apply filters</button>
       </form><Status resource={classes} />
-      {classes.data && <><div className="cm-table-wrap"><table><caption>Camp classes</caption><thead><tr><th scope="col">Class</th><th scope="col">Status</th><th scope="col">Assigned campers</th><th scope="col">Actions</th></tr></thead><tbody>{classes.data.results.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td><span className={'ops-pill '+(row.active?'ops-pill-success':'ops-pill-neutral')}>{row.active ? 'Active' : 'Inactive'}</span></td><td className="cm-count">{row.assigned_count}</td><td><div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit {row.name}</button><button type="button" disabled={mutation.busy} onClick={() => { setPeopleFilters(value => ({ ...value, academic_class: row.id, page: 1 })); setCamper(null) }}>View campers</button>{row.active && <button type="button" onClick={()=>setRegister(row)}>Print register</button>}</div></td></tr>)}</tbody></table></div>
+      {classes.data && <><div className="cm-table-wrap"><table><caption>Camp classes</caption><thead><tr><th scope="col">Class</th><th scope="col">Status</th><th scope="col">Assigned campers</th><th scope="col">Actions</th></tr></thead><tbody>{classes.data.results.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td><span className={'ops-pill '+(row.active?'ops-pill-success':'ops-pill-neutral')}>{row.active ? 'Active' : 'Inactive'}</span></td><td className="cm-count">{row.assigned_count}</td><td><div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit</button><button type="button" disabled={mutation.busy} onClick={() => openAssignments(row.id)}>View campers</button>{row.active && <button type="button" onClick={()=>setRegister(row)}>Print register</button>}</div></td></tr>)}</tbody></table></div>
         {!classes.data.results.length && <p>No classes match these filters. Create a class or change the search.</p>}<ManagementPager data={classes.data} onPage={page => setFilters(value => ({ ...value, page }))} /></>}
-    </section>
+    </section>}
     {register && <ClassRegisterDialog key={register.id} edition={edition} row={register} onClose={()=>setRegister(null)}/>}
     {editor && <OperationsDialog label={editor.create ? "Create class" : "Edit class"} busy={mutation.busy} onDismiss={() => setEditor(null)}><ClassEditor key={editor.id ? `${editor.id}:${editor.version}` : 'create'} row={editor.create ? null : editor} busy={mutation.busy} onCancel={() => setEditor(null)} onSave={data => mutation.save(managementPath(editor.id ? `/classes/${editor.id}/` : '/classes/', edition), data)} />{mutation.error && <p role="alert">{mutation.error}</p>}</OperationsDialog>}
-    <section className="ops-panel cm-assignment-directory"><div className="cm-heading"><h2>Camper assignments</h2>{autoAvailable && <button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => setAutoOpen(true)}>Auto-allocate</button>}{autoAvailable && <button type="button" disabled={mutation.busy} onClick={() => setReconcileOpen(true)}>Reconcile classes</button>}</div>
+    {assignmentsOpen && <section className="ops-panel cm-assignment-directory"><div className="cm-heading"><h2>Camper assignments</h2>{autoAvailable && <button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => setAutoOpen(true)}>Auto-allocate</button>}{autoAvailable && <button type="button" disabled={mutation.busy} onClick={() => setReconcileOpen(true)}>Reconcile classes</button>}</div>
       {!autoAvailable && <p>Automatic allocation is available only for the active DIC 2026 edition.</p>}
       <form className="cm-filters" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setPeopleFilters({ q: values.get('q'), assignment_state: values.get('assignment_state'), academic_class: '', page: 1 }); setCamper(null) }}>
         <label>Search campers<input name="q" type="search" maxLength={200} /></label><label>Assignment status<select name="assignment_state"><option value="">All registered campers</option><option value="unassigned">Without an assignment</option><option value="assigned">Assigned to active class</option><option value="inactive_class">Assignment to inactive class</option></select></label><button type="submit">Search</button>
       </form>{peopleFilters.academic_class && <p>Filtered to class #{peopleFilters.academic_class}.</p>}<Status resource={people} />
       {people.data && <><ul className="cm-record-list">{people.data.results.map(row => <li key={row.id}><div><strong>{row.name}</strong><p>{row.assignment ? `${row.assignment.class_name}${row.assignment.active ? '' : ' · inactive, not shown in Camper World'}` : 'Not assigned'}</p>{row.recommended_class && <small>Recommended: {row.recommended_class}</small>}</div><button type="button" disabled={mutation.busy} onClick={() => { setTarget(null); setCamper(row) }}>{row.assignment ? 'Transfer' : 'Assign class'}</button></li>)}</ul>{!people.data.results.length && <p>No campers match this edition and these filters.</p>}<ManagementPager data={people.data} onPage={page => setPeopleFilters(value => ({ ...value, page }))} /></>}
-    </section>
+    </section>}
     {camper && <OperationsDialog label="Camp class assignment" busy={mutation.busy} onDismiss={closeAssignment}>
       <div className="cm-form"><div className="cm-heading"><h2>{camper.assignment ? 'Transfer' : 'Assign'}: {camper.name}</h2>{!target && <button type="button" disabled={mutation.busy} onClick={closeAssignment}>Cancel</button>}</div>
         <Status resource={destinations} /><label className="cm-field">Destination camp class<select value={target?.id || ''} disabled={mutation.busy} onChange={event => setTarget(destinations.data?.results.find(row => String(row.id) === event.target.value) || null)}><option value="">Choose class</option>{destinations.data?.results.filter(row => row.active && row.id !== camper.assignment?.academic_class).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
@@ -150,7 +154,7 @@ function ClassWorkspace({ edition, autoAvailable }) {
     </OperationsDialog>}
     {autoOpen && <OperationsDialog label="Automatic class allocation" busy={mutation.busy} onDismiss={() => setAutoOpen(false)}><h2>Allocate unassigned campers</h2><p>Assign eligible paid campers using their age on 23 December 2026. Existing assignments will not change.</p>{mutation.error && <p role="alert">{mutation.error}</p>}<div className="cm-actions"><button type="button" disabled={mutation.busy} onClick={() => setAutoOpen(false)}>Cancel</button><button type="button" className="ops-button ops-button-primary" disabled={mutation.busy} onClick={() => mutation.save(managementPath('/class-assignments/', edition), { action: 'auto_allocate' })}>{mutation.busy ? 'Allocating…' : 'Confirm allocation'}</button></div></OperationsDialog>}
     {reconcileOpen && <ReconciliationDialog edition={edition} onClose={() => setReconcileOpen(false)} onSaved={() => { classes.reload(); people.reload() }} />}
-    <ManagementHistory key={`classes:${edition}`} edition={edition} domain="classes" />
+    {assignmentsOpen && <ManagementHistory key={`classes:${edition}`} edition={edition} domain="classes" />}
   </>
 }
 
