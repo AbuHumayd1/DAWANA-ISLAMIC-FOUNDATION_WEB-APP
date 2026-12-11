@@ -1,5 +1,6 @@
 """Authoritative Finance calculations and permission-checked, audited commands."""
 from datetime import date
+from uuid import UUID
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -160,6 +161,8 @@ def command(edition, actor, data):
     previous_status = None
     reason = data.get('reason','')
     reason = reason.strip() if isinstance(reason,str) else ''
+    if action == 'create_simple':
+        reason = 'Manual camp finance entry'
     if not reason: raise ValidationError('A justification is required.')
     if action == 'category':
         require(actor,'manage_budget')
@@ -171,6 +174,41 @@ def command(edition, actor, data):
         require(actor,'manage_budget')
         category = Category.objects.get(pk=data.get('category'),edition=edition,kind='expense',active=True)
         target = BudgetRevision.objects.create(edition=edition,category=category,amount_kobo=money(data.get('amount')),reason=reason,approved_by=actor)
+    elif action == 'create_simple':
+        kind = data.get('kind')
+        if kind not in ('income', 'expense'):
+            raise ValidationError('Choose income or expense.')
+        require(actor, 'record_income' if kind == 'income' else 'submit_expense')
+        try:
+            token = UUID(str(data.get('request_id', '')))
+            if token.version != 4: raise ValueError
+        except (ValueError, AttributeError):
+            raise ValidationError('Invalid recording reference. Refresh and retry.')
+        reference = f'manual-{token}'
+        amount = money(data.get('amount'))
+        day = date.fromisoformat(data.get('date', ''))
+        title = data.get('title', '')
+        if not isinstance(title, str) or len(title.strip()) > 160:
+            raise ValidationError('Enter a description of up to 160 characters.')
+        title = title.strip()
+        if kind == 'expense' and not title:
+            raise ValidationError('Describe what the expense was for.')
+        title = title or 'Other income'
+        existing = Entry.objects.filter(edition=edition, reference__iexact=reference).select_related('category').first()
+        if existing:
+            if (existing.created_by_id == actor.pk and existing.category.kind == kind
+                    and existing.amount_kobo == amount and existing.date == day and existing.title == title):
+                return existing
+            raise ValidationError('Recording reference already used. Refresh and retry.')
+        if PaymentAttempt.objects.filter(Q(reference__iexact=reference)|Q(provider_transaction_id__iexact=reference)).exists():
+            raise ValidationError('Registration payments cannot be recorded as manual entries.')
+        # An internal classification is not an approved budget allocation.
+        category, _ = Category.objects.get_or_create(edition=edition, kind=kind,
+            name='General manual income' if kind == 'income' else 'General manual expenses')
+        if not category.active:
+            raise ValidationError('Manual recording is disabled for this category.')
+        target = Entry.objects.create(edition=edition, category=category, title=title,
+            method='Not specified', amount_kobo=amount, date=day, reference=reference, created_by=actor)
     elif action == 'create':
         category = Category.objects.get(pk=data.get('category'),edition=edition,active=True)
         require(actor,'record_income' if category.kind=='income' else 'submit_expense')
