@@ -100,15 +100,13 @@ export function AssignmentEditor({ camper, target, busy, onSave, onCancel, embed
 function ClassRegisterDialog({edition,row,onClose}) {
   const path = '/classes/'+row.id+'/register/?edition='+encodeURIComponent(edition)
   const resource = useResource(path)
-  const [scope,setScope] = useState('checked-in'), [day,setDay] = useState('')
+  const [day,setDay] = useState('')
   const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
   const selected = day || resource.data?.start_date || ''
-  const url = base+path+'&scope='+scope
+  const url = base+path+'&scope=all'
   return <OperationsDialog label={'Print '+row.name+' register'} onDismiss={onClose}>
     <h2>{row.name} — class registers</h2><Status resource={resource}/>
-    {resource.data&&<><p>{resource.data.total} assigned campers · {resource.data.checked_in} checked in</p>
-      <label className="cm-field">Include<select value={scope} onChange={e=>setScope(e.target.value)}><option value="checked-in">Checked-in campers only</option><option value="all">All current assigned campers</option></select></label>
-      <p>Choose checked-in campers for meal distribution. Registers reflect the current roster at download time.</p>
+    {resource.data&&<><p>{resource.data.total} assigned campers. Both registers include every assigned camper.</p>
       <div className="cm-actions"><a className="ops-button ops-button-secondary" href={url+'&output=register'}>Download class register (PDF)</a></div>
       <label className="cm-field">Meal register date<input type="date" min={resource.data.start_date} max={resource.data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label>
       <div className="cm-actions"><a className="ops-button ops-button-primary" href={url+'&output=meals&date='+encodeURIComponent(selected)}>Download attendance and meal register (PDF)</a></div>
