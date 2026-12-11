@@ -79,7 +79,7 @@ function ReversalForm({ entry, busy, onSave, onCancel }) {
 
 export default function HouseScoring({ user, mode = 'house' }) {
   const [params, setParams] = useSearchParams()
-  const edition = params.get('edition') || '', page = Number(params.get('page') || 1)
+  const edition = mode === 'history' ? params.get('edition') || '' : '', page = Number(params.get('page') || 1)
   const [state, setState] = useState({ path: '', data: null, error: '' })
   const [refresh, setRefresh] = useState(0), [busy, setBusy] = useState(false)
   const [display,setDisplay]=useState(false)
@@ -106,7 +106,7 @@ export default function HouseScoring({ user, mode = 'house' }) {
   const data = !error && state.path === path ? state.data : null
   function reload() { setRefresh(value => value+1) }
   function changePage(nextEdition, nextPage = 1) {
-    setCorrection(null); setParams({ ...(nextEdition ? { edition: String(nextEdition) } : {}), page: String(nextPage) })
+    setCorrection(null); setParams({ ...(mode === 'history' && nextEdition ? { edition: String(nextEdition) } : {}), page: String(nextPage) })
   }
   async function save(payload, entryId = null, activity = false) {
     if (posting.current || !data?.edition) return false
@@ -132,16 +132,16 @@ export default function HouseScoring({ user, mode = 'house' }) {
     <p role="status" aria-live="polite">{notice.path === path ? notice.message : ''}</p>
     {error ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button" onClick={reload}>Retry</button><button className="ops-button" onClick={() => changePage('')}>Use current edition</button></section>
       : !data ? <p role="status" aria-busy="true">Loading house scores…</p> : <>
-        <div className="ops-panel score-actions"><label className="score-edition">Camp edition<select value={data.edition?.id || ''} disabled={busy} onChange={event => changePage(event.target.value)}>
+        <div className="ops-panel score-actions">{mode === "history" && <label className="score-edition">Historical edition<select value={data.edition?.id || ''} disabled={busy} onChange={event => changePage(event.target.value)}>
           {!data.edition && <option value="">No camp edition configured</option>}{data.editions.map(row => <option key={row.id} value={row.id}>{row.name} ({row.year})</option>)}
-        </select></label><button className="ops-button ops-button-secondary" disabled={busy} onClick={reload}>Refresh</button>
+        </select></label>}<button className="ops-button ops-button-secondary" disabled={busy} onClick={reload}>Refresh</button>
           {data.edition && user.permissions.export_reports && <><a className="ops-button ops-button-secondary" target="_blank" rel="noopener noreferrer" href={getScoringPrintUrl(data.edition.id, 'leaderboard')}>Print leaderboard</a><a className="ops-button ops-button-secondary" target="_blank" rel="noopener noreferrer" href={getScoringPrintUrl(data.edition.id, 'history')}>Print history</a></>}
         </div>
         {data.edition ? <>
-          <p className="campsite-context">Showing <strong>{data.edition.name}</strong>. Equal scores share ranks (1, 1, 3); names and house IDs determine display order within ties.</p>
+          <p className="campsite-context">{data.edition.name}</p>
           {data.leaderboard.length !== 8 && <p className="ops-callout" role="status">This edition has {data.leaderboard.length} participant houses configured; eight are expected. All configured participant houses are shown. Ask an administrator to review house setup.</p>}
           {mode === 'house' && <><HouseCup rows={data.leaderboard} /><section className="ops-panel"><div className="house-cup-heading"><h2>Combined leaderboard</h2><button className="ops-button ops-button-secondary" type="button" onClick={()=>{setDisplayError('');setDisplay(true)}}>Presentation view</button></div><CombinedLeaderboard rows={data.leaderboard} /><p className="ops-small-note">Scores include all recorded awards, deductions and opposing reversals.</p></section></>}
-          {mode === 'individual' && <p className="score-policy-note">Only eligible, checked-in campers with exactly one active house allocation can receive individual awards. Early check-ins and house assignments are preserved, but scoring cannot begin before the camp start date.</p>}
+          {mode === 'individual' && <details className="ops-help"><summary>Scoring guide</summary><p>Only eligible checked-in campers with one active house allocation can receive awards. Scoring opens on the camp start date.</p></details>}
           {user.permissions.record_scores && mode !== 'history' && <ActivityAwardForm key={`activity-${mode}-${data.edition.id}`} edition={data.edition.id} mode={mode} busy={busy} canCorrect={user.permissions.correct_scores} onSave={payload => save(payload, null, true)} />}
           {mode === 'house' && (user.permissions.record_scores ? <ScoreEntryForm key={data.edition.id} houses={data.leaderboard} busy={busy} onSave={payload => save(payload)} /> : <p className="ops-small-note">You have read-only access to point entry.</p>)}
           {mode === 'individual' && !user.permissions.record_scores && <p className="ops-small-note">Your account has viewing access only; an authorized scoring officer must record awards.</p>}
