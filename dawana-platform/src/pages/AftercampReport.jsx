@@ -81,6 +81,7 @@ export default function AftercampReport() {
       .catch(error=>{if(!controller.signal.aborted)setMetadata({data:null,error:error.message})})
     return()=>controller.abort()
   },[refresh])
+  useEffect(()=>{if(!edition && metadata.data){const active=metadata.data.editions.find(row=>row.is_active);if(active){const next=new URLSearchParams(params);next.set('edition',String(active.id));setParams(next,{replace:true})}}},[edition,metadata.data,params,setParams])
   useEffect(()=>{
     if(!edition){setReport({data:null,error:'',loading:false});return undefined}
     const controller=new AbortController()
@@ -97,7 +98,7 @@ export default function AftercampReport() {
       <button type="button" className="ops-button ops-button-secondary" onClick={()=>setRefresh(n=>n+1)}>↻ Refresh report</button>
     </div>
     <div className="aftercamp-controls">
-      <label>Camp edition<select value={edition} onChange={e=>setParams({edition:e.target.value})}><option value="">Choose an edition</option>{metadata.data?.editions?.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      <p>{metadata.data?.editions?.find(row=>String(row.id)===edition)?.name || "No active camp edition"}</p><details><summary>Historical editions</summary><label>Camp edition<select value={edition} onChange={e=>setParams({edition:e.target.value})}><option value="">Choose an edition</option>{metadata.data?.editions?.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label></details>
       {data&&<div className="aftercamp-export-actions">
         <a className="ops-button ops-button-primary" href={getAftercampReportUrl(edition,'docx')}>Download consolidated Word report</a>
         <a className="ops-button ops-button-secondary" href={getAftercampReportUrl(edition,'print')} target="_blank" rel="noopener noreferrer">Print or save as PDF</a>
@@ -106,7 +107,7 @@ export default function AftercampReport() {
     </div>
     {(metadata.error||report.error)&&<p role="alert" className="ops-error">{metadata.error||report.error}</p>}
     {report.loading&&<p role="status">Compiling authorized camp measurements…</p>}
-    {!edition&&!metadata.error&&<p className="aftercamp-empty">Choose an edition to see its consolidated evidence brief.</p>}
+    {!edition&&!metadata.error&&<p className="aftercamp-empty">Loading active camp edition…</p>}
     {data&&<>
       <section className="aftercamp-overview">
         <span className="aftercamp-eyebrow">{data.report_status}</span>
