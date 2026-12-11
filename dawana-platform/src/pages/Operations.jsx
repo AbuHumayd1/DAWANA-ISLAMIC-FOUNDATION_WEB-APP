@@ -30,6 +30,7 @@ import TimetableOperations from './TimetableOperations'
 import { ClassesOperations, AnnouncementsOperations } from './CampManagement'
 import { campsiteModules } from '../services/campsiteModules'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
+import OperationsDialog from '../components/operations/OperationsDialog'
 import { MoreFilters, FilterActions, HelpDetails } from '../components/operations/OperationsControls'
 
 
@@ -260,10 +261,10 @@ function OperationsShell({ user, onLogout }) {
         <button className="ops-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="ops-sidebar" onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></button>
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />
+        <div className="ops-header-appearance"><AppearanceControls /></div>
         <details className="ops-account-menu">
           <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
           <div className="ops-account-popover">
-            <AppearanceControls />
             <Link className="ops-website-link" to="/">Main website</Link>
             {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
             <button type="button" onClick={event => { event.currentTarget.closest('details').open = false; setPasswordOpen(true) }}>Change password</button>
@@ -598,12 +599,12 @@ function HouseDocuments({ house, edition, onClose }) {
   const [day, setDay] = useState('')
   const selected = day || data?.start_date || ''
   const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
-  return <section className="ops-panel ops-detail-panel" aria-label="House membership">
+  return <OperationsDialog label={`${house.name} members and downloads`} onDismiss={onClose}>
     <div className="ops-panel-heading"><h2>{house.name} — members</h2><button type="button" className="ops-button" onClick={onClose}>Close</button></div>
     {loading && <LoadingState />}{error && <ErrorState error={error} onRetry={retry}/>}
     {data && <><p>{data.members.length} assigned members</p><div className="ops-house-document-actions"><a className="ops-button ops-button-secondary" href={base + path + '&output=register'}>Download register (PDF)</a>{data.can_view_scores && <a className="ops-button ops-button-secondary" href={base+path+'&output=scores'}>Download scoring report (PDF)</a>}<label className="ops-form-field">Activity date<input type="date" min={data.start_date} max={data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label><a className="ops-button ops-button-primary" href={base+path+'&output=worksheet&date='+encodeURIComponent(selected)}>Download daily worksheet (PDF)</a></div>
       <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Name</th><th>Participant ID</th></tr></thead><tbody>{data.members.map((member,i)=><tr key={i}><td>{member.name}</td><td>{member.number}</td></tr>)}</tbody></table></div></>}
-  </section>
+  </OperationsDialog>
 }
 
 function HousesPage() {
