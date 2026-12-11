@@ -62,5 +62,5 @@ test('report navigation requires existing report permission and no longer advert
 test('report initial state loads choices without invented production totals',()=>{
   const markup=render('default',{})
   assert.match(markup,/Reports &amp; analytics/);assert.match(markup,/Loading authorized report choices/)
-  assert.match(markup,/Choose an edition/);assert.doesNotMatch(markup,/Confirmed bookings: 0|Gross verified collections: 0/)
+  assert.match(markup,/Loading active camp edition/);assert.doesNotMatch(markup,/Confirmed bookings: 0|Gross verified collections: 0/)
 })
