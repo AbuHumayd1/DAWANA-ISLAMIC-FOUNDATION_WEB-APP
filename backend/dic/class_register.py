@@ -54,9 +54,9 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
         canvas.drawString(34,55,'Class official: __________________________  Signature: _______________________')
         canvas.drawString(34,39,'Confidential operational copy | Secretariat / class officials only')
         canvas.restoreState()
-    heading = ['No.','Camper name','Participant ID','Checked in']
-    widths = [29,225,177,84]
-    records = [[i,row['name'],row['number'],'Yes' if row['checked_in'] else 'No'] for i,row in enumerate(rows,1)]
+    heading = ['No.','Camper name','Participant ID']
+    widths = [29,290,196]
+    records = [[i,row['name'],row['number']] for i,row in enumerate(rows,1)]
     if day:
         heading = ['No.','Camper name','Participant ID','Present','B','L','D']
         widths = [26,187,126,56,40,40,40]
@@ -85,7 +85,7 @@ class ClassRegisterView(LaunchOperationsBase):
         if not academic_class:
             raise NotFound('Active class not found in this edition.')
         output = request.query_params.get('output','')
-        scope = request.query_params.get('scope','all')
+        scope = 'all'  # Operational registers always include every assigned camper.
         if output not in ('','register','meals') or scope not in ('all','checked-in'):
             raise ValidationError('Choose a valid register and camper scope.')
         rows = class_roster(edition,academic_class)
@@ -100,8 +100,7 @@ class ClassRegisterView(LaunchOperationsBase):
                 raise ValidationError('Choose a valid camp date.') from None
             if not edition.camp_start_date <= day <= edition.camp_end_date:
                 raise ValidationError('Choose a date within this camp edition.')
-        if scope == 'checked-in':
-            rows = [row for row in rows if row['checked_in']]
+        
         pdf = render_class_register(edition,academic_class,rows,day,scope=='checked-in')
         DICAdminAuditEvent.objects.create(actor=request.user,action='class_register_exported',target_type='AcademicClass',
             target_id=str(academic_class.pk),details=dict(edition=edition.pk,output=output,scope=scope,count=len(rows),date=str(day) if day else None))
