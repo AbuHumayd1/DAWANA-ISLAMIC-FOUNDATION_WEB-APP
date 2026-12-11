@@ -434,11 +434,37 @@ def welfare(edition, selected, actor):
             'Date filters select cases created in the window; resolution trends count distinct cases with recorded resolved/closed updates in that window. Reopened cases may appear again on later days.'])
 
 
+def academic(edition, selected, actor):
+    from .models import AcademicClass, AcademicAssignment
+    if not storage(AcademicClass, AcademicAssignment):
+        return unavailable('Camp Classes storage awaits approved application.')
+    campers = RegistrationOrderItem.objects.filter(
+        order__in=active_orders().filter(edition=edition)
+    ).exclude(order__registration_basis='tutor').values('participant_id')
+    assignments = AcademicAssignment.objects.filter(
+        edition=edition, academic_class__edition=edition, participant_id__in=campers)
+    classes = AcademicClass.objects.filter(edition=edition)
+    if selected['q']:
+        classes = classes.filter(name__icontains=selected['q'])
+    counts = {row['academic_class_id']: row['total'] for row in
+        assignments.order_by().values('academic_class_id').annotate(total=Count('participant_id', distinct=True))}
+    rows = [dict(label=row['name'], status='active' if row['active'] else 'inactive',
+                 value=counts.get(row['pk'], 0)) for row in classes.order_by('name').values('pk','name','active')]
+    total = campers.distinct().count()
+    assigned = assignments.values('participant_id').distinct().count()
+    return dict(available=True, metrics=[
+        metric('Registered campers', total),
+        metric('Assigned campers', assigned),
+        metric('Unassigned campers', total-assigned),
+        metric('Active classes', classes.filter(active=True).count())],
+        series={'Camp class membership': [dict(label=row['label'], value=row['value']) for row in rows]},
+        rows=rows, notes=['Current assignment snapshot, not attendance or historical class membership. Date filters do not reconstruct past assignments.',
+        'Only active registrations excluding tutors contribute to camper totals. Search filters class rows, not edition-wide camper totals.'])
+
 def report(edition, selected, actor, domain):
     require_report(actor,domain)
-    if domain=='academic': return unavailable('No persisted teaching-class assignment model exists. Registration categories and houses are not camp classes. Phase 4 remains postponed.')
     handlers={'overview':registration,'registration':registration,'finance':finance,'accommodation':accommodation,
-        'attendance':attendance,'feedback':feedback,'welfare':welfare}
+        'attendance':attendance,'feedback':feedback,'welfare':welfare,'academic':academic}
     return handlers[domain](edition,selected,actor)
 
 
