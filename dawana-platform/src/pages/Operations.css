@@ -640,8 +640,8 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-action-dialog .ops-filter { display:grid; gap:5px; }
 .ops-success { color:var(--heading); font-weight:600; }
 .ops-id-more summary { min-height:40px; display:flex; align-items:center; }
-.ops-id-more summary::before { content:'▸'; margin-inline-end:.4rem; }
-.ops-id-more[open] summary::before { content:'▾'; }
+.ops-id-more summary::before { content:''; width:7px; height:7px; flex:none; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(-45deg); margin-inline-end:.65rem; }
+.ops-id-more[open] summary::before { transform:rotate(45deg); }
 @media(max-width:1000px) {
   .ops-id-row { grid-template-columns:minmax(0,1fr) auto; }
   .ops-id-row .ops-id-actions { grid-column:1/-1; }
@@ -887,3 +887,12 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 @media(max-width:600px){.ops-executive .ops-header-appearance{margin-inline:2px;}.ops-executive .ops-page-heading{margin-block-end:16px;}}
 
 .ops-executive .compact-checkin-list{display:grid;gap:8px}.ops-executive .compact-checkin-list .checkin-person{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 16px;margin:0}.compact-checkin-list .checkin-arrival{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.ops-house-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}.ops-house-search input{flex:1 1 200px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--heading)}.executive-checkin-page>nav{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 18px}
+
+/* Targeted operational spacing and disclosure controls; retain existing layout. */
+.ops-executive :is(.cm-page,.executive-timetable) .ops-page-heading { margin-block-end:16px; }
+.ops-executive .campsite-edition { margin-block:0 16px; }
+.ops-executive :is(.ops-help,.ops-more-filters,.ops-upcoming,.ops-id-more,.finance-tools,.report-methodology,.report-details-disclosure,.aftercamp-notes) > summary { list-style:none; }
+.ops-executive :is(.ops-help,.ops-more-filters,.ops-upcoming,.finance-tools,.report-methodology,.report-details-disclosure,.aftercamp-notes) > summary::before { content:''; display:inline-block; width:7px; height:7px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(-45deg); margin-inline-end:.7rem; vertical-align:2px; }
+.ops-executive :is(.ops-help,.ops-more-filters,.ops-upcoming,.finance-tools,.report-methodology,.report-details-disclosure,.aftercamp-notes)[open] > summary::before { transform:rotate(45deg); }
+.ops-executive .ops-headcount-form { grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); align-items:end; gap:16px; }
+.ops-executive .ops-headcount-form > .ops-button { justify-self:start; }
