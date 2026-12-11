@@ -27,7 +27,7 @@ class FinanceView(OperationsBaseView):
 
     def get(self, request):
         if request.query_params.get('metadata')=='1':
-            return Response({'editions':list(CampEdition.objects.order_by('-year').values('id','name'))})
+            return Response({'editions':list(CampEdition.objects.order_by('-year').values('id','name','is_active'))})
         edition = _edition_from_request(request)
         if not edition: raise ValidationError('Choose a camp edition.')
         if request.query_params.get('receipt'):
