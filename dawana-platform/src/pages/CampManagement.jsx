@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import { getOperationsData, postOperationsData } from '../services/operationsApi'
 import { assignmentPayload, draftPayload, localDateTime, managementPath } from '../services/campManagement'
 import OperationsDialog from '../components/operations/OperationsDialog'
@@ -55,16 +54,12 @@ export function ManagementPager({ data, onPage }) {
 }
 
 function ManagementShell({ title, children }) {
-  const [params, setParams] = useSearchParams()
-  const edition = params.get('edition') || ''
   const options = useResource('/camp-management/options/')
-  const selectedEdition = options.data?.editions.find(row => String(row.id) === edition)
-  return <section className="cm-page"><div className="ops-page-heading"><div><span className="ops-eyebrow">Camp administration</span><h1>{title}</h1></div></div>
-    <section className="ops-panel cm-edition-toolbar"><label className="cm-field">Camp edition<select value={edition} onChange={event => setParams(event.target.value ? { edition: event.target.value } : {})}><option value="">Choose a camp edition</option>{options.data?.editions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label><Status resource={options} />
-      {!edition && <p>Choose an edition before viewing or changing records.</p>}
-      {options.data && !options.data.editions.length && <p>No camp editions are configured. Edition setup requires an authorized configuration workflow.</p>}
-      {edition && options.data && !options.data.editions.some(row => String(row.id) === edition) && <p role="alert">This edition is unavailable. Choose one from the list.</p>}
-    </section>
+  const selectedEdition = options.data?.editions.find(row => row.is_active)
+  const edition = selectedEdition ? String(selectedEdition.id) : ''
+  return <section className="cm-page"><div className="ops-page-heading"><div><span className="ops-eyebrow">{selectedEdition?.name || 'Camp administration'}</span><h1>{title}</h1></div></div>
+    <Status resource={options} />
+    {options.data && !selectedEdition && <p role="alert">No active camp edition is configured.</p>}
     {selectedEdition && children(edition, selectedEdition)}
   </section>
 }
