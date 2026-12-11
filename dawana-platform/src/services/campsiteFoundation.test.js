@@ -44,7 +44,8 @@ test('unavailable metrics are never shown as zero and edition inputs are validat
 test('finance loads backend data without fabricating initial balances', () => {
   const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Finance)))
   assert.match(markup, /Finance sections/)
-  assert.match(markup, /Reconciliation/)
+  assert.doesNotMatch(markup, /Reconciliation|Budgets/)
+  assert.match(markup, /Registration revenue/)
   assert.doesNotMatch(markup, /₦0|Coming in a later phase/)
 })
 
