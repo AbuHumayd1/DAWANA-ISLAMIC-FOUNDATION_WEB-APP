@@ -783,7 +783,7 @@ class OperationsDashboardView(OperationsBaseView):
         eligible_unallocated = (
             unallocated_paid_participants(edition).filter(pk__in=items.values("participant_id")).count() if edition else 0
         )
-        recent = orders.order_by("-created_at")[:8]
+        recent = list(orders.order_by("-created_at", "-pk")[:8])
         for order in recent:
             if order.payment_status == RegistrationOrder.PaymentStatus.PAID and not _verified_payment(order):
                 attention.append(
@@ -841,8 +841,10 @@ class OperationsDashboardView(OperationsBaseView):
                         "payment_status": order.payment_status,
         "registration_basis": order.registration_basis,
                         "participants": order.items.count(),
+                        "verified_paid": _verified_payment(order),
+                        "categories": list(order.items.values_list("category_name_snapshot", flat=True).distinct()),
                     }
-                    for order in recent
+                    for order in recent[:3]
                 ],
                 "attention": attention[:20],
                 "can_view_finance": _can(request.user, "can_view_dic_finance"),
