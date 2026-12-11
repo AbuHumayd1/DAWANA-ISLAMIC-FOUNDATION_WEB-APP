@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from dic.models import CampEdition, PaymentAttempt, DICAdminAuditEvent, RegistrationOrder
 from dic.registration_scope import lifecycle_orders, LABELS
@@ -139,12 +139,13 @@ def snapshot(edition, filters):
     all_expenses = Entry.objects.filter(edition=edition,category__kind='expense',status='paid')
     for category in Category.objects.filter(edition=edition,kind='expense'):
         budgets.setdefault(category.pk,dict(category_id=category.pk,category=category.name,amount_kobo=0,reason='No approved allocation'))
+    actual_by_category = dict(all_expenses.order_by().values('category_id').annotate(total=Sum('amount_kobo')).values_list('category_id','total'))
     for item in budgets.values():
-        actual = sum(all_expenses.filter(category_id=item['category_id']).values_list('amount_kobo',flat=True))
+        actual = actual_by_category.get(item['category_id'], 0)
         item.update(actual_kobo=actual,remaining_kobo=item['amount_kobo']-actual,
             utilisation_percent=round(actual*100/item['amount_kobo'],2) if item['amount_kobo'] else None,
             over_budget=actual>item['amount_kobo'])
-    actual = sum(all_expenses.values_list('amount_kobo',flat=True))
+    actual = sum(actual_by_category.values())
     return dict(payments=payments,entries=records,budgets=list(budgets.values()),budget_history=history,
         summary=financial_totals(payments,records,list(budgets.values()),actual),
         categories=list(Category.objects.filter(edition=edition).values('id','name','kind','active')))
