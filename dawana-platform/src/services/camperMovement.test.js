@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { scanToken, scanPath, movementPath, stopCamera } from './camperMovement.js'
 
@@ -49,7 +50,7 @@ test('scanner initially shows a stopped camera, explicit start and manual fallba
 test('manual movement history entry is visible only with movement-view authority', () => {
   const props = { rows: [{ participant_id: 'p', name: 'Synthetic', registration_number: 'TEST', participant_number: 'TEST',
     registration_status: 'confirmed', payment_status: 'paid', eligibility: { eligible: true, label: 'Eligible' } }], canCheckIn: false }
-  const render = extra => renderToStaticMarkup(createElement(Results, { ...props, ...extra }))
-  assert.doesNotMatch(render({}), /Movement history \/ record/)
-  assert.match(render({ canViewMovements: true }), /Movement history \/ record/)
+  const render = extra => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Results, { ...props, ...extra })))
+  assert.doesNotMatch(render({}), />Movement<\/button>/)
+  assert.match(render({ canViewMovements: true }), />Movement<\/button>/)
 })
