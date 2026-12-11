@@ -4,9 +4,10 @@ import { getOperationsData, postOperationsData, getCheckInPrintUrl } from '../se
 import { checkInPath, checkInTime } from '../services/checkIn'
 import CamperScanner from '../components/operations/CamperScanner'
 
-export function CheckInResults({ rows, canCheckIn, busy, onCheckIn, canViewMovements = false, onMovement }) {
+export function CheckInResults({ rows, canCheckIn, busy, onCheckIn, canViewMovements = false, onMovement, historical = false }) {
   return <div className="checkin-list compact-checkin-list">{rows.map(row => <article className="ops-panel checkin-person" key={row.participant_id}>
     <div><Link className="ops-reference" to={`/dic/operations/participants/${row.participant_id}`}><strong>{row.name}</strong></Link>
+      {historical && <p className="ops-small-note">{row.registration_lifecycle || row.registration_status}{row.check_in?.staff ? ` · By ${row.check_in.staff}` : ''}</p>}
       {!row.eligibility.eligible && !row.check_in && <p className="ops-small-note">{row.eligibility.label}</p>}</div>
     <div className="checkin-arrival">{row.check_in ? <><strong>Checked in</strong><span>{checkInTime(row.check_in.time)}</span></>
       : <><strong>Not yet arrived</strong>{canCheckIn && <button type="button" className="ops-button ops-button-primary"
@@ -87,7 +88,7 @@ export default function CampCheckIn({ user }) {
         {data.edition && <p className="campsite-context">{data.edition.name}</p>}
         {data.totals && <section className="ops-metric-grid" aria-label="Check-in totals">{[['registered','Registered'],['checked_in','Checked In'],['not_yet_arrived','Not Yet Arrived'],['needs_attention','Needs Attention']].map(([key,label]) => <article className="ops-metric-card" key={key}><div className="ops-metric-copy"><span>{label}</span><strong>{data.totals[key]}</strong></div></article>)}</section>}
         {!user.permissions.check_in && <p className="ops-small-note">You can view arrivals. An administrator must explicitly grant Camp Check-in permission before you can check participants in.</p>}
-        <CheckInResults rows={data.results} canCheckIn={view === 'active' && user.permissions.check_in} busy={busy} onCheckIn={arrive} canViewMovements={user.permissions.movement_view} onMovement={row => setScanner({ edition: data.edition.id, participant: row })} />
+        <CheckInResults rows={data.results} historical={view === 'history'} canCheckIn={view === 'active' && user.permissions.check_in} busy={busy} onCheckIn={arrive} canViewMovements={user.permissions.movement_view} onMovement={row => setScanner({ edition: data.edition.id, participant: row })} />
         {!data.results.length && <section className="ops-panel"><p>{data.edition ? 'No participants match this search.' : 'No camp edition configured.'}</p></section>}
         {data.count > 0 && <div className="checkin-pagination"><button className="ops-button ops-button-secondary" disabled={page <= 1 || Boolean(busy)} onClick={() => query(data.edition.id, search, page-1)}>Previous</button><span>Page {page} of {Math.ceil(data.count / data.page_size)} · {data.count} participants</span><button className="ops-button ops-button-secondary" disabled={page * data.page_size >= data.count || Boolean(busy)} onClick={() => query(data.edition.id, search, page+1)}>Next</button></div>}
       </>}
