@@ -1,4 +1,4 @@
-export const financeSections = ['Overview', 'Registration revenue', 'Other income', 'Expenses', 'Budgets', 'Reconciliation', 'Reports']
+export const financeSections = ['Overview', 'Registration revenue', 'Other income', 'Expenses', 'Reports']
 export function receivedKobo(summary = {}) {
   const values = [summary.registration_revenue_kobo, summary.other_income_kobo]
   if (!values.every(Number.isSafeInteger)) return null
