@@ -38,8 +38,8 @@ test('recording forms expose only amount, description and date', () => {
     const html = render(EntryForm, { kind })
     const fields = [...html.matchAll(/name="([^"]+)"/g)].map(m => m[1])
     assert.deepEqual(fields, ['amount', 'title', 'date'])
-    assert.match(html, /name="amount"[^>]*required/)
-    assert.match(html, /name="date"[^>]*required/)
+    assert.match(html, /<input(?=[^>]*name="amount")(?=[^>]*required)[^>]*>/)
+    assert.match(html, /<input(?=[^>]*name="date")(?=[^>]*required)[^>]*>/)
     const title = html.match(/<input[^>]*name="title"[^>]*>/)[0]
     assert.equal(title.includes('required'), kind === 'expense')
     assert.match(html, /Saved for approval/)
