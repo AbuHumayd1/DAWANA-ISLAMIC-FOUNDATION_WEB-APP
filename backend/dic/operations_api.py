@@ -1140,6 +1140,9 @@ class OperationsHouseView(OperationsBaseView):
             "allocated_by",
             "previous_allocation",
         )
+        search = request.query_params.get("q", "").strip()[:200]
+        if request.query_params.get("compact") == "1":
+            allocations = allocations.filter(status=HouseAllocation.Status.ALLOCATED, participant_id__in=active_people, participant__full_name__icontains=search) if search else allocations.none()
         return Response(
             {
                 "edition": {"id": edition.pk, "name": edition.name, "year": edition.year},
