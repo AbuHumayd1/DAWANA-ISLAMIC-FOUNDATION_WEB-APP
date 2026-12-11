@@ -145,7 +145,8 @@ class ReportingPolicyTests(SimpleTestCase):
                 self.assertFalse(function(NS(pk=1),self.selected(),self.actor())['available'])
 
     def test_academic_not_configured_never_uses_registration_or_house_as_class(self):
-        result=reports.report(NS(pk=1),self.selected(),self.actor(),'academic')
+        with patch('dic.reporting_services.storage', return_value=False):
+            result=reports.report(NS(pk=1),self.selected(domain='academic'),self.actor(),'academic')
         self.assertEqual(result['state'],'Not Yet Configured');self.assertEqual(result['rows'],[])
 
     def test_unknown_scan_is_not_confirmed_absence_and_invalid_transitions_are_flagged(self):
