@@ -87,7 +87,7 @@ def apply_exact():
             require(unique.get('unique') and unique.get('columns') == ['edition_id','name_key'], 'ATTENDEE_CONSTRAINT_NOT_VERIFIED')
             cursor.execute("SELECT pg_get_expr(i.indpred,i.indrelid) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname=%s AND i.indrelid=to_regclass('public.dic_additionalcampattendee')",['dic_additional_attendee_active_name_unique'])
             predicate = cursor.fetchone()
-            require(predicate and re.sub(r'[()\\s]','',predicate[0]).lower() == 'voided_atisnull', 'ATTENDEE_PREDICATE_NOT_VERIFIED')
+            require(predicate and re.fullmatch(r'\s*\(?\s*voided_at\s+IS\s+NULL\s*\)?\s*',predicate[0],flags=re.IGNORECASE), 'ATTENDEE_PREDICATE_NOT_VERIFIED')
     return '0051_TRANSACTION_COMMITTED'
 
 def main():
