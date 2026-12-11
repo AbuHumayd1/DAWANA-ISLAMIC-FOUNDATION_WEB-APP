@@ -8,7 +8,6 @@ export const navigation = [
   { label: 'Finance', to: '/dic/operations/finance', icon: 'card', permission: 'finance', campsite: true },
   { label: 'ID Card Printing', to: '/dic/operations/id-printing', icon: 'card', permission: 'manage_ids' },
   { label: 'Participant IDs', to: '/dic/operations/participant-ids', icon: 'users', permission: 'ids' },
-  { label: 'Assisted registration', to: '/dic/operations/assisted-registration', icon: 'clipboard', campsite: true },
   { label: 'Registrations', to: '/dic/operations/registrations', icon: 'clipboard' },
   { label: 'Participants', to: '/dic/operations/participants', icon: 'users' },
   { label: 'Payments', to: '/dic/operations/payments', icon: 'card', permission: 'finance' },
@@ -32,7 +31,7 @@ export function visibleOperationsNavigation(user) {
 
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
-  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'assisted-registration', 'registrations', 'participants', 'participant-ids', 'id-printing', 'houses'] },
+  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'participant-ids', 'id-printing', 'houses'] },
   { label: 'Camp Activities', paths: ['classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','feedback-submit','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },
