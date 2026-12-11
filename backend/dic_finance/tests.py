@@ -150,3 +150,40 @@ class FinancePolicyTests(SimpleTestCase):
         self.assertEqual(totals['registration_revenue_kobo'],0)
         self.assertEqual(totals['pending_attempts'],1)
         self.assertEqual(totals['failed_attempts'],1)
+
+    @patch('dic_finance.services.audit')
+    @patch('dic_finance.services.PaymentAttempt')
+    @patch('dic_finance.services.Category')
+    @patch('dic_finance.services.Entry')
+    @patch('dic_finance.services.CampEdition')
+    def test_simple_income_uses_internal_classification_and_no_fake_evidence(self, editions, entries, categories, payments, audit):
+        entries.objects.filter.return_value.select_related.return_value.first.return_value=None
+        payments.objects.filter.return_value.exists.return_value=False
+        category=NS(active=True,kind='income')
+        categories.objects.get_or_create.return_value=(category,True)
+        command.__wrapped__(NS(pk=1),self.actor(),dict(action='create_simple',kind='income',amount='15.50',date='2026-12-23',request_id='b6d79436-7baa-42f5-b9ca-8e70d1659e85'))
+        kwargs=entries.objects.create.call_args.kwargs
+        self.assertEqual(kwargs['amount_kobo'],1550)
+        self.assertEqual(kwargs['title'],'Other income')
+        self.assertEqual(kwargs['method'],'Not specified')
+        self.assertNotIn('evidence',kwargs)
+        self.assertNotIn('status',kwargs)
+        audit.assert_called_once()
+
+    @patch('dic_finance.services.Entry')
+    @patch('dic_finance.services.CampEdition')
+    def test_simple_replay_returns_existing_matching_entry(self, editions, entries):
+        from datetime import date
+        entry=NS(created_by_id=7,category=NS(kind='income'),amount_kobo=1550,date=date(2026,12,23),title='Other income')
+        entries.objects.filter.return_value.select_related.return_value.first.return_value=entry
+        data=dict(action='create_simple',kind='income',amount='15.50',date='2026-12-23',request_id='b6d79436-7baa-42f5-b9ca-8e70d1659e85')
+        self.assertIs(command.__wrapped__(NS(pk=1),self.actor(),data),entry)
+        entries.objects.create.assert_not_called()
+        with self.assertRaises(ValidationError):
+            command.__wrapped__(NS(pk=1),self.actor(),dict(data,amount='20'))
+
+    @patch('dic_finance.services.CampEdition')
+    def test_simple_recording_requires_kind_permission(self, editions):
+        actor=self.actor(); actor.has_perm=lambda name:name.startswith('dic.')
+        with self.assertRaises(PermissionDenied):
+            command.__wrapped__(NS(pk=1),actor,dict(action='create_simple',kind='expense'))
