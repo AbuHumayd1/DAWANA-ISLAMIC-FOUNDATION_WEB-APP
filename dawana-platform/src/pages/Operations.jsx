@@ -18,7 +18,6 @@ import StaffParticipantIDs from './StaffParticipantIDs'
 import LatePaymentResolution from '../components/operations/LatePaymentResolution'
 import AccountRecovery from '../components/operations/AccountRecovery'
 import Finance from './Finance'
-import ParticipantIDPrinting from './ParticipantIDPrinting'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
 import CampCheckIn from './CampCheckIn'
 import CampHeadcount from './CampHeadcount'
@@ -186,8 +185,8 @@ function Operations() {
         <Route path="assisted-registration" element={<EmptyState title="Assisted registration has been discontinued" />} />
         <Route path="registrations/:publicId" element={<RegistrationDetailPage user={user} />} />
         <Route path="participants" element={<ParticipantListPage />} />
-        <Route path="id-printing" element={user.permissions.manage_ids ? <ParticipantIDPrinting /> : <EmptyState title="ID management permission required" />} />
-        <Route path="participant-ids" element={user.permissions.ids ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />
+        <Route path="id-printing" element={<Navigate replace to="/dic/operations/participant-ids?view=printing" />} />
+        <Route path="participant-ids" element={(user.permissions.ids || user.permissions.manage_ids) ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />
         <Route path="participants/:participantId" element={<ParticipantDetailPage user={user} />} />
         <Route path="payments" element={user.permissions.finance ? <PaymentsPage /> : <EmptyState title="Finance permission required" />} />
         <Route path="houses" element={<HousesPage />} />
