@@ -104,10 +104,10 @@ test('publication and withdrawal require reason and confirmation and preserve or
   }
 })
 
-test('entry pages require an explicit edition and show loading without making writes', () => {
+test('entry pages load the active edition without making writes', () => {
   for (const name of ['ClassesOperations', 'AnnouncementsOperations']) {
     const html = render(name, { user: { permissions: {} } })
-    assert.match(html, /Choose a camp edition/)
+    assert.doesNotMatch(html, /Choose a camp edition/)
     assert.match(html, /Loading camp records/)
     assert.doesNotMatch(html, /Open Django Admin|Synthetic Camper/)
   }

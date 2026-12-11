@@ -22,9 +22,7 @@ test('paid entries can only be reversed with reconciliation authority', () => {
   assert.deepEqual(entryActions({ status: 'paid', kind: 'expense' }, { reconcile: true }), ['reverse'])
 })
 test('finance offers all operational subsections within the existing module', () => {
-  assert.equal(financeSections.length, 7)
-  assert.ok(financeSections.includes('Reconciliation'))
-  assert.ok(financeSections.includes('Budgets'))
+  assert.deepEqual(financeSections, ['Overview', 'Registration revenue', 'Other income', 'Expenses', 'Reports'])
 })
 
 test('received display combines only backend receipt totals and refuses unavailable or unsafe values', () => {

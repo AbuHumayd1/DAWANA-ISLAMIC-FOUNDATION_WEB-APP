@@ -30,7 +30,8 @@ test('grouping preserves every allowed route once for all combinations of existi
     assert.equal(new Set(grouped).size, grouped.length)
   }
   assert.deepEqual(visibleOperationsGroups(user).map(group => group.label), ['Camp Overview','Participants & Registration','Camp Activities','Finance & Reports','Administration'])
-  assert.equal(navigation.length, 24)
+  assert.equal(navigation.length, 22)
+  assert.equal(navigation.some(item => item.to.endsWith('/assisted-registration')), false)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/media-management').length, 0)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/individual-scoring').length, 1)
   assert.equal(navigation.filter(item => item.to === '/dic/operations/scoring-history').length, 1)
@@ -146,10 +147,10 @@ test('new scoring workspaces retain permission gates and never create a separate
   }
   assert.match(source, /<HouseScoring user=\{user\} mode="individual"/)
   assert.match(source, /<HouseScoring user=\{user\} mode="history"/)
-  assert.match(scoring, /mode === 'individual' && <p className="score-policy-note"/)
+  assert.match(scoring, /mode === 'individual'/)
   assert.match(scoring, /mode === 'history' && <section className="ops-panel"/)
-  assert.match(form, /Eligible checked-in campers/)
-  assert.match(form, /options\.members\.map\(member =>/)
+  assert.match(form, /Choose a checked-in camper/)
+  assert.match(form, /options\.members\.filter\(/)
   assert.match(form, /disabled=\{beforeCamp \|\| !options\.ready \|\| !options\.storage_ready\}/)
   assert.match(form, /activityScoringPath\(edition\)/)
   assert.match(scoring, /activityScoringPath\(data\.edition\.id\)/)

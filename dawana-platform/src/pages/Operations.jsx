@@ -18,7 +18,6 @@ import StaffParticipantIDs from './StaffParticipantIDs'
 import LatePaymentResolution from '../components/operations/LatePaymentResolution'
 import AccountRecovery from '../components/operations/AccountRecovery'
 import Finance from './Finance'
-import ParticipantIDPrinting from './ParticipantIDPrinting'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
 import CampCheckIn from './CampCheckIn'
 import CampHeadcount from './CampHeadcount'
@@ -27,10 +26,10 @@ import FeedbackDashboard, { FeedbackEntry, WelfareDashboard } from './Feedback'
 import Reporting from './Reporting'
 import AftercampReport from './AftercampReport'
 import TimetableOperations from './TimetableOperations'
-import AssistedRegistration from './AssistedRegistration'
 import { ClassesOperations, AnnouncementsOperations } from './CampManagement'
 import { campsiteModules } from '../services/campsiteModules'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
+import OperationsDialog from '../components/operations/OperationsDialog'
 import { MoreFilters, FilterActions, HelpDetails } from '../components/operations/OperationsControls'
 
 
@@ -183,11 +182,11 @@ function Operations() {
         <Route path="reporting-hub" element={user.can_access_campsite && user.permissions.export_reports ? <AftercampReport /> : <EmptyState title="Reporting permission required" />} />
         {Object.keys(campsiteModules).filter(key => !['finance','reporting-hub'].includes(key)).map(key => <Route key={key} path={key} element={user.can_access_campsite ? <PlannedCampsiteModule moduleKey={key} user={user} /> : <EmptyState title="Campsite staff access required" />} />)}
         <Route path="registrations" element={<RegistrationListPage user={user} />} />
-        <Route path="assisted-registration" element={user.can_access_campsite ? <AssistedRegistration /> : <EmptyState title="Campsite staff access required" />} />
+        <Route path="assisted-registration" element={<EmptyState title="Assisted registration has been discontinued" />} />
         <Route path="registrations/:publicId" element={<RegistrationDetailPage user={user} />} />
         <Route path="participants" element={<ParticipantListPage />} />
-        <Route path="id-printing" element={user.permissions.manage_ids ? <ParticipantIDPrinting /> : <EmptyState title="ID management permission required" />} />
-        <Route path="participant-ids" element={user.permissions.ids ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />
+        <Route path="id-printing" element={<Navigate replace to="/dic/operations/participant-ids?view=printing" />} />
+        <Route path="participant-ids" element={(user.permissions.ids || user.permissions.manage_ids) ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />
         <Route path="participants/:participantId" element={<ParticipantDetailPage user={user} />} />
         <Route path="payments" element={user.permissions.finance ? <PaymentsPage /> : <EmptyState title="Finance permission required" />} />
         <Route path="houses" element={<HousesPage />} />
@@ -261,10 +260,10 @@ function OperationsShell({ user, onLogout }) {
         <button className="ops-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="ops-sidebar" onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></button>
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />
+        <div className="ops-header-appearance"><AppearanceControls /></div>
         <details className="ops-account-menu">
           <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
           <div className="ops-account-popover">
-            <AppearanceControls />
             <Link className="ops-website-link" to="/">Main website</Link>
             {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
             <button type="button" onClick={event => { event.currentTarget.closest('details').open = false; setPasswordOpen(true) }}>Change password</button>
@@ -332,7 +331,7 @@ function DashboardPage() {
         <article className="ops-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">CAMP READINESS</span><h2>House allocations</h2></div><Link to="/dic/operations/houses" className="ops-text-link">View houses <Icon name="arrow" /></Link></div><BarList rows={data.house_distribution.map((row) => ({ label: row.name, value: row.allocated_count, meta: row.capacity ? `of ${row.capacity}` : 'participants' }))} empty="No houses are configured for this edition." /></article>
       </section>
       <section className="ops-bottom-grid">
-        <article className="ops-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">LATEST ACTIVITY</span><h2>Recent registrations</h2></div><Link to="/dic/operations/registrations" className="ops-text-link">View all <Icon name="arrow" /></Link></div><RegistrationTable rows={data.recent_registrations} compact onUpdated={(action, reference) => { setActivity(`${reference}: ${action} completed.`); retry() }} /></article>
+        <article className="ops-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">LATEST ACTIVITY</span><h2>Recent registrations</h2></div><Link to="/dic/operations/registrations" className="ops-text-link">View all <Icon name="arrow" /></Link></div><RegistrationTable rows={data.recent_registrations.slice(0, 3)} compact onUpdated={(action, reference) => { setActivity(`${reference}: ${action} completed.`); retry() }} /></article>
         <article className="ops-panel ops-attention-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">FOLLOW UP</span><h2>Needs attention</h2></div><span className="ops-attention-count">{data.attention.length}</span></div>{data.attention.length ? <ul className="ops-attention-list">{data.attention.slice(0, 6).map((item, index) => <li key={`${item.order_id}-${index}`}><span className="ops-attention-icon"><Icon name="alert" /></span><div><strong>{item.message}</strong><Link to={`/dic/operations/registrations/${item.order_id}`}>{item.reference}</Link></div><Icon name="arrow" className="ops-attention-arrow" /></li>)}</ul> : <EmptyState title="All clear for now" detail="No registrations currently need administrative attention." />}</article>
       </section>
       <footer className="ops-page-footer">Dawana Islamic Foundation <span>·</span> DIC 2026 Operations</footer>
@@ -436,7 +435,7 @@ function RegistrationListPage({ user }) {
 
 function RegistrationTable({ rows, count, compact = false, onUpdated }) {
   if (!rows?.length) return <EmptyState title="No registrations found" detail="Registrations will appear here. If you used filters, try clearing them." />
-  return <div className="ops-table-wrap"><div className="ops-table-caption">{count !== undefined && <span>{formatNumber(count)} registration order{count === 1 ? '' : 's'}</span>}</div><table className="ops-table"><thead><tr><th>Registration</th><th>Date</th><th>Participants</th><th>Categories</th><th>Payment</th><th>Verification</th>{!compact && <th>Quoted total</th>}<th className="ops-actions-cell">Actions</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id || row.reference}><td><Link className="ops-reference" to={`/dic/operations/registrations/${row.id || row.reference}`}>{(row.id || row.reference).slice(0, 13)}…</Link></td><td>{formatDate(row.created_at)}</td><td>{row.participant_count ?? row.participants ?? row.participants?.length ?? 0}</td><td>{row.categories?.join(', ') || '—'}</td><td><StatusPill value={row.lifecycle?.expired ? 'Expired' : row.payment_status} /></td><td><StatusPill value={verificationLabel(row)} positive={row.verified_paid} /></td>{!compact && <td>{row.quoted_total_ngn ? `₦${Number(row.quoted_total_ngn).toLocaleString('en-NG')}` : '—'}</td>}<td className="ops-actions-cell"><RegistrationRowActions registration={row} onUpdated={onUpdated} /></td></tr>)}</tbody></table></div>
+  return <div className="ops-table-wrap">{count !== undefined && <div className="ops-table-caption"><span>{formatNumber(count)} registration order{count === 1 ? '' : 's'}</span></div>}<table className="ops-table"><thead><tr><th>Registration</th><th>Date</th><th>Participants</th><th>Categories</th><th>Payment</th><th>Verification</th>{!compact && <th>Quoted total</th>}<th className="ops-actions-cell">Actions</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id || row.reference}><td><Link className="ops-reference" to={`/dic/operations/registrations/${row.id || row.reference}`}>{(row.id || row.reference).slice(0, 13)}…</Link></td><td>{formatDate(row.created_at)}</td><td>{row.participant_count ?? row.participants ?? row.participants?.length ?? 0}</td><td>{row.categories?.join(', ') || '—'}</td><td><StatusPill value={row.lifecycle?.expired ? 'Expired' : row.payment_status} /></td><td><StatusPill value={verificationLabel(row)} positive={row.verified_paid} /></td>{!compact && <td>{row.quoted_total_ngn ? `₦${Number(row.quoted_total_ngn).toLocaleString('en-NG')}` : '—'}</td>}<td className="ops-actions-cell"><RegistrationRowActions registration={row} onUpdated={onUpdated} /></td></tr>)}</tbody></table></div>
 }
 
 function Pagination({ page, pages, onChange }) {
@@ -599,18 +598,19 @@ function HouseDocuments({ house, edition, onClose }) {
   const [day, setDay] = useState('')
   const selected = day || data?.start_date || ''
   const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
-  return <section className="ops-panel ops-detail-panel" aria-label="House membership">
+  return <OperationsDialog label={`${house.name} members and downloads`} onDismiss={onClose}>
     <div className="ops-panel-heading"><h2>{house.name} — members</h2><button type="button" className="ops-button" onClick={onClose}>Close</button></div>
     {loading && <LoadingState />}{error && <ErrorState error={error} onRetry={retry}/>}
     {data && <><p>{data.members.length} assigned members</p><div className="ops-house-document-actions"><a className="ops-button ops-button-secondary" href={base + path + '&output=register'}>Download register (PDF)</a>{data.can_view_scores && <a className="ops-button ops-button-secondary" href={base+path+'&output=scores'}>Download scoring report (PDF)</a>}<label className="ops-form-field">Activity date<input type="date" min={data.start_date} max={data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label><a className="ops-button ops-button-primary" href={base+path+'&output=worksheet&date='+encodeURIComponent(selected)}>Download daily worksheet (PDF)</a></div>
       <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Name</th><th>Participant ID</th></tr></thead><tbody>{data.members.map((member,i)=><tr key={i}><td>{member.name}</td><td>{member.number}</td></tr>)}</tbody></table></div></>}
-  </section>
+  </OperationsDialog>
 }
 
 function HousesPage() {
   const [selectedHouse,setSelectedHouse] = useState(null)
   const [page, setPage] = useState(1)
-  const { data, loading, error, retry } = useData(`/houses/?page=${page}`)
+  const [houseSearch,setHouseSearch] = useState(''), [houseDraft,setHouseDraft] = useState('')
+  const { data, loading, error, retry } = useData(`/houses/?compact=1&page=${page}&q=${encodeURIComponent(houseSearch)}`)
   const { data: reviews, retry: reloadReviews } = useData('/housing/jobs/')
   const [retryingJob, setRetryingJob] = useState(null)
   const [retryError, setRetryError] = useState('')
@@ -639,15 +639,15 @@ function HousesPage() {
   return <>
     <PageHeading eyebrow="Camp readiness" title="House allocation" description="See houses and participant assignments. Changes are made by authorised housing staff." />
     {error ? <ErrorState error={error} onRetry={retry} /> : <>
-      {data.allocations.pages > 1 && <Pagination page={data.allocations.page} pages={data.allocations.pages} onChange={setPage} />}
-      <div className="ops-summary-strip"><div><span>Eligible unallocated participants</span><strong>{formatNumber(data.eligible_unallocated)}</strong></div><div><span>Configured houses</span><strong>{formatNumber(data.houses.length)}</strong></div><div><span>Recorded allocation history</span><strong>{formatNumber(data.allocations.count || 0)}</strong></div></div>
+      
+      <div className="ops-summary-strip"><div><span>Eligible unallocated participants</span><strong>{formatNumber(data.eligible_unallocated)}</strong></div><div><span>Configured houses</span><strong>{formatNumber(data.houses.length)}</strong></div></div>
       <section className="ops-panel ops-detail-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">SUPERVISOR REVIEW</span><h2>Awaiting house allocation</h2><p>Unresolved allocations do not affect verified payments or Camper Portal access.</p></div></div>
         {retryError && <p className="ops-form-error" role="alert">{retryError}</p>}
         {(reviews?.jobs || []).length ? <div className="ops-housing-review-list">{reviews.jobs.map(job => <article className="ops-housing-review-card" key={job.id}><div className="ops-housing-review-heading"><strong>{job.participant}</strong><StatusPill value={job.state} /></div><p>{job.reason || 'Review needed'}</p>{reviews.can_retry ? <div className="ops-housing-review-controls"><label className="ops-form-field">Review reason<input type="text" maxLength={500} value={reviewReasons[job.id] || ''} onChange={event => setReviewReasons(current => ({ ...current, [job.id]: event.target.value }))} placeholder="Reason for supervised retry" /></label><button type="button" className="ops-button ops-button-secondary" disabled={retryingJob !== null || (reviewReasons[job.id] || '').trim().length < 5} onClick={() => retryHousing(job)}>{retryingJob === job.id ? 'Queuing…' : 'Retry allocation'}</button></div> : <p>Housing supervisor required</p>}</article>)}</div> : <p>No held or failed housing cases require staff review.</p>}
       </section>
       <section className="ops-house-grid">{data.houses.length ? data.houses.map((house) => <article className="ops-house-card" key={house.id}><span className="ops-house-icon" style={{ border: house.badge_colour && /^#[0-9a-fA-F]{6}$/.test(house.badge_colour) ? `3px solid ${house.badge_colour}` : undefined }}><Icon name="home" /></span><div><h2>{house.name}</h2><p>{statusLabel(house.gender)} <span>·</span> {statusLabel(house.status)}</p></div><strong>{formatNumber(house.allocated_count)}<small>{house.capacity ? ` / ${house.capacity}` : ' assigned'}</small></strong>{Number(house.capacity)>0 && <div className="ops-house-occupancy" role="meter" aria-label={`${house.name} occupancy`} aria-valuemin={0} aria-valuemax={Number(house.capacity)} aria-valuenow={Math.min(Number(house.capacity), Number(house.allocated_count)||0)} aria-valuetext={`${house.allocated_count} of ${house.capacity} assigned`}><i style={{width: `${Math.min(100,Math.max(0,100*Number(house.allocated_count)/Number(house.capacity)))}%`}} /></div>}<button type="button" className="ops-button ops-button-secondary" onClick={()=>setSelectedHouse(house)}>View members and downloads</button></article>) : <div className="ops-panel"><EmptyState title="No houses configured" detail="House names and capacities are managed by authorized administrators." /></div>}</section>
       {selectedHouse && data.edition && <HouseDocuments key={selectedHouse.id} house={selectedHouse} edition={data.edition.id} onClose={()=>setSelectedHouse(null)}/>}
-      <section className="ops-panel ops-detail-panel"><div className="ops-panel-heading"><div><span className="ops-eyebrow">ALLOCATION HISTORY</span><h2>Participant assignments</h2></div></div>{allocations.length ? <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Participant</th><th>House</th><th>Status</th><th>Assigned</th><th>Eligibility</th></tr></thead><tbody>{allocations.map((item, index) => <tr key={`${item.participant_id}-${index}`}><td>{item.participant}</td><td>{item.house}</td><td><StatusPill value={item.status} /></td><td>{formatDate(item.allocated_at, { timeStyle: 'short' })}</td><td><StatusPill value={item.verified_eligible ? 'Verified paid' : 'Review required'} positive={item.verified_eligible} /></td></tr>)}</tbody></table></div> : <EmptyState title="No allocations recorded" detail="There are no house assignments for this edition yet." />}</section>
+      <section className="ops-panel ops-detail-panel"><h2>Find a camper’s house</h2><form className="ops-house-search" onSubmit={event=>{event.preventDefault();setPage(1);setHouseSearch(houseDraft.trim())}}><input aria-label="Camper name" type="search" value={houseDraft} maxLength={200} onChange={event=>setHouseDraft(event.target.value)} placeholder="Search camper name"/><button className="ops-button ops-button-primary">Search</button><button type="button" className="ops-button" onClick={()=>{setHouseDraft('');setHouseSearch('');setPage(1)}}>Clear</button></form>{houseSearch && <>{allocations.length ? <ul className="ops-attention-list">{allocations.map(item=><li key={item.participant_id}><Link to={`/dic/operations/participants/${item.participant_id}`}>{item.participant}</Link><strong>{item.house}</strong></li>)}</ul>:<p>No matching allocated campers.</p>}{data.allocations.pages>1 && <Pagination page={data.allocations.page} pages={data.allocations.pages} onChange={setPage}/>}</>}</section>
     </>}
   </>
 }

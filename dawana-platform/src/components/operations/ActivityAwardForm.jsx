@@ -8,6 +8,7 @@ const empty = () => ({ activity: '', date: campToday(), participant: '', house: 
 export default function ActivityAwardForm({ edition, busy, canCorrect, onSave, mode = 'house' }) {
   const [options, setOptions] = useState(null), [error, setError] = useState(''), [values, setValues] = useState(empty)
   const [refresh, setRefresh] = useState(0)
+  const [memberSearch, setMemberSearch] = useState('')
   const reference = useRef(null)
   useEffect(() => {
     const controller = new AbortController()
@@ -39,22 +40,19 @@ export default function ActivityAwardForm({ edition, busy, canCorrect, onSave, m
     } catch (failure) { setError(failure.message) }
   }
   return <section className="ops-panel activity-award-panel"><h2>{mode === 'individual' ? 'Award individual points' : 'Verified collective house activities'}</h2>
-    <p>{mode === 'individual' ? 'Choose a checked-in, eligible camper and an approved achievement. The official catalogue fixes the point value and credits the house once.' : 'Record verified collective achievements using the existing approved activity catalogue.'}</p>
+    
     {error && <p role="alert" className="ops-error">{error} <button type="button" className="ops-button" onClick={() => { setError(''); setRefresh(current => current + 1) }}>Reload activity options</button></p>}
     {!options ? <p role="status">Loading eligible campers and approved activities…</p> : <>
       {!options.storage_ready && <p className="ops-callout" role="status">Activity scoring is awaiting its approved database setup. No activity awards can be submitted yet.</p>}
       {!options.ready && <p className="ops-callout" role="status">{options.message}</p>}
-      {mode === 'individual' && <div className="score-roster-panel"><div><strong>Eligible checked-in campers</strong><p>Visible here before selecting an activity. This is not a points award and does not modify check-in or allocation.</p></div><span className="score-roster-count">{options.members.length} eligible</span>
-        {options.members.length ? <ul>{options.members.map(member => <li key={member.id}><span>{member.name}</span><small>{member.house_name} · Checked in and allocated</small></li>)}</ul> : <p role="status">No campers currently meet all scoring requirements. Verify payment, check-in, house allocation and registration eligibility in Operations.</p>}
-      </div>}
-      {beforeCamp && <p role="status" className="score-policy-note">Camp activity awards open on {options.start_date} (Africa/Lagos). Existing early check-ins and house allocations remain valid, but no points can be entered before camp begins.</p>}
+      {beforeCamp && <p role="status" className="score-policy-note">Scoring opens on {options.start_date}.</p>}
       <form className="score-form" onSubmit={submit}><fieldset disabled={busy}>
-        {mode === 'individual' && <label>Eligible camper<select required value={values.participant} onChange={event => change('participant',event.target.value)}><option value="">Choose a checked-in camper</option>{options.members.map(row => <option key={row.id} value={row.id}>{row.name} · {row.house_name}</option>)}</select></label>}
+        {mode === 'individual' && <><label>Search camper<input type="search" value={memberSearch} onChange={event => {setMemberSearch(event.target.value);change('participant','')}} placeholder="Name or house" /></label><label>Eligible camper<select required value={values.participant} onChange={event => change('participant',event.target.value)}><option value="">Choose a checked-in camper</option>{options.members.filter(row => memberSearch.trim() && (row.name+' '+row.house_name).toLowerCase().includes(memberSearch.trim().toLowerCase())).map(row => <option key={row.id} value={row.id}>{row.name} · {row.house_name}</option>)}</select></label></>}
         <label>Approved activity<select required value={values.activity} onChange={event => { setValues(current => ({ ...empty(), date: current.date, participant: current.participant, activity: event.target.value })); reference.current = null }}>
           <option value="">Choose an approved {mode === 'individual' ? 'individual' : 'collective'} activity</option>
-          {activities.map(row => <option key={row.code} value={row.code}>{row.code} · {row.name} (+{row.points})</option>)}
+          {activities.map(row => <option key={row.code} value={row.code}>{row.name} (+{row.points})</option>)}
         </select></label>
-        <label>Camp-local activity date<input type="date" disabled={beforeCamp} required min={options.start_date} max={options.end_date < campToday() ? options.end_date : campToday()} value={values.date} onChange={event => change('date', event.target.value)} /></label>
+        <label>Activity date<input type="date" disabled={beforeCamp} required min={options.start_date} max={options.end_date < campToday() ? options.end_date : campToday()} value={values.date} onChange={event => change('date', event.target.value)} /></label>
         {rule && <>
           <p className="score-wide">Award: <strong>{rule.points} points</strong>{rule.threshold && ` · Required participation: ${rule.threshold}%`}{rule.cap_bucket && ` · Separate daily ${rule.cap_bucket} cap: 10`}{rule.frequency === 'once' && ' · Once per camper this edition; verified prerequisites required.'}</p>
           {collective ? <label>House<select required value={values.house} onChange={event => setValues(current => ({ ...current, house: event.target.value, attendees: [], exemptions: {} }))}><option value="">Choose a house</option>{options.houses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
@@ -78,7 +76,7 @@ export default function ActivityAwardForm({ edition, busy, canCorrect, onSave, m
           </div>}
           <label className="score-wide">Verification evidence / note<textarea required={collective || rule.frequency === 'target'} maxLength={600} rows={3} value={values.note} onChange={event => change('note', event.target.value)} /></label>
           <label className="score-wide activity-check"><input type="checkbox" required checked={values.verified} onChange={event => change('verified', event.target.checked)} />I have verified completion, the approved target or official result, and any documented exemptions.</label>
-          <button className="ops-button ops-button-primary" disabled={beforeCamp || !options.ready || !options.storage_ready}>Record verified award</button>
+          <button className="ops-button ops-button-primary" disabled={beforeCamp || !options.ready || !options.storage_ready}>Award points</button>
         </>}
       </fieldset></form>
     </>}

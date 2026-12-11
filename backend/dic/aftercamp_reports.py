@@ -20,14 +20,15 @@ SECTIONS = OrderedDict((
     ('attendance', 'Arrivals and movement'),
     ('feedback', 'Participant and staff evaluations'),
     ('welfare', 'Welfare and safeguarding'),
-    ('academic', 'Verified teaching and learning outcomes'),
+    ('academic', 'Camp classes and assignments'),
 ))
 
 CHARTS = {
     'registration': ('Registration categories', 'Gender distribution', 'Age at camp start'),
     'finance': ('Gross collections by accepted price category (kobo)',),
     'accommodation': ('Allocated categories', 'Housing queue'),
-    'attendance': ('Daily recorded arrivals',),
+    'attendance': ('Daily recorded arrivals', 'Additional attendee gender', 'Additional attendee age group', 'Additional attendee category'),
+    'academic': ('Camp class membership',),
     'feedback': ('Responses by channel, version and camp day',),
     'welfare': ('Case status', 'Complaint categories'),
 }

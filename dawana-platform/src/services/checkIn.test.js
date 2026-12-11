@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { checkInPath, checkInTime } from './checkIn.js'
 import { visibleOperationsGroups } from './operationsNavigation.js'
@@ -14,7 +15,7 @@ before(async () => {
 after(async () => { await server?.close() })
 const person = (values = {}) => ({ participant_id: 'synthetic-1', name: 'Aisha <Test>', registration_number: 'REG-TEST', participant_number: 'DIC-TEST',
   registration_status: 'confirmed', payment_status: 'paid', eligibility: { eligible: true, label: 'Verified and eligible' }, house: null, check_in: null, ...values })
-const render = (row, values = {}) => renderToStaticMarkup(createElement(Results, { rows: [row], canCheckIn: true, busy: '', onCheckIn() {}, ...values }))
+const render = (row, values = {}) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Results, { rows: [row], canCheckIn: true, busy: '', onCheckIn() {}, ...values })))
 
 test('check-in search and pagination encode values and reject invalid edition/page', () => {
   const path = checkInPath('41', ' Aisha & Musa ', 2)
@@ -38,12 +39,12 @@ test('Camp Check-in navigation appears once only for campsite staff', () => {
 
 test('eligible pending-house participant has action and escaped participant data', () => {
   const markup = render(person())
-  assert.match(markup, /Pending assignment/)
+  assert.match(markup, /Not yet arrived/)
   assert.match(markup, />Check In<\/button>/)
   assert.doesNotMatch(markup, /disabled=""/)
   assert.match(markup, /Aisha &lt;Test&gt;/)
-  assert.match(markup, /Registration: REG-TEST/)
-  assert.match(markup, /Participant ID: DIC-TEST/)
+  assert.match(markup, /href="\/dic\/operations\/participants\/synthetic-1"/)
+  assert.doesNotMatch(markup, /REG-TEST|DIC-TEST/)
 })
 
 test('ineligible or busy participant cannot use the action; view-only staff have no action', () => {
@@ -54,14 +55,14 @@ test('ineligible or busy participant cannot use the action; view-only staff have
   assert.match(render(person(), { busy: 'another-person' }), /disabled=""/)
   const viewOnly = render(person(), { canCheckIn: false })
   assert.doesNotMatch(viewOnly, /<button/)
-  assert.match(viewOnly, /Check-in permission required/)
+  assert.match(viewOnly, /Not yet arrived/)
 })
 
 test('existing arrival shows original time and staff without another check-in button', () => {
   const markup = render(person({ house: 'House One', check_in: { time: '2026-12-20T08:30:00Z', staff: 'Arrival Staff' } }))
-  assert.match(markup, /Checked In/)
-  assert.match(markup, /By Arrival Staff/)
-  assert.match(markup, /House One/)
+  assert.match(markup, /Checked in/)
+  assert.doesNotMatch(markup, /By Arrival Staff/)
+  assert.doesNotMatch(markup, /House One/)
   assert.doesNotMatch(markup, /<button/)
   assert.match(checkInTime('2026-12-20T08:30:00Z'), /09:30|9:30/)
 })

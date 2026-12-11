@@ -5,13 +5,21 @@ import { ParticipantIDCard } from './ParticipantPortal'
 import { createLatestResource } from '../services/requestScope'
 import { eligibilityLabel } from '../services/participantIdentity'
 import OperationsDialog from '../components/operations/OperationsDialog'
+import ParticipantIDPrinting from './ParticipantIDPrinting'
 
 export default function StaffParticipantIDs({ user }) {
   const [params] = useSearchParams()
-  const view = params.get('view') === 'history' ? 'history' : 'active'
+  const printing = user.permissions.manage_ids && (params.get('view') === 'printing' || !user.permissions.ids)
+  const view = params.get('view') === 'history' && user.permissions.audit ? 'history' : 'active'
   const hint = params.get('enrollment') || ''
   const initial = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(hint) ? hint : ''
-  return <ParticipantIDDirectory key={`${view}:${initial}`} user={user} view={view} initial={initial} />
+  return <><div className="ops-page-heading"><div><h1>Participant IDs &amp; Cards</h1></div></div>
+    <nav className="ops-id-scopes" aria-label="Identity workspace">
+      {user.permissions.ids && <Link className="ops-button" to="?view=active" aria-current={!printing ? 'page' : undefined}>Manage IDs</Link>}
+      {user.permissions.manage_ids && <Link className="ops-button" to="?view=printing" aria-current={printing ? 'page' : undefined}>Print cards</Link>}
+    </nav>
+    {printing ? <ParticipantIDPrinting embedded /> : user.permissions.ids && <ParticipantIDDirectory key={`${view}:${initial}`} user={user} view={view} initial={initial} />}
+  </>
 }
 
 function ParticipantIDDirectory({ user, view, initial }) {
@@ -56,7 +64,7 @@ function ParticipantIDDirectory({ user, view, initial }) {
   const manage = (enrollment, action) => perform(() => postOperationsData(`/enrollments/${enrollment.id}/id/`, { action, reason, ...(action === 'review_source' ? { source_item_id: Number(source[enrollment.id]), restriction_reason: restrictions[enrollment.id] ?? enrollment.restriction_reason ?? '' } : {}) }))
   if (card) return <ParticipantIDCard staff card={card} onClose={() => setCard(null)} />
   return <>
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">Participant identification</span><h1>Participant IDs</h1><p>Find a participant and check their ID status.</p></div></div>
+    
     <nav className="ops-id-scopes" aria-label="Participant ID record scope"><Link className="ops-button" to="?view=active" aria-current={!history ? 'page' : undefined}>Active ID management</Link>{user.permissions.audit && <Link className="ops-button" to="?view=history" aria-current={history ? 'page' : undefined}>Administrative ID history</Link>}</nav>
     <p>{history ? 'Historical IDs include deleted and archived registrations. Issued records are retained; this view is read only.' : 'Only active registration sources appear in ordinary ID management.'}</p>
     <details className="ops-help"><summary>About participant IDs</summary><p>ID cards do not confirm arrival or authorise camp entry or departure. Issuing, replacing and revoking cards requires the existing staff permission.</p></details>
@@ -71,7 +79,7 @@ function ParticipantIDDirectory({ user, view, initial }) {
       <section className="ops-panel ops-id-directory" aria-label="Participant ID directory">
       {data.results.map(enrollment => <article className="ops-id-row" key={enrollment.id}>
         <div className="ops-id-person"><strong>{enrollment.name}</strong><small>{enrollment.participant_number} · {eligibilityLabel(enrollment.eligibility.code)}</small></div>
-        <span className={enrollment.issue?.status === 'current' ? 'ops-id-badge is-current' : 'ops-id-badge'}>{enrollment.issue?.status === 'current' ? 'Issued' : enrollment.issue?.status || 'Not issued'}{enrollment.issue && ` · v${enrollment.issue.version}`}</span>
+        <span className={enrollment.issue?.status === 'current' ? 'ops-id-badge is-current' : 'ops-id-badge'}>{enrollment.issue?.status === 'current' ? 'Issued' : enrollment.issue?.status || 'Not issued'}</span>
         <div className="ops-id-actions">
           <button className="ops-button ops-button-secondary" disabled={history || loading || !enrollment.eligibility.eligible || enrollment.issue?.status !== 'current'} onClick={() => perform(async () => setCard(await getOperationsData(`/enrollments/${enrollment.id}/id/`)), false)}>View / print</button>
           {!history && user.permissions.manage_ids && <button className="ops-button ops-button-primary" disabled={loading || !enrollment.eligibility.eligible} onClick={() => { setReason(''); setSelected({ enrollment, action: enrollment.issue ? 'reissue' : 'issue' }) }}>{enrollment.issue ? 'Replace ID' : 'Issue ID'}</button>}

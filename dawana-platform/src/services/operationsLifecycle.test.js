@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { checkInPath } from './checkIn.js'
 import { financeColumnLabel, recentFinanceRows } from './finance.js'
@@ -33,16 +34,16 @@ test('finance overview preserves genuine deleted-registration receipts and label
   assert.match(html,/>Deleted</)
   assert.match(html,/amount \(NGN\)/)
   assert.doesNotMatch(html,/>amount kobo</)
-  assert.match(html,/deletion is not a refund/)
+  assert.match(html,/>Received</)
 })
 test('historical check-in rows label lifecycle and retain arrival evidence without an arrival button', () => {
-  const html=renderToStaticMarkup(createElement(CheckInResults, {canCheckIn:false,rows:[{
+  const html=renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CheckInResults, {historical:true,canCheckIn:false,rows:[{
     participant_id:'historic',name:'Historical Paid',registration_number:'booking',participant_number:'number',
     registration_lifecycle:'deleted',registration_status:'confirmed',payment_status:'paid',
     eligibility:{eligible:false,label:'Deleted registration'},check_in:{time:'2026-11-15T10:00:00Z',staff:'Authorized owner'},
-  }]}))
+  }]})))
   assert.match(html,/deleted/)
   assert.match(html,/Authorized owner/)
-  assert.match(html,/Checked In/)
+  assert.match(html,/Checked in/)
   assert.doesNotMatch(html,/<button/)
 })

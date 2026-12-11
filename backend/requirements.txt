@@ -13,3 +13,4 @@ Pillow>=11.0,<13
 boto3>=1.35,<2
 qrcode>=8.0,<9
 reportlab>=4.4,<5
+openpyxl>=3.1.5,<4

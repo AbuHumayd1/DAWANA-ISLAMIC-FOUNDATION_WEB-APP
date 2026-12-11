@@ -151,7 +151,7 @@ class LaunchOptionsView(LaunchOperationsBase):
             raise PermissionDenied('Editor permission is required.')
 
     def get(self, request):
-        editions = [dict(id=row['id'], name=row['name'],
+        editions = [dict(id=row['id'], name=row['name'], is_active=row['is_active'],
                          supports_auto_allocation=row['year'] == 2026 and row['is_active'])
                     for row in CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year', 'is_active')]
         return Response(dict(editions=editions,

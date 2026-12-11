@@ -20,10 +20,32 @@ def roster(edition, house):
         if allocation.participant_id in seen:
             continue
         seen.add(allocation.participant_id)
-        rows.append(dict(name=allocation.participant.full_name, number=numbers.get(allocation.participant_id,'') or 'Not issued'))
+        rows.append(dict(participant_id=allocation.participant_id, name=allocation.participant.full_name, number=numbers.get(allocation.participant_id,'') or 'Not issued'))
     return rows
 
-def render_house_pdf(edition, house, rows, day=None, scores=None):
+def score_breakdown(rows, scores, awards):
+    """Attribute reversals to their original award; direct adjustments remain separate."""
+    member_totals = {row['participant_id']: 0 for row in rows}
+    previous_members = {}
+    collective = direct = 0
+    for entry in scores:
+        signed = entry.points if entry.entry_type == 'award' else -entry.points
+        award = awards.get(entry.reverses_id or entry.pk)
+        if award and award.kind == 'individual':
+            pid = award.participant_id
+            if pid in member_totals:
+                member_totals[pid] += signed
+            else:
+                name, total = previous_members.get(pid, (award.participant.full_name, 0))
+                previous_members[pid] = (name, total + signed)
+        elif award and award.kind == 'collective':
+            collective += signed
+        else:
+            direct += signed
+    return member_totals, previous_members, collective, direct
+
+
+def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
     require_pdf_dependencies()
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -33,35 +55,81 @@ def render_house_pdf(edition, house, rows, day=None, scores=None):
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=32,rightMargin=32,topMargin=32,bottomMargin=40)
     styles = getSampleStyleSheet()
-    small = ParagraphStyle('cell', parent=styles['Normal'], fontSize=8, leading=10)
+    small = ParagraphStyle('cell', parent=styles['Normal'], fontSize=9, leading=12)
     story = []
     def p(value):
         return Paragraph(escape(str(value)),small)
     def section(title, instructions, headings, records, widths):
         story.extend([Paragraph('DAWANA ISLAMIC FOUNDATION',styles['Heading3']),Paragraph(escape(title),styles['Title']),p(f'{edition.name} | {house.name} | {day or "Membership register"} | {len(rows)} assigned members'),Spacer(1,8),p(instructions),Spacer(1,10)])
-        table = Table([[p(c) for c in headings]]+[[p(c) for c in row] for row in records],colWidths=widths,repeatRows=1)
+        table = Table([[p(c) for c in headings]]+[[p(c) for c in row] for row in records],colWidths=[w * min(1, 519/sum(widths)) for w in widths],repeatRows=1)
         table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce9e1')),('GRID',(0,0),(-1,-1),.4,colors.HexColor('#8b9c91')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
         story.extend([table,Spacer(1,14),p('House master: _____________________  Signature: ______________'),Spacer(1,8),p('Secretariat received by: _____________________  Date/time: ______________')])
     base = [[i,r['name'],r['number']] for i,r in enumerate(rows,1)]
     if scores is not None:
-        total = sum(row.points if row.entry_type == 'award' else -row.points for row in scores)
-        section('House scoring report', f'Net recorded points: {total}. Includes original entries and corrections.', ['Recorded date','Activity','Action','Points'], [[row.created_at.date(),row.activity,row.entry_type,row.points] for row in scores],[90,265,90,82])
-    elif not day:
-        section('House membership register','Private operational copy. Do not circulate outside authorised camp staff.',['No.','Camper name','Participant ID'],base,[32,320,175])
-    else:
-        groups = [('Prayer punctuality and congregation', [('SAL01/SAL02 '+v, v) for v in PRAYERS], 'Enter B (before adhan) or I (after adhan before iqamah); add C for congregation. Never award both punctuality codes.'),
-                  ('Sunnah Rawatib',[(v,v) for v in RAWATIB],'Tick verified completion (SAL04).'),
-                  ('Post-prayer adhkar',[(v,v) for v in PRAYERS],'Tick verified completion (ADH03).')]
-        daily = [a for a in INDIVIDUAL_ACTIVITIES if a.frequency=='daily']
-        for i in range(0,len(daily),4):
-            groups.append(('Daily individual activities',[(a.code+' '+a.name,a.code) for a in daily[i:i+4]],'Tick verified completion only. Blank means not verified.'))
-        for title, columns, instructions in groups:
-            if story: story.append(PageBreak())
-            n=len(columns)
-            section(title,instructions,['No.','Camper name','Participant ID']+[c[0] for c in columns],[r+['']*n for r in base],[24,146,105]+[252/n]*n)
-        for title, activities in [('Learning, service, character and milestones',[a for a in INDIVIDUAL_ACTIVITIES if a.frequency in ('target','session','once')]),('Collective house activities',COLLECTIVE_ACTIVITIES)]:
+        totals, previous, collective, direct = score_breakdown(rows, scores, awards or {})
+        individual = sum(totals.values()) + sum(points for name, points in previous.values())
+        total = individual + collective + direct
+        section('House scoring report',
+            f'House total: {total} points | Individual: {individual} | Collective: {collective} | Other adjustments: {direct}. Points belong to the house credited at the time of the award.',
+            ['No.', 'Camper name', 'Participant ID', 'Individual points'],
+            [r + [totals[rows[i]['participant_id']]] for i, r in enumerate(base)], [28, 235, 160, 96])
+        if previous:
             story.append(PageBreak())
-            section(title,'Record verified event, camper ID(s), agreed target/session reference and evidence. For collective participation record attendee IDs and approved exemptions; attach official marks for inspections/competitions. Secretariat applies approved rules; service and character each have separate daily 10-point caps.',['Code / activity','Points','Reference / evidence / camper IDs'],[[a.code+' '+a.name,a.points,''] for a in activities],[205,42,280])
+            section('Former or reassigned members', 'Historical awards remain credited to the original house.',
+                ['Camper name', 'Individual points'], [[name, points] for name, points in previous.values()], [380,139])
+        story.append(PageBreak())
+        section('House points ledger', 'Awards and deductions are listed separately. Corrections are retained.',
+            ['Recorded date', 'Activity', 'Action', 'Points'],
+            [[row.created_at.date(), row.activity, row.entry_type, row.points] for row in scores], [90,265,90,74])
+    elif not day:
+        section('House membership register','Private operational copy. Do not circulate outside authorised camp staff.',['No.','Camper name','Participant ID'],base,[32,312,175])
+    else:
+        # Use full activity descriptions. The catalogue remains the only scoring authority.
+        def readable(value):
+            import unicodedata
+            return ''.join(c for c in unicodedata.normalize('NFKD', value) if not unicodedata.combining(c)).replace('ʿ', "'").replace('ʾ', "'").replace('Ṣ','S').replace('ṣ','s')
+        def named_section(title, instructions, labels):
+            if story:
+                story.append(PageBreak())
+            n = len(labels)
+            section(title, instructions, ['No.', 'Camper name', 'Participant ID'] + labels,
+                [r + [''] * n for r in base], [24,155,100] + [240/n] * n)
+        for prayer in PRAYERS:
+            named_section(prayer.title() + ' prayer',
+                'Tick one punctuality column only; congregation and post-prayer remembrance may also be marked when verified.',
+                ['Before Adhan (+3)', 'After Adhan, before Iqamah (+2)', 'Congregational prayer (+2)', 'Post-prayer Adhkar (+2)'])
+        for i in range(0, len(RAWATIB), 3):
+            named_section('Sunnah Rawatib', 'Tick each verified prayer period (+2 per period).',
+                [v.replace('_', ' ').title() for v in RAWATIB[i:i+3]])
+        daily = [a for a in INDIVIDUAL_ACTIVITIES if a.frequency == 'daily']
+        for i in range(0, len(daily), 3):
+            named_section('Daily individual activities', 'Tick verified completion. Blank means not verified.',
+                [f'{readable(a.name)} (+{a.points})' for a in daily[i:i+3]])
+        for category in dict.fromkeys(a.category for a in INDIVIDUAL_ACTIVITIES if a.frequency in ('target','session','once')):
+            activities = [a for a in INDIVIDUAL_ACTIVITIES if a.category == category and a.frequency in ('target','session','once')]
+            for activity in activities:
+                story.append(PageBreak())
+                rule = {'target': 'Record the distinct approved target, task or incident and evidence.',
+                        'session': 'Record the approved session reference.',
+                        'once': 'Once during camp; record verified underlying achievements.'}[activity.frequency]
+                if activity.cap_bucket:
+                    rule += f' Separate daily {activity.cap_bucket} cap: 10 points.'
+                section(readable(activity.name), f'{activity.points} points. {rule} Add a continuation sheet for additional occurrences.',
+                    ['No.', 'Camper name', 'Participant ID', 'Reference / evidence'],
+                    [r + [''] for r in base], [24,155,100,240])
+        for activity in COLLECTIVE_ACTIVITIES:
+            story.append(PageBreak())
+            rule = f'{activity.points} house points. {activity.frequency.title()} activity.'
+            if activity.threshold:
+                rule += f' At least {activity.threshold}% of eligible, non-exempt members.'
+                if activity.mode == 'prayer_target':
+                    rule += ' At least four distinct punctual prayers per camper; secretariat verifies underlying awards.'
+                section(readable(activity.name), rule + ' Mark attendance and document any approved exemptions.',
+                    ['No.', 'Camper name', 'Participant ID', 'Attended', 'Exemption / reason'],
+                    [r + ['', ''] for r in base], [24,155,100,60,180])
+            else:
+                rule += ' Attach official marks for all relevant houses.' if activity.mode in ('inspection','competition') else ' Record verified collective completion.'
+                section(readable(activity.name), rule, ['Event / target reference', 'Official result / evidence'], [['',''],['',''],['','']], [180,339])
     def footer(canvas, document):
         canvas.setFont('Helvetica',8)
         canvas.drawString(32,22,'Confidential | House master and secretariat only')
@@ -90,13 +158,18 @@ class HouseDocumentsView(OperationsBaseView):
             if not edition.camp_start_date <= day <= edition.camp_end_date:
                 raise ValidationError('Choose a date within the camp.')
         scores = None
+        awards = None
         if output == 'scores':
             from .scoring_services import require_scoring_staff, require_scoring_storage
             from .models import HouseScoreTransaction
             require_scoring_staff(request.user)
             require_scoring_storage()
+            from .activity_scoring import require_activity_storage
+            from dic_scoring.models import ActivityAward
+            require_activity_storage()
             scores = list(HouseScoreTransaction.objects.filter(edition=edition,house=house).order_by('created_at','pk'))
-        pdf = render_house_pdf(edition,house,rows,day,scores)
+            awards = {award.ledger_entry_id: award for award in ActivityAward.objects.filter(edition=edition, house=house).select_related('participant')}
+        pdf = render_house_pdf(edition,house,rows,day,scores,awards)
         DICAdminAuditEvent.objects.create(actor=request.user,action='house_document_exported',target_type='House',target_id=str(house.pk),details=dict(edition=edition.pk,output=output,count=len(rows),date=str(day) if day else None))
         response = HttpResponse(pdf,content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="house-{house.pk}-{output}.pdf"'

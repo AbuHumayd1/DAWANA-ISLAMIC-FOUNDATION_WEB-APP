@@ -6,9 +6,7 @@ export const navigation = [
   { label: 'Overview', to: '/dic/operations', icon: 'grid' },
   { label: 'Camp Check-in', to: '/dic/operations/check-in', icon: 'clipboard', campsite: true },
   { label: 'Finance', to: '/dic/operations/finance', icon: 'card', permission: 'finance', campsite: true },
-  { label: 'ID Card Printing', to: '/dic/operations/id-printing', icon: 'card', permission: 'manage_ids' },
-  { label: 'Participant IDs', to: '/dic/operations/participant-ids', icon: 'users', permission: 'ids' },
-  { label: 'Assisted registration', to: '/dic/operations/assisted-registration', icon: 'clipboard', campsite: true },
+  { label: 'Participant IDs & Cards', to: '/dic/operations/participant-ids', icon: 'card', anyPermission: ['ids','manage_ids'] },
   { label: 'Registrations', to: '/dic/operations/registrations', icon: 'clipboard' },
   { label: 'Participants', to: '/dic/operations/participants', icon: 'users' },
   { label: 'Payments', to: '/dic/operations/payments', icon: 'card', permission: 'finance' },
@@ -27,12 +25,13 @@ export const navigation = [
 
 export function visibleOperationsNavigation(user) {
   return navigation.filter((item) => (!item.campsite || user.can_access_campsite)
-    && (!item.permission || user.permissions[item.permission]))
+    && (!item.permission || user.permissions[item.permission])
+    && (!item.anyPermission || item.anyPermission.some(permission => user.permissions[permission])))
 }
 
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
-  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'assisted-registration', 'registrations', 'participants', 'participant-ids', 'id-printing', 'houses'] },
+  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'participant-ids', 'houses'] },
   { label: 'Camp Activities', paths: ['classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','feedback-submit','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },
