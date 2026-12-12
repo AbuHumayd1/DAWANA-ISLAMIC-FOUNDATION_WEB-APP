@@ -21,12 +21,9 @@ def validate_approval(env, settings_module, config):
     require(re.fullmatch('[a-f0-9]{40}', env.get('RENDER_GIT_COMMIT','')), 'RELEASE_COMMIT_REQUIRED')
     require(env.get('DAWANA_0052_RELEASE_COMMIT') == env['RENDER_GIT_COMMIT'], 'RELEASE_COMMIT_MISMATCH')
     require(env.get('DAWANA_0052_APPROVAL') == APPROVAL, 'OWNER_APPROVAL_REQUIRED')
-    # Explicit owner waiver for this exact additive migration only; never
-    # represent waived backup evidence as a successful backup or restore.
-    if env.get('DAWANA_0052_BACKUP_WAIVER') != 'OWNER-ACCEPTS-0052-WITHOUT-VERIFIED-BACKUP':
-        require(re.fullmatch('[a-fA-F0-9]{64}', env.get('DAWANA_0052_BACKUP_SHA256','')), 'BACKUP_DIGEST_REQUIRED')
-        require(env.get('DAWANA_0052_RESTORE_VERIFIED') == 'yes', 'RESTORE_NOT_VERIFIED')
-        require(env.get('DAWANA_0052_BACKUP_REFERENCE','').strip(), 'BACKUP_REFERENCE_REQUIRED')
+    require(re.fullmatch('[a-fA-F0-9]{64}', env.get('DAWANA_0052_BACKUP_SHA256','')), 'BACKUP_DIGEST_REQUIRED')
+    require(env.get('DAWANA_0052_RESTORE_VERIFIED') == 'yes', 'RESTORE_NOT_VERIFIED')
+    require(env.get('DAWANA_0052_BACKUP_REFERENCE','').strip(), 'BACKUP_REFERENCE_REQUIRED')
     require(config.get('NAME') == 'dawana_db' and config.get('USER') == 'dawana_db_user'
             and str(config.get('PORT') or '5432') == '5432', 'DATABASE_IDENTITY_MISMATCH')
     return dict(database='dawana_db',role='dawana_db_user',cluster_id='7705861322388955175',
