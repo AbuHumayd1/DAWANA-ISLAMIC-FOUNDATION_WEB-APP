@@ -1588,13 +1588,10 @@ class RegistrationTicketNumber(models.Model):
 
 
 class AdditionalCampAttendee(models.Model):
-    """Additional arrival outside the registered camper workflow."""
+    """Name-only arrival outside the registered camper workflow."""
     edition = models.ForeignKey(CampEdition, on_delete=models.PROTECT)
     name = models.CharField(max_length=200)
     name_key = models.CharField(max_length=600, editable=False)
-    gender = models.CharField(max_length=12, default='unknown', choices=[('unknown','Not recorded'),('male','Male'),('female','Female')])
-    age_group = models.CharField(max_length=12, default='unknown', choices=[('unknown','Not recorded'),('adult','Adult'),('child','Child')])
-    attendee_category = models.CharField(max_length=24, default='unknown', choices=[('unknown','Not recorded'),('visitor','Visitor'),('lecturer','Lecturer'),('official','Official'),('unregistered_camper','Unregistered camper'),('other','Other')])
     recorded_at = models.DateTimeField(auto_now_add=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     voided_at = models.DateTimeField(null=True, blank=True)
