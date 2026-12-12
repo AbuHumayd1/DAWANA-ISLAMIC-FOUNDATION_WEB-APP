@@ -29,7 +29,7 @@ export default function FeedbackDashboard({user}) {
   let path,errorPath;try{path=feedbackPath('/feedback/',edition,{channel,day,details:details?'1':''})}catch(error){errorPath=error.message}
   const {data,error,reload}=useFeedbackData(path)
   const change=(key,value)=>{const query=new URLSearchParams(params);if(value)query.set(key,value);else query.delete(key);if(key==='edition')query.delete('day');setParams(query)}
-  return <><div className="ops-page-heading"><div><h1>Feedback</h1><p>Daily trends, final evaluations and identified staff/lecturer feedback. Confidential welfare reports are excluded.</p></div></div>
+  return <><div className="ops-page-heading"><div><h1>Feedback received</h1><p>Daily trends, final evaluations and identified staff/lecturer feedback. Confidential welfare reports are excluded.</p></div></div>
     {errorPath||error?<ErrorPanel error={errorPath||error} reload={reload}/>:!data?<p role="status">Loading feedback…</p>:<>
       <div className="feedback-controls"><EditionSelect data={data} onChange={value=>change('edition',value)}/><label>Channel<select value={channel} onChange={event=>change('channel',event.target.value)}><option value="">All general feedback</option>{Object.entries(feedbackChannels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
         <label>Camp day<input type="date" value={day} onChange={event=>change('day',event.target.value)}/></label><button className="ops-button ops-button-secondary" onClick={reload}>Refresh</button>
