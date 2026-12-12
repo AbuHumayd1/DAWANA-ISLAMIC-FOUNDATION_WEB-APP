@@ -896,3 +896,42 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-executive :is(.ops-help,.ops-more-filters,.ops-upcoming,.finance-tools,.report-methodology,.report-details-disclosure,.aftercamp-notes)[open] > summary::before { transform:rotate(45deg); }
 .ops-executive .ops-headcount-form { grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); align-items:end; gap:16px; }
 .ops-executive .ops-headcount-form > .ops-button { justify-self:start; }
+
+/* Live acceptance: scoped operational surfaces, not public-site theme tokens. */
+.ops-app.ops-executive .camp-countdown { --on-brand:#f5faf7; }
+.ops-app.ops-executive .house-cup-place--1 { background:#103e30; color:#f5faf7; }
+.ops-app.ops-executive .house-cup-place--1 :is(span,strong,b,small) { color:#f5faf7; }
+.ops-app.ops-executive .house-cup-podium { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); }
+.ops-app.ops-executive .ops-registration-tabs { background:var(--ops-ex-surface); border:1px solid var(--ops-ex-border); }
+.ops-app.ops-executive .ops-registration-tab { color:var(--ops-ex-text); background:transparent; }
+.ops-app.ops-executive .ops-registration-tab span { color:var(--ops-ex-muted); }
+.ops-app.ops-executive .ops-registration-tab[aria-current="page"] { background:var(--ops-ex-soft); border-color:var(--ops-ex-accent); color:var(--ops-ex-text); }
+.ops-app.ops-executive .ops-registration-tab[aria-current="page"] strong { color:var(--ops-ex-text); }
+.ops-app.ops-executive .aftercamp-page .ops-button-primary { background:#175238; color:#fff!important; border-color:#175238; }
+.ops-app.ops-executive .aftercamp-page .ops-button:disabled { opacity:1; background:var(--ops-ex-soft); color:var(--ops-ex-muted)!important; border-color:var(--ops-ex-border); cursor:not-allowed; }
+.ops-app.ops-executive .executive-checkin-page .campsite-context { margin:14px 0 10px; }
+.ops-app.ops-executive .executive-checkin-page .ops-metric-grid { margin-bottom:16px; }
+.ops-app.ops-executive .compact-checkin-list { gap:0; border:1px solid var(--ops-ex-border); border-radius:12px; overflow:hidden; background:var(--ops-ex-surface); }
+.ops-app.ops-executive .compact-checkin-list .checkin-person { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; align-items:center; padding:8px 14px; gap:12px; margin:0; border:0; border-radius:0; box-shadow:none; min-height:54px; }
+.ops-app.ops-executive .compact-checkin-list .checkin-person + .checkin-person { border-top:1px solid var(--ops-ex-border); }
+.ops-app.ops-executive .compact-checkin-list .checkin-arrival { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; }
+.ops-app.ops-executive .compact-checkin-list .checkin-person > div { min-width:0; overflow-wrap:anywhere; }
+.ops-app.ops-executive .compact-checkin-list .checkin-person > button { justify-self:end; }
+.ops-app.ops-executive .ops-id-scopes { margin-block:0 12px; gap:8px; }
+.ops-app.ops-executive .staff-id-controls > .ops-filterbar { display:flex; align-items:end; flex-wrap:wrap; gap:12px; background:var(--ops-ex-surface); border:1px solid var(--ops-ex-border); border-radius:12px; padding:14px; }
+.ops-app.ops-executive .staff-id-controls > .ops-filterbar > label { flex:1 1 240px; min-width:0; max-width:none; }
+.ops-app.ops-executive .staff-id-controls > .ops-filterbar input { width:100%; }
+.ops-app.ops-executive .aftercamp-controls { align-items:center; }
+.ops-app.ops-executive .aftercamp-controls > p { margin:0; font-weight:650; }
+.ops-app.ops-executive .aftercamp-edition-picker { position:relative; }
+.ops-app.ops-executive .aftercamp-edition-picker > label { position:absolute; top:calc(100% + 8px); left:0; z-index:5; width:min(280px,80vw); min-width:0; padding:12px; border:1px solid var(--ops-ex-border); border-radius:10px; background:var(--ops-ex-surface); box-shadow:0 8px 20px #0002; }
+.ops-app.ops-executive .aftercamp-edition-picker > summary { list-style:none; cursor:pointer; }
+.ops-app.ops-executive .aftercamp-edition-picker > summary::before { content:''; display:inline-block; width:7px; height:7px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(-45deg); margin-inline-end:.7rem; vertical-align:2px; }
+.ops-app.ops-executive .aftercamp-edition-picker[open] > summary::before { transform:rotate(45deg); }
+@media(max-width:700px){
+ .ops-app.ops-executive .compact-checkin-list .checkin-person { grid-template-columns:minmax(0,1fr) auto; gap:10px; padding:12px; }
+ .ops-app.ops-executive .compact-checkin-list .checkin-arrival { grid-column:1/-1; grid-row:2; justify-content:flex-start; flex-wrap:wrap; }
+ .ops-app.ops-executive .compact-checkin-list .checkin-person > button { grid-column:2; grid-row:1; }
+ .ops-app.ops-executive .compact-checkin-list .ops-button { min-height:44px; }
+ .ops-app.ops-executive .aftercamp-edition-picker > label { position:static; margin-top:8px; box-shadow:none; }
+}
