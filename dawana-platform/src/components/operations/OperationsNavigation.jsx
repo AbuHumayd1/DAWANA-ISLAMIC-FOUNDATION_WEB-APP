@@ -8,7 +8,7 @@ const groups = [
   ['Camp Management','home',['headcount','houses','classes','timetables','announcements']],
   ['Identity','card',['participant-ids']],
   ['Scoring','activity',['individual-scoring','scoring','scoring-history']],
-  ['Welfare','users',['feedback','feedback-submit','welfare']],
+  ['Welfare','users',['feedback','welfare']],
   ['Finance','card',['payments','finance']],
   ['Reports','file',['reports','reporting-hub']],
   ['Administration','activity',['activity']],
