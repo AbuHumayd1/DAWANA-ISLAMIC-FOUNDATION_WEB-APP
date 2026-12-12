@@ -11,17 +11,17 @@ import './Feedback.css'
 import { useSearchParams } from 'react-router-dom'
 import { participantSessionClosed,subscribeParticipantSessionClosed } from '../services/participantSession'
 
-export default function CamperFeedback() {
+export default function CamperFeedback({ embedded = false, selectedItemId = null } = {}) {
   const [params,setParams]=useSearchParams()
   const [theme] = useState(() => {
     try { return window.localStorage.getItem('dic-camper-appearance') === 'dark' ? 'dark' : 'light' } catch { return 'light' }
   })
   const [state,setState]=useState({data:null,error:''}), [itemId,setItemId]=useState('')
   const channel = ['daily','final','welfare','history'].includes(params.get('channel')) ? params.get('channel') : 'daily'
-  const chooseChannel = next => setParams(previous => { const updated = new URLSearchParams(previous); updated.set('channel',next); return updated })
+  const chooseChannel = next => setParams(previous => { const updated = new URLSearchParams(previous); updated.set('channel',next); if (embedded) updated.set('view','feedback'); return updated })
   const transport = useRef(null)
   useEffect(()=>{const controller=new AbortController();transport.current=controller;let timer;const expire=()=>{controller.abort();setState({data:null,error:'Participant access has closed or expired. Verify again.'});setItemId('')};const unsubscribe=subscribeParticipantSessionClosed(expire);window.addEventListener('participant-session-expired',expire);if(participantSessionClosed()){Promise.resolve().then(expire)}else participantRequest('/feedback/options/',undefined,{signal:controller.signal}).then(data=>{if(controller.signal.aborted)return;setState({data,error:''});timer=setTimeout(expire,Math.max(0,new Date(data.expires_at).getTime()-Date.now()))}).catch(error=>{if(!controller.signal.aborted)setState({data:null,error:error.message})});return()=>{controller.abort();clearTimeout(timer);unsubscribe();window.removeEventListener('participant-session-expired',expire)}},[])
-  useEffect(() => { if (state.data?.items?.length === 1) setItemId(String(state.data.items[0].id)) }, [state.data])
+  useEffect(() => { if (state.data?.items?.length === 1) setItemId(String(state.data.items[0].id)); else if (selectedItemId && state.data?.items?.some(row => String(row.id) === String(selectedItemId))) setItemId(String(selectedItemId)) }, [state.data, selectedItemId])
   const data=state.data, item=data?.items.find(row=>String(row.id)===itemId)
   return <div className="camper-feedback-shell cp-experience" data-theme={theme}><div className="cf-portal-bar"><Link to="/dic/participant?view=explore" className="cf-portal-brand" aria-label="Back to DIC Camper World"><CamperBrand /></Link><Link to="/dic/participant?view=explore" className="cf-portal-explore"><PortalIcon name="explore" /><span>Explore</span></Link></div><div className="camper-feedback cw-feedback-page"><Link className="cf-back-link" to="/dic/participant">← Back to Camper World</Link><FeedbackWelcome channel={channel} /><FeedbackChannelNav channel={channel} onChange={chooseChannel} /><p className="cf-safety-note">For urgent health or safety concerns, contact an available camp official immediately.</p>
     {state.error?<p role="alert">{state.error}</p>:!data?<p role="status">Loading your verified booking…</p>:<>
