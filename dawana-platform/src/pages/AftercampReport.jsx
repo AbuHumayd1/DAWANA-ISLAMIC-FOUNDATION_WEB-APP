@@ -98,7 +98,7 @@ export default function AftercampReport() {
       <button type="button" className="ops-button ops-button-secondary" onClick={()=>setRefresh(n=>n+1)}>↻ Refresh report</button>
     </div>
     <div className="aftercamp-controls">
-      <p>{metadata.data?.editions?.find(row=>String(row.id)===edition)?.name || "No active camp edition"}</p><details><summary>Historical editions</summary><label>Camp edition<select value={edition} onChange={e=>setParams({edition:e.target.value})}><option value="">Choose an edition</option>{metadata.data?.editions?.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label></details>
+      <p>{metadata.data?.editions?.find(row=>String(row.id)===edition)?.name || "No active camp edition"}</p><details className="aftercamp-edition-picker"><summary>Historical editions</summary><label>Camp edition<select value={edition} onChange={e=>setParams({edition:e.target.value})}><option value="">Choose an edition</option>{metadata.data?.editions?.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label></details>
       {data&&<div className="aftercamp-export-actions">
         <a className="ops-button ops-button-primary" href={getAftercampReportUrl(edition,'docx')}>Download consolidated Word report</a>
         <a className="ops-button ops-button-secondary" href={getAftercampReportUrl(edition,'print')} target="_blank" rel="noopener noreferrer">Print or save as PDF</a>
@@ -113,7 +113,7 @@ export default function AftercampReport() {
         <span className="aftercamp-eyebrow">{data.report_status}</span>
         <h2>{data.edition.name}</h2>
         <p>Measured at {new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Lagos'}).format(new Date(data.generated_at))} WAT. This report does not invent unrecorded outcomes.</p>
-        <div className="aftercamp-coverage"><strong>{data.covered_count} / {data.total_sections}</strong><span>Reporting domains with recorded measures available to your account</span></div>
+        <div className="aftercamp-coverage"><strong>{data.covered_count} / {data.total_sections}</strong><span>Report sections with recorded measures available to your account</span></div>
       </section>
       <section className="aftercamp-section aftercamp-executive">
         <span className="aftercamp-eyebrow">EXECUTIVE OVERVIEW</span>
