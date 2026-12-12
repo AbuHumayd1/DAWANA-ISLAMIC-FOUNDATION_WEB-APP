@@ -40,7 +40,7 @@ class CamperFeedbackOptionsView(PortalView):
         items = RegistrationOrderItem.objects.filter(order_id__in=[row.pk for row in orders]).select_related('participant','order__edition')
         return Response(dict(**spec(),today=str(camp_today()),expires_at=grant.expires_at.isoformat(),items=[dict(id=row.pk,name=row.participant.full_name,edition=row.order.edition_id,
             questions={kind:participant_questionnaire(kind, tutor=row.order.registration_basis=='tutor') for kind in ('daily','final')},
-            edition_name=row.order.edition.name,start=str(row.order.edition.camp_start_date),end=str(row.order.edition.camp_end_date)) for row in items]))
+            registration_basis=row.order.registration_basis,edition_name=row.order.edition.name,start=str(row.order.edition.camp_start_date),end=str(row.order.edition.camp_end_date)) for row in items]))
 
 
 class CamperFeedbackSubmitView(PortalView):
