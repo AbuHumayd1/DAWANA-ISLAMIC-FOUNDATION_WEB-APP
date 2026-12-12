@@ -1,4 +1,4 @@
-"""Additional arrivals; no payment, account, ID or allocation writes."""
+"""Name-only additional arrivals; no payment, account, ID or allocation writes."""
 import unicodedata
 from django.db import transaction, connection
 from django.utils import timezone
@@ -26,18 +26,6 @@ def normalize_name(value):
         raise ValidationError('Enter a valid full name of up to 200 characters.')
     return name,name.casefold()
 
-DEMOGRAPHIC_FIELDS = ('gender', 'age_group', 'attendee_category')
-
-def demographic_values(data, row=None):
-    values = {}
-    for field in DEMOGRAPHIC_FIELDS:
-        value = data.get(field, getattr(row, field, 'unknown'))
-        allowed = {key for key, _ in AdditionalCampAttendee._meta.get_field(field).choices}
-        if not isinstance(value, str) or value not in allowed:
-            raise ValidationError({field: 'Choose a valid option.'})
-        values[field] = value
-    return values
-
 class HeadcountView(OperationsBaseView):
     def scope(self,request):
         if not request.user.has_perm('dic.can_check_in_dic_participants'):
@@ -55,8 +43,7 @@ class HeadcountView(OperationsBaseView):
         edition = self.scope(request)
         rows = AdditionalCampAttendee.objects.filter(edition=edition,voided_at__isnull=True).order_by('name','pk')
         checked = registered_arrivals(edition)
-        attendees = list(rows.values('id','name','recorded_at',*DEMOGRAPHIC_FIELDS))
-        return Response(dict(edition=dict(id=edition.pk,name=edition.name),registered=checked,additional=len(attendees),total=checked+len(attendees),attendees=attendees))
+        return Response(dict(edition=dict(id=edition.pk,name=edition.name),registered=checked,additional=rows.count(),total=checked+rows.count(),attendees=list(rows.values('id','name','recorded_at'))))
 
     @transaction.atomic
     def post(self,request):
@@ -73,13 +60,11 @@ class HeadcountView(OperationsBaseView):
             if not row:
                 raise NotFound('Attendee not found.')
         previous = row.name if row else None
-        previous_demographics = {field: getattr(row, field) for field in DEMOGRAPHIC_FIELDS} if row else None
         if action == 'void':
             row.voided_at = timezone.now()
             row.save(update_fields=['voided_at'])
         else:
             name,key = normalize_name(request.data.get('name'))
-            demographics = demographic_values(request.data, row)
             duplicates = AdditionalCampAttendee.objects.filter(edition=edition,name_key=key,voided_at__isnull=True)
             if row: duplicates = duplicates.exclude(pk=row.pk)
             if duplicates.exists():
@@ -89,10 +74,8 @@ class HeadcountView(OperationsBaseView):
                 raise ValidationError('A registered camper with this name is already checked in. Review before recording an additional attendee.')
             if row:
                 row.name,row.name_key=name,key
-                for field, value in demographics.items():
-                    setattr(row, field, value)
-                row.save(update_fields=['name','name_key',*DEMOGRAPHIC_FIELDS])
+                row.save(update_fields=['name','name_key'])
             else:
-                row=AdditionalCampAttendee.objects.create(edition=edition,name=name,name_key=key,recorded_by=request.user,**demographics)
-        DICAdminAuditEvent.objects.create(actor=request.user,action='additional_attendee_'+action,target_type='AdditionalCampAttendee',target_id=str(row.pk),details=dict(edition=edition.pk,previous_name=previous,name=row.name,previous_demographics=previous_demographics,demographics={field: getattr(row, field) for field in DEMOGRAPHIC_FIELDS}))
-        return Response(dict(id=row.pk,name=row.name,**{field: getattr(row, field) for field in DEMOGRAPHIC_FIELDS}),status=201 if action=='add' else 200)
+                row=AdditionalCampAttendee.objects.create(edition=edition,name=name,name_key=key,recorded_by=request.user)
+        DICAdminAuditEvent.objects.create(actor=request.user,action='additional_attendee_'+action,target_type='AdditionalCampAttendee',target_id=str(row.pk),details=dict(edition=edition.pk,previous_name=previous,name=row.name))
+        return Response(dict(id=row.pk,name=row.name),status=201 if action=='add' else 200)
