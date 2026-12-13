@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { participantRequest } from './participantApi'
-import { getOperationsData } from './operationsApi'
-import { participantSessionClosed, subscribeParticipantSessionClosed } from './participantSession'
+import { participantRequest } from './participantApi.js'
+import { getOperationsData } from './operationsApi.js'
+import { participantSessionClosed, subscribeParticipantSessionClosed } from './participantSession.js'
 
 const seen = new Map()
 const eventName = 'dic-welfare-notifications-changed'
