@@ -182,11 +182,22 @@ class FeedbackIntegrationTests(TestCase):
                 urgency='urgent',preferred_contact='in_person',request_id=str(uuid4())),registrant=guardian,participant=child)
             self.assertTrue(created);reports.append(report)
         WelfareEvent.objects.create(report=reports[0],actor=self.staff,kind='updated',note='CONFIDENTIAL-OFFICER-NOTE')
+        update = dict(status='review', assigned_to=None, note='', camper_response='SYNTHETIC public reply', version=1, request_id=str(uuid4()))
+        _, changed = update_welfare(self.edition,reports[0].pk,self.staff,update)
+        self.assertTrue(changed)
+        _, changed = update_welfare(self.edition,reports[0].pk,self.staff,update)
+        self.assertFalse(changed)
+        with self.assertRaises(ValidationError):
+            update_welfare(self.edition,reports[0].pk,self.staff,{**update,'camper_response':'Different reply'})
+        update_welfare(self.edition,reports[1].pk,self.staff,{**update,'request_id':str(uuid4()),'camper_response':'OTHER-CHILD-REPLY'})
         item=NS(order=NS(edition=self.edition,primary_registrant=guardian),participant=children[0])
         with patch('dic.feedback_api.authorized_grant'),patch('dic.feedback_api.portal_item',return_value=item):
             response=CamperWelfareSubmitView.as_view()(APIRequestFactory().get('/?item_id=1'))
         self.assertEqual([row['id'] for row in response.data['results']],[str(reports[0].pk)])
         self.assertNotIn('CONFIDENTIAL-OFFICER-NOTE',str(response.data))
+        self.assertNotIn('OTHER-CHILD-REPLY',str(response.data))
+        self.assertEqual([reply['message'] for reply in response.data['results'][0]['responses']],['SYNTHETIC public reply'])
+        self.assertEqual(response.data['results'][0]['status'],'review')
         with self.assertRaises(ValidationError):
             create_welfare(self.edition,dict(category='health',description='SYNTHETIC',request_id=str(uuid4())),registrant=guardian)
 
