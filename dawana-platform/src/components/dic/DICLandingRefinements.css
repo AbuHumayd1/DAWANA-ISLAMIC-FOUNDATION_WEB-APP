@@ -255,3 +255,5 @@
  .dic-page .media-glide-controls .media-glide-motion{font-size:.68rem}
  .dic-page .media-glide-controls button:not(.media-glide-motion){width:34px;height:34px;font-size:1rem}
 }
+
+.dic-venue-feature{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;margin:20px 0;padding:20px;border-radius:16px;background:#103e30;color:#fffdf5;border:1px solid #b79b58}.dic-venue-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #b79b58;border-radius:12px;color:#e4d1a0}.dic-venue-icon svg{width:23px;height:23px}.dic-venue-feature h3{font-size:1.05rem;line-height:1.4;color:#fffdf5;margin:6px 0 14px}.dic-venue-feature div>span{font-size:.67rem;letter-spacing:.12em;color:#e4d1a0}.dic-venue-feature a{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#e4d1a0;color:#103e30;border-radius:10px;padding:12px 16px;min-height:44px;text-decoration:none;font-weight:700}.dic-venue-feature a:focus-visible{outline:3px solid white;outline-offset:3px}
