@@ -171,7 +171,7 @@ class FeedbackIntegrationTests(TestCase):
 
     def test_identified_complaints_keep_affected_children_and_private_notes_separate(self):
         from .models import PrimaryRegistrant, Participant
-        from .feedback_api import CamperWelfareSubmitView
+        from .feedback_api import CamperWelfareSubmitView, CamperWelfareNotificationsView, WelfareNotificationsView
         guardian=PrimaryRegistrant.objects.create(full_name='SYNTHETIC guardian',email='guardian@example.test')
         children=[Participant.objects.create(full_name='SYNTHETIC child '+str(index),
             address='SYNTHETIC',phone='',email='',date_of_birth=timezone.localdate()-timedelta(days=3650),
@@ -193,11 +193,16 @@ class FeedbackIntegrationTests(TestCase):
         item=NS(order=NS(edition=self.edition,primary_registrant=guardian),participant=children[0])
         with patch('dic.feedback_api.authorized_grant'),patch('dic.feedback_api.portal_item',return_value=item):
             response=CamperWelfareSubmitView.as_view()(APIRequestFactory().get('/?item_id=1'))
+            badge=CamperWelfareNotificationsView.as_view()(APIRequestFactory().get('/?item_id=1'))
         self.assertEqual([row['id'] for row in response.data['results']],[str(reports[0].pk)])
         self.assertNotIn('CONFIDENTIAL-OFFICER-NOTE',str(response.data))
         self.assertNotIn('OTHER-CHILD-REPLY',str(response.data))
         self.assertEqual([reply['message'] for reply in response.data['results'][0]['responses']],['SYNTHETIC public reply'])
         self.assertEqual(response.data['results'][0]['status'],'review')
+        self.assertEqual(badge.data, {'reply_ids':[response.data['results'][0]['responses'][0]['id']]})
+        request=APIRequestFactory().get(f'/?edition={self.edition.pk}')
+        force_authenticate(request,user=self.staff)
+        self.assertEqual(WelfareNotificationsView.as_view()(request).data,{'new_count':0})
         with self.assertRaises(ValidationError):
             create_welfare(self.edition,dict(category='health',description='SYNTHETIC',request_id=str(uuid4())),registrant=guardian)
 
