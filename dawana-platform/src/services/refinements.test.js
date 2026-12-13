@@ -92,6 +92,6 @@ test('Participant sign-in refinement retains credential flow and recovery action
   assert.match(portal,/onLogin=\{passwordLogin\}/)
   assert.match(portal,/onRecover=\{recoverAccount\}/)
   assert.match(portal,/onVerify=\{\(\) =>/)
-  assert.match(css,/\.cp-route \.cp-auth \.participant-access-panel \{[^}]*box-shadow:/)
+  assert.match(css,/\.cp-route \.cp-auth \.participant-access-panel\s*\{[^}]*box-shadow:/)
   assert.match(css,/\.cp-route \.cp-auth \.participant-access-panel :is\(input:not\(\[type=checkbox\]\),select\)/)
 })
