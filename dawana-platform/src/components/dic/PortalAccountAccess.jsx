@@ -21,7 +21,7 @@ export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, 
     <fieldset disabled={!enabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
       <label className="cp-remember-device"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Keep me signed in</label>
       <button className="button" type="submit">{busy ? 'Signing in…' : 'Sign In'}</button></fieldset>
-  </form>{!enabled && <p role="status">Password accounts await approved setup. Contact authorized DIC staff if secure booking verification is unavailable.</p>}
+  </form>{!enabled && <p role="status">Password sign-in is currently unavailable. Please try again or use booking verification.</p>}
     <button type="button" className="cp-text-button cp-recovery-link" onClick={() => setRecoveryOpen(true)}>Forgot your sign-in details?</button>
   </div>
 }
