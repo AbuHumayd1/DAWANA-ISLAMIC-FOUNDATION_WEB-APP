@@ -57,7 +57,7 @@ class PrintingTests(PortalFixtures, TestCase):
         for count, pages in [(1, 1), (4, 1), (30, 8), (240, 60)]:
             contexts = []
             for index in range(count):
-                enrollment = SimpleNamespace(edition=self.edition, participant=self.enrollment.participant,
+                enrollment = SimpleNamespace(edition=self.edition, participant=SimpleNamespace(full_name=f'Synthetic Camper {index:04d}'),
                     participant_number=f'TEST-{index:04d}')
                 contexts.append({**context, 'enrollment': enrollment})
             with patch('dic.portrait_pdf.house_details', return_value=('Housing assignment pending', None)):
@@ -66,7 +66,8 @@ class PrintingTests(PortalFixtures, TestCase):
             self.assertEqual(len(reader.pages), pages)
             text = '\n'.join(page.extract_text() for page in reader.pages)
             for index in range(count):
-                self.assertEqual(text.count(f'TEST-{index:04d}'), 1)
+                self.assertEqual(text.count(f'Synthetic Camper {index:04d}'), 1)
+                self.assertNotIn(f'TEST-{index:04d}', text)
             for page_index, page in enumerate(reader.pages):
                 self.assertAlmostEqual(float(page.mediabox.width), A4[0], places=3)
                 self.assertAlmostEqual(float(page.mediabox.height), A4[1], places=3)
@@ -294,7 +295,7 @@ class PrintingTests(PortalFixtures, TestCase):
         import cv2
         import fitz
         import numpy as np
-        from .premium_hybrid_badge import QR
+        from .executive_id_badge import QR
         width, height, gap = geometry()
         qr_x, qr_top, qr_size = QR
         # Scan the QR as printed, including its existing four-module quiet zone.
