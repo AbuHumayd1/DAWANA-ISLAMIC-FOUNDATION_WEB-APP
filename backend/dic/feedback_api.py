@@ -62,7 +62,7 @@ class CamperWelfareSubmitView(PortalView):
         # Explicit allowlist: only deliberately published replies, never notes, actor or internal changes.
         return Response({'results':[dict(id=str(row.pk),category=row.category,description=row.description,
             urgency=row.urgency,status=row.status,status_label=STATUSES[row.status],
-            time=row.created_at.isoformat(), responses=[dict(message=event.changes['camper_response'], time=event.created_at.isoformat())
+            time=row.created_at.isoformat(), responses=[dict(id=str(event.pk), message=event.changes['camper_response'], time=event.created_at.isoformat())
                 for event in sorted(row.events.all(), key=lambda event: (event.created_at, event.pk))
                 if event.kind == 'updated' and isinstance(event.changes.get('camper_response'), str) and event.changes['camper_response']]) for row in rows]})
 
@@ -76,6 +76,27 @@ class CamperWelfareSubmitView(PortalView):
             _,created = create_welfare(item.order.edition,request.data,registrant=item.order.primary_registrant,
                 participant=item.participant)
         return Response(dict(accepted=True,duplicate=not created),status=201 if created else 200)
+
+
+class CamperWelfareNotificationsView(PortalView):
+    def get(self, request):
+        authorized_grant(request)
+        require_feedback_storage()
+        item = portal_item(request, item_id(request.query_params))
+        events = WelfareEvent.objects.filter(report__edition=item.order.edition,
+            report__reporter_registrant=item.order.primary_registrant,
+            report__affected_participant=item.participant, kind='updated').values_list('pk', 'changes')
+        return Response({'reply_ids': [str(pk) for pk, changes in events
+            if isinstance(changes.get('camper_response'), str) and changes['camper_response']]})
+
+
+class WelfareNotificationsView(OperationsBaseView):
+    def get(self, request):
+        require_feedback_staff(request.user, 'can_view_dic_welfare')
+        require_feedback_storage()
+        edition = _edition_from_request(request)
+        count = WelfareReport.objects.filter(edition=edition, status='new').count() if edition else 0
+        return Response({'new_count': count})
 
 
 class FeedbackFormOptionsView(OperationsBaseView):
