@@ -141,7 +141,7 @@ test('portal ID links remain scoped read-only downloads for validated formats', 
   assert.throws(() => participantCardPath('../other', 'pvc'))
   assert.throws(() => participantCardPath(id, 'bulk'))
   const source = fs.readFileSync(new URL('../pages/ParticipantPortal.jsx', import.meta.url), 'utf8')
-  const open = source.slice(source.indexOf('const openID ='), source.indexOf('if (checking)'))
+  const open = source.slice(source.indexOf('const openID ='), source.indexOf('const retryAccess ='))
   assert.doesNotMatch(open, /registration_item_id|id_command/)
   assert.match(open, /participant\.issue\?\.status !== 'current'/)
 })
