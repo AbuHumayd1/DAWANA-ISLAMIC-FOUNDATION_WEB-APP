@@ -30,6 +30,7 @@ export default function CamperScores({ item, children, destination }) {
   const page = pagination.destination === destination ? pagination.page : 1
   const setPage = next => setPagination({ destination, page: next })
   const path = camperScoringPath(item, page)
+  const shouldLoad = !children || ['home','arena','houses','points'].includes(destination)
   const previous = useRef(null)
   useEffect(() => {
     if (!['home','arena','houses','points'].includes(destination)) return
@@ -37,6 +38,7 @@ export default function CamperScores({ item, children, destination }) {
     return () => window.clearInterval(timer)
   }, [destination])
   useEffect(() => {
+    if (!shouldLoad) return undefined
     const controller = new AbortController()
     participantRequest(path, undefined, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) {
@@ -51,7 +53,7 @@ export default function CamperScores({ item, children, destination }) {
       if (!controller.signal.aborted) setState({ path, refresh, error: error.message })
     })
     return () => controller.abort()
-  }, [path, refresh])
+  }, [path, refresh, shouldLoad])
   if (children) return children({ data: state?.path === path ? state.data : null, error: state?.path === path ? state.error : '', onPage: setPage, onRefresh: () => setRefresh(value => value + 1) })
   if (state?.path !== path || state?.refresh !== refresh) return <section className="camper-score-section" aria-busy="true"><h2>Camp points</h2><p role="status">Loading your verified points…</p></section>
   if (state.error) return <section className="camper-score-section"><h2>Camp points</h2><p className="participant-error" role="alert">{state.error}</p><button type="button" className="button" onClick={() => setRefresh(value => value + 1)}>Retry points</button></section>
