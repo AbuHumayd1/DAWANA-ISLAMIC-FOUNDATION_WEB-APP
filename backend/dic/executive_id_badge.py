@@ -1,5 +1,6 @@
 """Photo-free executive DIC badge. Existing callers establish all authority."""
 import io
+import re
 from .portrait_pdf import geometry, mm, A4, require_pdf_dependencies, image_data
 from .premium_badge_concepts import BadgePainter, register_fonts
 from .identity_branding import official_logo_data
@@ -47,6 +48,9 @@ def render_executive_pdf(cards):
         p.text('CAMP CLASS',6,66,34,3,size=7,minimum=7,align=0)
         p.text(card.get('class_name') or 'Awaiting assignment',6,69.5,35,9,size=11,minimum=7,font='PremiumBold',align=0)
         p.box(44.8,66,.35,11,GOLD)
+        accent = card.get('house_colour')
+        if card.get('house_assigned') and isinstance(accent, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', accent):
+            p.box(48,65,36,.7,accent,radius=.2)
         p.text('HOUSE',48,66,36,3,size=7,minimum=7,align=0)
         p.text(card['house'],48,69.5,36,9,size=11,minimum=7,font='PremiumBold',align=0)
         x,t,size = QR
