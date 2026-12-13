@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from django.test import SimpleTestCase, override_settings
 from .portrait_pdf import geometry, render_pdf, mm
+from .executive_id_badge import GREEN
 
 
 class PortraitDesignTests(SimpleTestCase):
@@ -26,6 +27,6 @@ class PortraitDesignTests(SimpleTestCase):
             for slot, rect in enumerate(rectangles):
                 self.assertAlmostEqual(rect.x0/mm, 12+slot%2*96, places=3)
                 self.assertAlmostEqual(rect.y0/mm, 15.5+slot//2*136, places=3)
-                for x, y in [(1.5, 65), (88.5, 65), (1.5, 115), (88.5, 115)]:
-                    pixels = page.get_pixmap(clip=fitz.Rect(rect.x0+x*mm, rect.y0+y*mm, rect.x0+(x+.5)*mm, rect.y0+(y+.5)*mm))
-                    self.assertTrue(all(abs(a-b)<=2 for a,b in zip(pixels.samples[:3], (23,74,52))))
+                for x, y in [(.2, 65), (89.2, 65), (.2, 115), (89.2, 115)]:
+                    pixels = page.get_pixmap(matrix=fitz.Matrix(6,6),clip=fitz.Rect(rect.x0+x*mm, rect.y0+y*mm, rect.x0+(x+.5)*mm, rect.y0+(y+.5)*mm))
+                    self.assertTrue(all(abs(a-b)<=2 for a,b in zip(pixels.samples[:3], bytes.fromhex(GREEN[1:]))))
