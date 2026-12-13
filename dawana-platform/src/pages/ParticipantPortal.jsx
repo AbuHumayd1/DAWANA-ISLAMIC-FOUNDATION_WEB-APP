@@ -8,6 +8,7 @@ import './ParticipantPortal.css'
 import '../components/dic/CamperExperience.css'
 import DigitalIDPresentation from '../components/dic/DigitalIDPresentation'
 import { useCamperReplyCount } from '../services/welfareNotifications'
+import CamperInstall from '../components/dic/CamperInstall'
 import CamperFeedback from './CamperFeedback'
 import CamperExperience from '../components/dic/CamperExperience'
 import CamperBrand from '../components/dic/CamperBrand'
@@ -39,6 +40,14 @@ export function ParticipantAuthStatus({ retryUntil, now, error, phase, channels,
 
 export default function ParticipantPortal() {
   const location = useLocation()
+  useEffect(() => {
+    const manifest = document.createElement('link'); manifest.rel='manifest'; manifest.href='/dic-camper.webmanifest'; document.head.append(manifest)
+    const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='DIC Camper'
+    const theme = document.createElement('meta'); theme.name='theme-color'; theme.content='#103e30'; document.head.append(theme)
+    const standalone = document.createElement('meta'); standalone.name='apple-mobile-web-app-capable'; standalone.content='yes'; document.head.append(standalone)
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/dic-camper-sw.js',{scope:'/dic/'}).catch(()=>{})
+    return () => {manifest.remove();theme.remove();standalone.remove();if(title)title.content=previous}
+  }, [])
   const [oauthReturned] = useState(() => oauthReturn(location.hash))
   const [returnCamper] = useState(() => new URLSearchParams(location.search).get('camper'))
   const [profile, setProfile] = useState(null)
@@ -282,7 +291,7 @@ export default function ParticipantPortal() {
     {!profile && <div className="participant-page-heading"><Link to="/dic" className="cp-auth-brand"><CamperBrand /></Link><p className="cp-auth-help"><Link className="cp-back-link" to="/">Back to main website</Link></p><div className="cp-auth-title"><span className="cp-auth-kicker">YOUR CAMPER WORLD</span><h1>Welcome back</h1><p>Sign in to your DIC 2026 Camper Portal</p></div></div>}
     {!profile && (loginOpen || challenge || Boolean(error) || retryUntil > 0) && <ParticipantAuthStatus retryUntil={retryUntil} now={now} error={error} phase={deliveryPhase} channels={channels} deliveryError={deliveryError} onRetry={retryAccess} />}{profile && error && <p className="participant-error" role="alert">{error}</p>}{notice && !retryUntil && <div className="cp-auth-toast" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>}
     {!profile && logoutFailed && <button className="button" disabled={loggingOut} onClick={logout}>{loggingOut?'Signing out…':'Retry server sign-out'}</button>}
-    {!profile ? <div className="participant-access-panel"><div className="cp-auth-panel-header"><span className="cp-auth-eyebrow">SECURE CAMPER ACCESS</span><h2>Participant sign in</h2><p>Use your username or email and password to continue.</p></div>{challenge && <><h2>Check your inbox</h2><p>Enter the six-digit code sent through {channels.find(c => c.value === channel)?.label || 'your selected channel'} if your booking details match.</p></>}
+    {!profile ? <div className="participant-access-panel"><div className="cp-auth-panel-header"><span className="cp-auth-eyebrow">SECURE CAMPER ACCESS</span><h2>Participant sign in</h2><p>Use your username or email and password to continue.</p></div><CamperInstall />{challenge && <><h2>Check your inbox</h2><p>Enter the six-digit code sent through {channels.find(c => c.value === channel)?.label || 'your selected channel'} if your booking details match.</p></>}
       {!challenge && <PortalCredentialLogin capabilities={capabilities} recoveryAvailable={deliveryPhase === 'ready' && channels.some(c => c.available)} recoveryLoading={loginOpen && deliveryPhase === 'loading'} onCheckRecovery={!loginOpen && deliveryPhase === 'loading' ? () => recoverAccount('reset') : undefined} busy={busy || loggingOut || now < retryUntil} onLogin={passwordLogin} onRecover={recoverAccount} onTransition={transitionCredentials} />}
       <PortalLoginChoices showGoogle={false} open={loginOpen || Boolean(challenge)} onVerify={() => { if (challenge) { setChallenge(null); setCode(''); setNotice(''); setLoginOpen(false) } else setLoginOpen(value => !value) }} />
       {(loginOpen || challenge) && <form id="cp-booking-verification" onSubmit={challenge ? verify : requestCode}>
