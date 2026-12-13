@@ -50,7 +50,7 @@ export default function ParticipantPortal() {
   useEffect(() => {
     const manifest = document.createElement('link'); manifest.rel='manifest'; manifest.href='/dic-camper.webmanifest'; document.head.append(manifest)
     const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='Camper World'
-    const icons = Array.from(document.querySelectorAll('link[rel="apple-touch-icon"]')); const originals = icons.map(icon=>icon.getAttribute('href')); icons.forEach(icon=>icon.href='/dic-camper-apple.svg'); const touch=document.createElement('link'); touch.rel='apple-touch-icon'; touch.href='/dic-camper-apple.svg'; document.head.append(touch)
+    const icons = Array.from(document.querySelectorAll('link[rel="apple-touch-icon"]')); const originals = icons.map(icon=>icon.getAttribute('href')); icons.forEach(icon=>icon.href='/dic-camper-180.png'); const touch=document.createElement('link'); touch.rel='apple-touch-icon'; touch.href='/dic-camper-180.png'; document.head.append(touch)
     const theme = document.createElement('meta'); theme.name='theme-color'; theme.content='#103e30'; document.head.append(theme)
     const standalone = document.createElement('meta'); standalone.name='apple-mobile-web-app-capable'; standalone.content='yes'; document.head.append(standalone)
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/dic-camper-sw.js',{scope:'/dic/'}).catch(()=>{})
