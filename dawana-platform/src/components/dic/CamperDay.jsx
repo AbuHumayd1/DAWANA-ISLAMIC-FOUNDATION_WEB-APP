@@ -3,7 +3,7 @@ import { participantRequest } from '../../services/participantApi'
 import { timetablePath } from '../../services/timetables'
 export function useCamperDay(item){
  const [state,setState]=useState({item:null,data:null,error:''}),[tick,setTick]=useState(0)
- useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setTick(v=>v+1)},30000);return()=>clearInterval(timer)},[])
+ useEffect(()=>{if(!item)return;const timer=setInterval(()=>{if(!document.hidden)setTick(v=>v+1)},30000);return()=>clearInterval(timer)},[item])
  useEffect(()=>{if(!item)return;const controller=new AbortController();Promise.all(['activities','food'].map(type=>participantRequest(timetablePath(item,type),undefined,{signal:controller.signal})))
  .then(data=>{if(!controller.signal.aborted)setState({item,data,error:''})}).catch(error=>{if(!controller.signal.aborted)setState(old=>({item,data:old.item===item?old.data:null,error:error.message}))});return()=>controller.abort()},[item,tick])
  return {state,retry:()=>setTick(v=>v+1)}
