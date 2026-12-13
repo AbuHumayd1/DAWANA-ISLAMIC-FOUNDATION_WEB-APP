@@ -1,0 +1,25 @@
+{
+  "id": "/dic/participant",
+  "name": "DIC Camper Portal",
+  "short_name": "DIC Camper",
+  "description": "Darul Islam Camp participant portal",
+  "start_url": "/dic/participant",
+  "scope": "/dic/",
+  "display": "standalone",
+  "background_color": "#103e30",
+  "theme_color": "#103e30",
+  "icons": [
+    {
+      "src": "/dic-camper-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/dic-camper-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
