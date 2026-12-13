@@ -15,7 +15,7 @@ export function CamperProfile({ participant: p, order, ID, Icon, onOpenID, busy 
   </>
 }
 
-export function CamperExplore({ participant, camp, onNavigate, Icon }) {
+export function CamperExplore({ participant, camp, onNavigate, Icon, replyCount = 0 }) {
   const venue = campVenue(camp)
   return <>
     <section className="cw-explore-banner"><div><span className="cp-kicker">EXPLORE · DIC 2026</span><h1>Your camp,<br />your discoveries.</h1><p>Find activities, important updates and support in one place.</p></div><Icon name="explore" /></section>
@@ -24,7 +24,7 @@ export function CamperExplore({ participant, camp, onNavigate, Icon }) {
       <button className="cw-discover-card cp-tone-yellow" onClick={() => onNavigate('announcements')}><Icon name="feedback" /><span className="cp-kicker">Stay connected</span><h2>Camp announcements</h2><p>The latest from your camp.</p></button>
       <button className="cw-discover-card cp-tone-mint" onClick={() => onNavigate('day')}><Icon name="day" /><span className="cp-kicker">Make the most of it</span><h2>My programme</h2><p>Activities and shared meals.</p></button>
     </div>
-    <section className="cw-care-links"><div className="cp-card-title"><h2>Feedback & care</h2><Icon name="feedback" /></div><div>{[['daily','Daily feedback'],['welfare','Submit a complaint'],['history','Complaint status'],['final','Final camp evaluation']].map(([channel,label]) => <Link key={channel} to={`/dic/participant?view=feedback&channel=${channel}`}>{label}</Link>)}</div></section>
+    <section className="cw-care-links"><div className="cp-card-title"><h2>Feedback & care</h2><Icon name="feedback" /></div><div>{[['daily','Daily feedback'],['welfare','Submit a complaint'],['history','Complaint status'],['final','Final camp evaluation']].map(([channel,label]) => <Link key={channel} to={`/dic/participant?view=feedback&channel=${channel}`}>{label}{channel === 'history' && replyCount > 0 && <span className="dic-unread-count" aria-label={`${replyCount} unread responses`}>{replyCount > 99 ? '99+' : replyCount}</span>}</Link>)}</div></section>
     <section className="cw-camp-note"><Icon name="camp" /><div><h2>Good to know</h2>{camp ? <><p>{campDate(camp.camp_start_date)} – {campDate(camp.camp_end_date)}</p><p>{venue.label || 'Venue to be announced'}</p>{venue.directions && <p><a href={venue.directions} target="_blank" rel="noopener noreferrer">Get directions on Google Maps ↗</a></p>}</> : <p>Edition dates and venue are available on the official camp page when configured.</p>}</div></section>
   </>
 }
