@@ -84,8 +84,10 @@ class IdentityCardTests(PortalFixtures, TestCase):
     def test_real_card_generation_without_photo_and_with_pending_housing(self):
         self.issue()
         response = self.client.get(self.card_url)
-        self.assertContains(response, self.enrollment.participant_number)
-        self.assertContains(response, 'Photograph not supplied')
+        self.assertContains(response, self.enrollment.participant.full_name)
+        self.assertNotContains(response, self.enrollment.participant_number)
+        self.assertNotContains(response, 'Photograph not supplied')
+        self.assertContains(response, 'Camp class')
         self.assertContains(response, 'Housing assignment pending')
         self.assertContains(response, 'data:image/svg+xml;base64,')
         self.assertContains(response, 'DAWANA ISLAMIC FOUNDATION')
@@ -103,7 +105,7 @@ class IdentityCardTests(PortalFixtures, TestCase):
             Image.new('RGB', (20, 20), color='green').save(image, format='JPEG')
             self.enrollment.portrait.save('synthetic-test.jpg', SimpleUploadedFile('synthetic-test.jpg', image.getvalue(), content_type='image/jpeg'))
             response = self.client.get(self.card_url)
-            self.assertContains(response, 'data:image/jpeg;base64,')
+            self.assertNotContains(response, 'alt="Participant photograph"')
             self.save_print_fixture(response, 'adult-with-synthetic-test-photo.html')
             self.assertEqual(self.client.get(reverse('admin:dic_campenrollment_change', args=[self.enrollment.pk])).status_code, 200)
 
@@ -200,7 +202,7 @@ class IdentityCardTests(PortalFixtures, TestCase):
         guardian_record = ensure_enrollment(other_item.pk)
         self.assertNotEqual(self.enrollment.participant_number, guardian_record.participant_number)
         self.issue()
-        self.assertContains(self.client.get(self.card_url), self.enrollment.participant_number)
+        self.assertContains(self.client.get(self.card_url), self.enrollment.participant.full_name)
         self.assertContains(self.client.get(reverse('admin:dic_campenrollment_changelist')), guardian.full_name)
 
     def test_permission_enforcement_for_manage_and_directory(self):
@@ -231,8 +233,10 @@ class IdentityCardTests(PortalFixtures, TestCase):
         other = ensure_enrollment(self.paid_order.items.exclude(pk=self.item.pk).first().pk)
         response = self.client.post(reverse('admin:dic_campenrollment_changelist'), {
             'action': 'issue_and_print', '_selected_action': [str(self.enrollment.pk), str(other.pk)], 'index': '0'})
-        self.assertContains(response, self.enrollment.participant_number)
-        self.assertContains(response, other.participant_number)
+        self.assertContains(response, self.enrollment.participant.full_name)
+        self.assertNotContains(response, self.enrollment.participant_number)
+        self.assertContains(response, other.participant.full_name)
+        self.assertNotContains(response, other.participant_number)
         self.assertEqual(DigitalIDIssue.objects.filter(revoked_at__isnull=True).count(), 2)
 
     def test_verification_csrf_and_rate_limit(self):
@@ -446,7 +450,8 @@ class IdentityCardTests(PortalFixtures, TestCase):
         browser, _ = self.login()
         response = browser.get(self.portal_card_url() + '?download=1')
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, self.enrollment.participant_number)
+        self.assertContains(response, self.enrollment.participant.full_name)
+        self.assertNotContains(response, self.enrollment.participant_number)
         self.assertContains(response, 'My Digital ID')
         self.assertNotContains(response, '/admin/dic/')
         self.assertNotContains(response, 'Issue / replace / revoke')
@@ -535,7 +540,7 @@ class IdentityCardTests(PortalFixtures, TestCase):
         review_guardian(relation.pk, self.id_manager, 'approved', 'Synthetic approval.')
         self.issue()
         browser, _ = self.portal_client()
-        self.assertContains(browser.get(self.portal_card_url() + '?format=a6'), self.enrollment.participant_number)
+        self.assertContains(browser.get(self.portal_card_url() + '?format=a6'), self.enrollment.participant.full_name)
         review_guardian(relation.pk, self.id_manager, 'revoked', 'Synthetic withdrawal.')
         self.assertEqual(browser.get(self.portal_card_url()).status_code, 200)
 

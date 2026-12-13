@@ -62,7 +62,7 @@ from .studio_editorial_api import (EditorialCollectionsView, EditorialCollection
 from .checkin_api import CampCheckInView
 from .scoring_api import HouseScoringView, HouseScoreReversalView
 from .activity_scoring_api import ActivityScoringView, CamperScoringView
-from .feedback_api import (CamperFeedbackOptionsView,CamperFeedbackSubmitView,CamperWelfareSubmitView,
+from .feedback_api import (CamperFeedbackOptionsView,CamperFeedbackSubmitView,CamperWelfareSubmitView, CamperWelfareNotificationsView, WelfareNotificationsView,
     FeedbackFormOptionsView,IdentifiedFeedbackSubmitView,FeedbackSummaryView,WelfareReportsView,WelfareReportDetailView)
 
 from .participant_api import (
@@ -110,10 +110,12 @@ urlpatterns = [
     path('operations/scoring/activities/', ActivityScoringView.as_view(), name='operations-activity-scoring'),
     path('participant/feedback/options/',CamperFeedbackOptionsView.as_view(),name='camper-feedback-options'),
     path('participant/feedback/',CamperFeedbackSubmitView.as_view(),name='camper-feedback'),
+    path('participant/welfare/notifications/',CamperWelfareNotificationsView.as_view(),name='camper-welfare-notifications'),
     path('participant/welfare/',CamperWelfareSubmitView.as_view(),name='camper-welfare'),
     path('operations/feedback/options/',FeedbackFormOptionsView.as_view(),name='feedback-form-options'),
     path('operations/feedback/submit/',IdentifiedFeedbackSubmitView.as_view(),name='identified-feedback'),
     path('operations/feedback/',FeedbackSummaryView.as_view(),name='feedback-summary'),
+    path('operations/welfare/notifications/',WelfareNotificationsView.as_view(),name='welfare-notifications'),
     path('operations/welfare/',WelfareReportsView.as_view(),name='welfare-reports'),
     path('operations/welfare/<uuid:report_id>/',WelfareReportDetailView.as_view(),name='welfare-detail'),
     path('operations/campsite/', CampsiteOverviewView.as_view(), name='operations-campsite'),

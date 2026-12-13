@@ -132,7 +132,7 @@ test('automatic preparation status is visible without turning pending work into 
 
 test('feedback hub keeps daily, complaint submission, complaint history and final evaluation', () => {
   const html = render(experience.ExperienceContent, { tab: 'feedback', participant: p, order })
-  for (const channel of ['daily', 'welfare', 'history', 'final']) assert.ok(html.includes(`/dic/feedback?channel=${channel}`))
+  for (const channel of ['daily', 'welfare', 'history', 'final']) assert.ok(html.includes(`/dic/participant?view=feedback&amp;channel=${channel}`))
 })
 
 test('eligible OTP recovery controls appear only when delivery is configured', () => {

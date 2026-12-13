@@ -72,11 +72,11 @@ def render_pdf(cards):
     House metadata is resolved server-side, never accepted from submitted data.
     """
     require_pdf_dependencies()
-    from .premium_hybrid_badge import _render_hybrid_pdf
+    from .executive_id_badge import render_executive_pdf
     resolved = []
     for card in cards:
         name, colour = house_details(card['enrollment'])
         resolved.append({**card, 'house': name, 'house_colour': colour,
             'house_assigned': name not in ('Housing assignment pending',
                                           'Housing awaiting supervisor review')})
-    return _render_hybrid_pdf(resolved)
+    return render_executive_pdf(resolved)

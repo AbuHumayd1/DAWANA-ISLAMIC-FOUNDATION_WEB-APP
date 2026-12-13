@@ -40,7 +40,7 @@ class CamperFeedbackOptionsView(PortalView):
         items = RegistrationOrderItem.objects.filter(order_id__in=[row.pk for row in orders]).select_related('participant','order__edition')
         return Response(dict(**spec(),today=str(camp_today()),expires_at=grant.expires_at.isoformat(),items=[dict(id=row.pk,name=row.participant.full_name,edition=row.order.edition_id,
             questions={kind:participant_questionnaire(kind, tutor=row.order.registration_basis=='tutor') for kind in ('daily','final')},
-            edition_name=row.order.edition.name,start=str(row.order.edition.camp_start_date),end=str(row.order.edition.camp_end_date)) for row in items]))
+            registration_basis=row.order.registration_basis,edition_name=row.order.edition.name,start=str(row.order.edition.camp_start_date),end=str(row.order.edition.camp_end_date)) for row in items]))
 
 
 class CamperFeedbackSubmitView(PortalView):
@@ -58,11 +58,13 @@ class CamperWelfareSubmitView(PortalView):
         item = portal_item(request,item_id(request.query_params))
         rows = WelfareReport.objects.filter(edition=item.order.edition,
             reporter_registrant=item.order.primary_registrant,
-            affected_participant=item.participant).order_by('-created_at')
-        # Explicit allowlist: no officer identity, notes, private events or reporter contacts.
+            affected_participant=item.participant).prefetch_related('events').order_by('-created_at')
+        # Explicit allowlist: only deliberately published replies, never notes, actor or internal changes.
         return Response({'results':[dict(id=str(row.pk),category=row.category,description=row.description,
             urgency=row.urgency,status=row.status,status_label=STATUSES[row.status],
-            time=row.created_at.isoformat()) for row in rows]})
+            time=row.created_at.isoformat(), responses=[dict(id=str(event.pk), message=event.changes['camper_response'], time=event.created_at.isoformat())
+                for event in sorted(row.events.all(), key=lambda event: (event.created_at, event.pk))
+                if event.kind == 'updated' and isinstance(event.changes.get('camper_response'), str) and event.changes['camper_response']]) for row in rows]})
 
     def post(self,request):
         authorized_grant(request)
@@ -74,6 +76,27 @@ class CamperWelfareSubmitView(PortalView):
             _,created = create_welfare(item.order.edition,request.data,registrant=item.order.primary_registrant,
                 participant=item.participant)
         return Response(dict(accepted=True,duplicate=not created),status=201 if created else 200)
+
+
+class CamperWelfareNotificationsView(PortalView):
+    def get(self, request):
+        authorized_grant(request)
+        require_feedback_storage()
+        item = portal_item(request, item_id(request.query_params))
+        events = WelfareEvent.objects.filter(report__edition=item.order.edition,
+            report__reporter_registrant=item.order.primary_registrant,
+            report__affected_participant=item.participant, kind='updated').values_list('pk', 'changes')
+        return Response({'reply_ids': [str(pk) for pk, changes in events
+            if isinstance(changes.get('camper_response'), str) and changes['camper_response']]})
+
+
+class WelfareNotificationsView(OperationsBaseView):
+    def get(self, request):
+        require_feedback_staff(request.user, 'can_view_dic_welfare')
+        require_feedback_storage()
+        edition = _edition_from_request(request)
+        count = WelfareReport.objects.filter(edition=edition, status='new').count() if edition else 0
+        return Response({'new_count': count})
 
 
 class FeedbackFormOptionsView(OperationsBaseView):

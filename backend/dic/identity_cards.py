@@ -77,16 +77,12 @@ def card_context(request, enrollment):
     qr_image = qr.make_image(image_factory=SvgPathImage)
     buffer = io.BytesIO()
     qr_image.save(buffer)
-    portrait = None
-    portrait_status = 'Photograph not supplied'
-    if enrollment.portrait:
-        try:
-            with enrollment.portrait.open('rb') as image:
-                portrait = 'data:image/jpeg;base64,' + base64.b64encode(image.read()).decode('ascii')
-        except (FileNotFoundError, OSError, ImproperlyConfigured, BotoCoreError, ClientError):
-            portrait = None  # A missing local approved file must not prevent a usable card.
-            portrait_status = 'Photograph currently unavailable'
-    return dict(enrollment=enrollment, issue=issue, house=housing(enrollment), portrait=portrait, portrait_status=portrait_status,
+    from .portal_phase3 import class_assignment
+    assignment = class_assignment(enrollment.source_item.order.registration_basis, enrollment.participant_id, enrollment.edition)
+    class_name = assignment.get('name') if assignment.get('status') == 'assigned' else None
+    return dict(enrollment=enrollment, issue=issue, house=housing(enrollment),
+                class_name=class_name or ('DIC Tutor' if enrollment.source_item.order.registration_basis == 'tutor' else 'Awaiting assignment'),
+                portrait=None, portrait_status='',
                 qr='data:image/svg+xml;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii'),
                 verification_url=url)
 

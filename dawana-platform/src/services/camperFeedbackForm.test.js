@@ -146,3 +146,13 @@ test('feedback shares official camper branding, five icon destinations and persi
   assert.doesNotMatch(day, /participantRequest\([^)]*,\s*\{/)
   postcss.parse(css)
 })
+
+test('five-star food rating exposes five accessible choices and fills the selected rating',()=>{
+  const html=render(Rating,{id:'meals',title:'Food and meals',options:ratings,value:'3',stars:true,onChange(){}})
+  assert.match(html,/cf-star-options/)
+  assert.equal((html.match(/★/g)||[]).length,3)
+  assert.equal((html.match(/☆/g)||[]).length,2)
+  assert.equal((html.match(/type="radio"/g)||[]).length,5)
+  assert.match(html,/3 · Fair/)
+  assert.match(html,/checked="" value="3"|value="3" checked=""/)
+})

@@ -27,6 +27,39 @@
 .layout-batch.format-a6.printer-standard .card-grid{grid-template-columns:repeat(2,105mm);gap:6mm;justify-content:center}
 }
 .toolbar h1{font-size:23px;margin:0 0 4px}.format-summary{font-size:14px;color:#58634e;margin:0 0 14px}.printing-help{margin-top:14px;font-size:13px;max-width:74ch}.printing-help summary{cursor:pointer;color:#174a34;font-weight:600}.printing-help p{margin:8px 0}.demo-notice{display:inline-block;font-size:12px;padding:4px 9px;background:#fff3cf;border-radius:5px;margin-bottom:0}.print-page{padding:28px 20px;background:#faf8f1}.layout-single .print-page{max-width:680px}.toolbar{margin-bottom:12px}.sheet{margin-top:14px}@media print{.toolbar,.printing-help,.demo-notice,.controls{display:none!important}.print-page{padding:0;background:none}}
+/* Photo-free executive identity: original brand asset and real QR, no credential text. */
+.id-card,.format-a6 .id-card{padding:0;gap:0;overflow:hidden;background:#fffdf6;border:0.3mm solid #b79b58;display:grid;grid-template-rows:13cqw 8cqw minmax(0,1fr) 6cqw}
+.id-card:before{display:none}
+.card-header,.format-a6 .card-header{padding:1.4cqw 5cqw;justify-content:center;gap:3cqw;background:#103e30;border-bottom:.7mm solid #b79b58;color:#fffdf6;border-radius:0 0 48% 10% / 0 0 10% 6%}
+.official-logo,.format-a6 .official-logo{width:10cqw;height:10cqw;background:#fffdf6;border-radius:1cqw;padding:.6cqw}
+.brand,.format-a6 .brand{max-width:55cqw;font:700 3cqw/1.18 Georgia,serif;letter-spacing:.065em;color:#fffdf6}
+.camp-title{text-align:center;padding-top:1cqw}
+.edition,.format-a6 .edition{font:700 3.4cqw/1.1 Georgia,serif;margin:0;color:#103e30}
+.card-label{font-size:1.7cqw;font-weight:700;letter-spacing:.17em;color:#806323}
+.identity-grid,.format-a6 .identity-grid{display:grid;grid-template-columns:minmax(0,1fr) 27cqw;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:1cqw 3cqw;padding:1cqw 5cqw;align-items:center}
+.name,.format-a6 .name{grid-column:1;grid-row:1;margin:0;height:100%;min-height:0;display:grid;align-content:center;font:700 5cqw/1.07 Georgia,serif;color:#103e30}
+.card-details{grid-column:1;grid-row:2;margin:0;display:grid;grid-template-columns:1fr 1.3fr;gap:2cqw;min-width:0}
+.card-details div{min-width:0;border-left:1px solid #b79b58;padding-left:1.4cqw}
+.card-details dt{font-size:2cqw;color:#526458}
+.card-details dd,.format-a6 .card-details .house{margin:.4cqw 0 0;font:700 2.8cqw/1.12 Georgia,serif;height:auto;overflow-wrap:anywhere}
+.qr-box,.format-a6 .qr-box{grid-column:2;grid-row:1/3;width:27cqw;height:27cqw;background:#fff;border:1px solid #b79b58;border-radius:1.2cqw;overflow:hidden}
+.card-footer,.format-a6 .card-footer{padding:0;display:grid;place-items:center;background:#103e30;border-top:.6mm solid #b79b58;border-radius:45% 12% 0 0 / 10% 5% 0 0}
+.validity,.format-a6 .validity{color:#fffdf6;font-size:2.3cqw;text-align:center}
+.format-a6 .id-card{grid-template-rows:28cqw 20cqw minmax(0,1fr) 13cqw}
+.format-a6 .card-header{gap:4cqw;padding:5cqw 8cqw}
+.format-a6 .official-logo{width:17cqw;height:17cqw}
+.format-a6 .brand{font-size:4cqw}
+.format-a6 .camp-title{padding:5cqw 3cqw 0}
+.format-a6 .edition{font-size:5.2cqw}
+.format-a6 .card-label{display:inline-block;margin-top:2cqw;padding:1cqw 3cqw;border-radius:3cqw;background:#f1e9d5;font-size:2.5cqw}
+.format-a6 .identity-grid{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 13cqw 34cqw;gap:2cqw;padding:0 6cqw 3cqw}
+.format-a6 .name{grid-column:1;grid-row:1;text-align:center;font-size:8cqw}
+.format-a6 .card-details{grid-row:2;gap:3cqw;align-self:center}
+.format-a6 .card-details dt{font-size:3.2cqw}
+.format-a6 .card-details dd,.format-a6 .card-details .house{font-size:4cqw}
+.format-a6 .qr-box{grid-column:1;grid-row:3;justify-self:center;width:34cqw;height:34cqw}
+.format-a6 .validity{font-size:3.4cqw}
+@media print{.id-card,.format-a6 .id-card{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style></head><body>
 <header class="toolbar"><h1>{% if portal %}My Digital ID{% else %}{{ format_info.label }}{% if batch %} &mdash; Batch printing{% endif %}{% endif %}</h1>
 <p class="format-summary">{{ format_info.label }} &middot; {{ format_info.width }} &times; {{ format_info.height }} mm</p>
@@ -42,12 +75,13 @@
 <main class="sheet format-{{ card_format }} printer-{{ printer }} {% if batch %}layout-batch{% else %}layout-single{% endif %}">
 {% for page in pages %}<section class="print-page" aria-label="Print page {{ forloop.counter }}">{% if batch and pages|length > 1 %}<p class="page-caption">Page {{ forloop.counter }} of {{ pages|length }}</p>{% endif %}<div class="card-grid">
 {% for card in page %}<div class="card-frame"><article class="id-card" aria-label="Participant identification for {{ card.enrollment.participant.full_name }}">
-<header class="card-header">{% if logo %}<img class="official-logo" src="{{ logo }}" alt="Official Dawana Islamic Foundation logo">{% else %}<span class="official-logo logo-missing">Logo unavailable</span>{% endif %}<div><p class="brand">DAWANA ISLAMIC FOUNDATION</p><p class="edition">{{ card.enrollment.edition.name }} &mdash; Participant ID</p></div></header>
-<div class="identity-grid">{% if card.portrait %}<img class="portrait" src="{{ card.portrait }}" alt="Participant photograph">{% else %}<div class="portrait no-photo">{{ card.portrait_status }}</div>{% endif %}<div class="identity-copy"><h2 class="name" dir="auto">{{ card.enrollment.participant.full_name }}</h2><div class="number">{{ card.enrollment.participant_number }}</div><span class="status">ACTIVE</span></div><div class="qr-box"><img class="qr" src="{{ card.qr }}" alt="Secure verification QR code"></div></div>
-<footer class="card-footer"><p class="house">{% if card.enrollment.source_item.order.registration_basis == 'tutor' %}<strong>DIC Tutor</strong>{% else %}{{ card.house }}{% endif %}</p><p class="validity">Valid until {{ card.issue.expires_at|date:"j M Y" }}{% if demo %} <span class="demo-label">SYNTHETIC DEMO</span>{% endif %}</p></footer>
+<header class="card-header">{% if logo %}<img class="official-logo" src="{{ logo }}" alt="Official Dawana Islamic Foundation logo">{% else %}<span class="official-logo logo-missing">Logo unavailable</span>{% endif %}<p class="brand">DAWANA ISLAMIC FOUNDATION</p></header>
+<div class="camp-title"><p class="edition">{{ card.enrollment.edition.name }}</p><span class="card-label">PARTICIPANT ID</span></div>
+<div class="identity-grid"><h2 class="name" dir="auto">{{ card.enrollment.participant.full_name }}</h2><dl class="card-details"><div><dt>Camp class</dt><dd>{{ card.class_name }}</dd></div><div><dt>House</dt><dd class="house">{{ card.house }}</dd></div></dl><div class="qr-box"><img class="qr" src="{{ card.qr }}" alt="Secure verification QR code"></div></div>
+<footer class="card-footer"><p class="validity">Valid until {{ card.issue.expires_at|date:"j M Y" }}{% if demo %} <span class="demo-label">SYNTHETIC DEMO</span>{% endif %}</p></footer>
 </article><a class="verify-link" href="{{ card.verification_url }}">Verify this ID</a></div>{% endfor %}
 </div></section>{% endfor %}</main>
 <script nonce="{{ nonce }}">
-function fitCards(){document.querySelectorAll('.id-card').forEach(card=>{const name=card.querySelector('.name'),frame=card.parentElement;card.classList.toggle('is-name-dense',name.textContent.trim().length>65);const a6=!!card.closest('.format-a6');for(const [node,max,min] of [[name,a6?.063:.043,a6?.035:.025],[card.querySelector('.house'),a6?.037:.028,a6?.03:.024]]){node.style.fontSize='';let size=frame.clientWidth*max;node.style.fontSize=size+'px';while(size>frame.clientWidth*min&&(node.scrollHeight>node.clientHeight+1||node.scrollWidth>node.clientWidth+1)){size-=.2;node.style.fontSize=size+'px'}}})}
+function fitCards(){document.querySelectorAll('.id-card').forEach(card=>{const frame=card.parentElement,a6=!!card.closest('.format-a6'),name=card.querySelector('.name');name.style.fontSize='';let size=frame.clientWidth*(a6?.08:.05);name.style.fontSize=size+'px';while(size>frame.clientWidth*(a6?.033:.025)&&(name.scrollHeight>name.clientHeight+1||name.scrollWidth>name.clientWidth+1)){size-=.2;name.style.fontSize=size+'px'}})}
 document.getElementById('print').addEventListener('click',()=>{fitCards();window.print()});document.getElementById('download').addEventListener('click',()=>{fitCards();const blob=new Blob(['<!doctype html>\n'+document.documentElement.outerHTML],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='dawana-id-cards.html';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});window.addEventListener('beforeprint',fitCards);window.addEventListener('afterprint',fitCards);window.addEventListener('resize',fitCards);window.addEventListener('load',fitCards);document.fonts?.ready.then(fitCards);fitCards();
 </script></body></html>

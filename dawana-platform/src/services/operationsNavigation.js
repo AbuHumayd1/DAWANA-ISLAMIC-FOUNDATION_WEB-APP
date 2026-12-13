@@ -15,8 +15,7 @@ export const navigation = [
   { label: 'Individual scoring', to: '/dic/operations/individual-scoring', icon: 'users', campsite: true, permission: 'scores' },
   { label: 'House scoring', to: '/dic/operations/scoring', icon: 'activity', campsite: true, permission: 'scores' },
   { label: 'Scoring history', to: '/dic/operations/scoring-history', icon: 'file', campsite: true, permission: 'scores' },
-  { label: 'Feedback', to: '/dic/operations/feedback', icon: 'clipboard', campsite: true, permission:'feedback' },
-  { label: 'Submit feedback', to: '/dic/operations/feedback-submit', icon:'clipboard',campsite:true,permission:'feedback_entry' },
+  { label: 'Feedback received', to: '/dic/operations/feedback', icon: 'clipboard', campsite: true, permission:'feedback' },
   { label: 'Welfare complaints', to: '/dic/operations/welfare', icon:'clipboard',campsite:true,permission:'welfare' },
   { label: 'Comprehensive reporting', to: '/dic/operations/reporting-hub', icon: 'file', campsite: true, permission:'export_reports' },
   { label: 'Registration overview', to: '/dic/operations/registration-overview', icon: 'grid', campsite: true },
@@ -32,7 +31,7 @@ export function visibleOperationsNavigation(user) {
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
   { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'participant-ids', 'houses'] },
-  { label: 'Camp Activities', paths: ['classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','feedback-submit','welfare'] },
+  { label: 'Camp Activities', paths: ['classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },
 ]

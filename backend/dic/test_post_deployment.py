@@ -114,7 +114,9 @@ class PortalIssuedIDTests(PortalFixtures, TestCase):
         for kind in ('pvc', 'a6'):
             card = browser.get(self.portal_card_url() + '?format=' + kind)
             self.assertEqual(card.status_code, 200, card.content)
-            self.assertContains(card, self.enrollment.participant_number)
+            self.assertContains(card, self.enrollment.participant.full_name)
+            self.assertNotContains(card, self.enrollment.participant_number)
+            self.assertContains(card, 'Secure verification QR code')
 
     def test_unpaid_or_foreign_id_never_becomes_visible_after_reference_fix(self):
         self.issue()

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from django.test import SimpleTestCase
 from .portrait_pdf import render_pdf
-from .premium_hybrid_badge import render_hybrid_pdf, QR
+from .executive_id_badge import render_executive_pdf, QR
 
 
 class HybridPortraitIntegrationTests(SimpleTestCase):
@@ -21,7 +21,7 @@ class HybridPortraitIntegrationTests(SimpleTestCase):
         approved = {**card,'house':'Configured test house','house_colour':'#123456','house_assigned':True}
         with patch('dic.portrait_pdf.house_details',return_value=('Configured test house','#123456')) as lookup:
             actual = fitz.open(stream=render_pdf([card]),filetype='pdf')
-        expected = fitz.open(stream=render_hybrid_pdf([approved]),filetype='pdf')
+        expected = fitz.open(stream=render_executive_pdf([approved]),filetype='pdf')
         self.assertEqual(actual[0].get_pixmap().samples,expected[0].get_pixmap().samples)
         lookup.assert_called_once_with(card['enrollment'])
         self.assertNotIn('Untrusted override',actual[0].get_text())
@@ -37,8 +37,9 @@ class HybridPortraitIntegrationTests(SimpleTestCase):
         text = pdf[0].get_text()
         self.assertNotIn('SYNTHETIC CONCEPT',text)
         self.assertNotIn('NOT A VALID ID',text)
-        self.assertIn('Housing assignment pending',text)
-        self.assertIn(card['enrollment'].participant_number,text)
+        self.assertIn('Housing assignment pending',' '.join(text.split()))
+        self.assertNotIn(card['enrollment'].participant_number,text)
+        self.assertIn('CAMP CLASS',text)
         from .portrait_pdf import mm
         x,t,size = QR
         image = pdf[0].get_pixmap(matrix=fitz.Matrix(6,6),clip=fitz.Rect((12+x)*mm,(15.5+t)*mm,(12+x+size)*mm,(15.5+t+size)*mm))
@@ -48,7 +49,7 @@ class HybridPortraitIntegrationTests(SimpleTestCase):
         self.assertEqual(card['verification_url'],original_url)
         # SimpleTestCase makes any unintended ORM/issuance activity an error.
 
-    def test_production_retains_photo_and_165_character_name(self):
+    def test_production_omits_photo_and_retains_165_character_name(self):
         import fitz
         from PIL import Image
         buffer = io.BytesIO()
@@ -60,6 +61,4 @@ class HybridPortraitIntegrationTests(SimpleTestCase):
             pdf = fitz.open(stream=render_pdf([card]),filetype='pdf')
         self.assertIn(''.join(card['enrollment'].participant.full_name.split()),''.join(pdf[0].get_text().split()))
         photos = [image for image in pdf[0].get_image_info() if image['width']==120 and image['height']==180]
-        self.assertEqual(len(photos),1)
-        bounds = fitz.Rect(photos[0]['bbox'])
-        self.assertAlmostEqual(bounds.width/bounds.height,120/180,places=4)
+        self.assertEqual(len(photos),0)

@@ -188,7 +188,8 @@ def create_welfare(edition, payload, *, user=None, registrant=None, participant=
 class WelfareUpdateInput(serializers.Serializer):
     status = serializers.ChoiceField(choices=tuple(STATUSES))
     assigned_to = serializers.IntegerField(min_value=1,allow_null=True)
-    note = serializers.CharField(max_length=3000)
+    note = serializers.CharField(max_length=3000, allow_blank=True, default='')
+    camper_response = serializers.CharField(max_length=3000, allow_blank=True, default='')
     version = serializers.IntegerField(min_value=1)
     request_id = serializers.UUIDField()
 
@@ -211,7 +212,7 @@ def update_welfare(edition, report_id, actor, payload):
     signature = dict(status=data['status'],assigned_to=data['assigned_to'],version=data['version'])
     event = WelfareEvent.objects.filter(request_id=data['request_id']).first()
     if event:
-        if event.report_id==report.pk and event.actor_id==actor.pk and event.note==data['note'] and event.changes.get('input')==signature:
+        if event.report_id==report.pk and event.actor_id==actor.pk and event.note==data['note'] and event.changes.get('input')==signature and event.changes.get('camper_response','')==data['camper_response']:
             return report, False
         raise ValidationError('This update reference was already used.')
     if report.version != data['version']:
@@ -222,6 +223,9 @@ def update_welfare(edition, report_id, actor, payload):
         if not officer:
             raise ValidationError('Choose an active authorised welfare officer.')
     changes = dict(input=signature,previous_status=report.status,previous_officer=report.assigned_to_id)
+    # Explicitly authored public response only. Never publish the internal note.
+    if data['camper_response']:
+        changes['camper_response'] = data['camper_response']
     report.status, report.assigned_to = data['status'], officer
     report.version += 1
     report.save(update_fields=('status','assigned_to','version'))

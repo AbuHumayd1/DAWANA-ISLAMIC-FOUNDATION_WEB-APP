@@ -17,7 +17,7 @@ test('welfare UI uses authenticated APIs and explicit camper selection',()=>{
   const camper=fs.readFileSync(new URL('../pages/CamperFeedback.jsx',import.meta.url),'utf8')
   assert.match(camper,/WelfareForm/);assert.match(camper,/item_id:item.id/);assert.match(camper,/ComplaintHistory/)
   const ops=fs.readFileSync(new URL('../pages/Feedback.jsx',import.meta.url),'utf8')
-  assert.match(ops,/manage_welfare/);assert.match(ops,/Confidential internal note/)
+  assert.match(ops,/manage_welfare/);assert.match(ops,/Internal note \(optional\)/);assert.match(ops,/Response to camper/)
   const links=visibleOperationsNavigation({can_access_campsite:true,permissions:{welfare:true}})
   assert.ok(links.some(row=>row.to.endsWith('/welfare')))
 })

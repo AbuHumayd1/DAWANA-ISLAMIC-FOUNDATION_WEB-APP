@@ -28,6 +28,7 @@ import AftercampReport from './AftercampReport'
 import TimetableOperations from './TimetableOperations'
 import { ClassesOperations, AnnouncementsOperations } from './CampManagement'
 import { campsiteModules } from '../services/campsiteModules'
+import { useNewComplaintCount } from '../services/welfareNotifications'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
 import OperationsDialog from '../components/operations/OperationsDialog'
 import { MoreFilters, FilterActions, HelpDetails } from '../components/operations/OperationsControls'
@@ -235,6 +236,7 @@ function BrandLockup() {
 }
 
 function OperationsShell({ user, onLogout }) {
+  const newComplaints = useNewComplaintCount(user)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
   const location = useLocation()
@@ -259,7 +261,7 @@ function OperationsShell({ user, onLogout }) {
       <header className="ops-topbar">
         <button className="ops-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="ops-sidebar" onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></button>
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
-        <div className="ops-top-spacer" />
+        <div className="ops-top-spacer" />{newComplaints > 0 && <Link className="ops-welfare-alert" to="/dic/operations/welfare?status=new" aria-label={`${newComplaints} new welfare complaints`}> <Icon name="clipboard"/><span className="ops-welfare-alert-label">Complaints</span><span className="dic-unread-count">{newComplaints > 99 ? "99+" : newComplaints}</span></Link>}
         <div className="ops-header-appearance"><AppearanceControls /></div>
         <details className="ops-account-menu">
           <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
@@ -274,7 +276,7 @@ function OperationsShell({ user, onLogout }) {
       <div className={`ops-body ${menuOpen ? '' : 'navigation-collapsed'}`}>
         {menuOpen && <button type="button" className="ops-drawer-backdrop" aria-label="Dismiss navigation" onClick={() => { setMenuOpen(false); document.querySelector('.ops-menu-toggle')?.focus() }} />}
         <aside id="ops-sidebar" hidden={!menuOpen} className={`ops-sidebar ${menuOpen ? 'is-open' : ''}`}>
-          <OperationsNavigation user={user} onSelect={() => { if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false) }} renderIcon={name => <Icon name={name} />} />
+          <OperationsNavigation newComplaints={newComplaints} user={user} onSelect={() => { if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false) }} renderIcon={name => <Icon name={name} />} />
           <div className="ops-compact-account" aria-label="Account actions">
             {user.can_access_django_admin && <a className="ops-button ops-button-secondary" href={backendUrl('/admin/')}>Administration</a>}
             <button type="button" className="ops-button ops-button-secondary" onClick={() => setPasswordOpen(true)}>Change password</button>
