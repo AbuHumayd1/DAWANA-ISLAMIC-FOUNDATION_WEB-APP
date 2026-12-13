@@ -1,17 +1,22 @@
 import { useEffect,useState } from 'react'
 import { participantRequest } from '../../services/participantApi'
 import { timetablePath } from '../../services/timetables'
-export default function CamperDay({item,compact=false}){
+export function useCamperDay(item){
  const [state,setState]=useState({item:null,data:null,error:''}),[tick,setTick]=useState(0)
- useEffect(()=>{const timer=setInterval(()=>setTick(v=>v+1),30000);return()=>clearInterval(timer)},[])
- useEffect(()=>{const controller=new AbortController();Promise.all(['activities','food'].map(type=>participantRequest(timetablePath(item,type),undefined,{signal:controller.signal})))
- .then(data=>{if(!controller.signal.aborted)setState({item,data,error:''})}).catch(error=>{if(!controller.signal.aborted)setState({item,data:null,error:error.message})});return()=>controller.abort()},[item,tick])
- if(state.item===item&&state.error)return <p role="alert">{state.error}<button onClick={()=>setTick(v=>v+1)}>Retry</button></p>
- if(state.item!==item||!state.data)return <p role="status">Loading your day…</p>
+ useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setTick(v=>v+1)},30000);return()=>clearInterval(timer)},[])
+ useEffect(()=>{if(!item)return;const controller=new AbortController();Promise.all(['activities','food'].map(type=>participantRequest(timetablePath(item,type),undefined,{signal:controller.signal})))
+ .then(data=>{if(!controller.signal.aborted)setState({item,data,error:''})}).catch(error=>{if(!controller.signal.aborted)setState(old=>({item,data:old.item===item?old.data:null,error:error.message}))});return()=>controller.abort()},[item,tick])
+ return {state,retry:()=>setTick(v=>v+1)}
+}
+export default function CamperDay({item,compact=false,resource}){
+ const local=useCamperDay(resource?null:item)
+ const {state,retry}=resource||local
+ if(state.item===item&&state.error&&!state.data)return <div className="cp-card" role="alert"><p>{state.error}</p><button type="button" onClick={retry}>Retry</button></div>
+ if(state.item!==item||!state.data)return <section className="cp-day-loading" aria-busy="true" role="status"><p>Loading your day…</p><div/><div/><div/></section>
  const [programme,food]=state.data
  const upcoming=programme.camp_state==='upcoming',completed=programme.camp_state==='completed'
  const noPublishedEntries = !programme.entries.length && !food.entries.length
- return <section className="cp-day-summary">
+ return <section className="cp-day-summary">{state.error&&<div role="status">Showing the last available programme. <button type="button" onClick={retry}>Refresh</button></div>}
  {upcoming ? <div className="cp-day-arrival" role="status">
    <div className="cp-day-arrival-header"><span className="cp-day-arrival-kicker">DIC 2026 · YOUR CAMP COMPANION</span><span className="cp-day-arrival-seal" aria-hidden="true">✧</span></div>
    <div className="cp-day-arrival-content"><div><p className="cp-day-arrival-label">THE COUNTDOWN IS ON</p><h2>Every great day<br />starts here.</h2><p>Your personal camp programme will come alive when camp begins. Everything approved for your day will appear here automatically.</p></div><div className="cp-day-arrival-date"><span>DEC</span><strong>23</strong><small>2026</small></div></div>
