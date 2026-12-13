@@ -5,6 +5,7 @@ import { participantRequest, participantDeliveryOptions } from '../services/part
 import { participantOrders, participantExpiry, participantSessionAbsent } from '../services/participantPayload'
 import { returnedCamperKey, selectedCamper } from '../services/camperSelection'
 import './ParticipantPortal.css'
+import '../components/dic/CamperLaunch.css'
 import '../components/dic/CamperExperience.css'
 import DigitalIDPresentation from '../components/dic/DigitalIDPresentation'
 import { useCamperReplyCount } from '../services/welfareNotifications'
@@ -38,18 +39,27 @@ export function ParticipantAuthStatus({ retryUntil, now, error, phase, channels,
   return <ParticipantDeliveryStatus phase={phase} channels={channels} error={deliveryError} onRetry={onRetry} />
 }
 
+function LaunchBrand() {
+  return <div className="cw-launch-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation" /><div><strong>Camper World</strong><span>The Outliers · DIC 2026</span></div></div>
+}
+function LaunchSplash() {
+  return <section className="participant-portal cw-launch-splash" aria-busy="true"><span className="cw-launch-event">DARUL ISLAM CAMP 2026</span><div className="cw-launch-center"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation" /><h1>Camper World</h1><p>THE OUTLIERS</p><div className="cw-launch-progress" aria-hidden="true"/><span role="status">Preparing your camp experience…</span></div><small>Dawana Islamic Foundation</small></section>
+}
 export default function ParticipantPortal() {
   const location = useLocation()
   useEffect(() => {
     const manifest = document.createElement('link'); manifest.rel='manifest'; manifest.href='/dic-camper.webmanifest'; document.head.append(manifest)
-    const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='DIC Camper'
+    const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='Camper World'
+    const icons = Array.from(document.querySelectorAll('link[rel="apple-touch-icon"]')); const originals = icons.map(icon=>icon.getAttribute('href')); icons.forEach(icon=>icon.href='/dic-camper-apple.svg'); const touch=document.createElement('link'); touch.rel='apple-touch-icon'; touch.href='/dic-camper-apple.svg'; document.head.append(touch)
     const theme = document.createElement('meta'); theme.name='theme-color'; theme.content='#103e30'; document.head.append(theme)
     const standalone = document.createElement('meta'); standalone.name='apple-mobile-web-app-capable'; standalone.content='yes'; document.head.append(standalone)
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/dic-camper-sw.js',{scope:'/dic/'}).catch(()=>{})
-    return () => {manifest.remove();theme.remove();standalone.remove();if(title)title.content=previous}
+    return () => {manifest.remove();theme.remove();standalone.remove();touch.remove();icons.forEach((icon,i)=>{if(originals[i]!==null)icon.setAttribute('href',originals[i]);else icon.removeAttribute('href')});if(title)title.content=previous}
   }, [])
   const [oauthReturned] = useState(() => oauthReturn(location.hash))
   const [returnCamper] = useState(() => new URLSearchParams(location.search).get('camper'))
+  const [authTheme,setAuthTheme] = useState(()=>{try{return localStorage.getItem('dic-camper-appearance')==='dark'?'dark':'light'}catch{return 'light'}})
+  const toggleAuthTheme=()=>setAuthTheme(value=>{const next=value==='dark'?'light':'dark';try{localStorage.setItem('dic-camper-appearance',next)}catch{/* optional preference */}return next})
   const [profile, setProfile] = useState(null)
   const [checking, setChecking] = useState(() => !participantSessionClosed() || oauthReturn(location.hash))
   const [orders, setOrders] = useState([])
@@ -285,13 +295,14 @@ export default function ParticipantPortal() {
   })
 
   const replyCount = useCamperReplyCount(profile ? selectedCamper(orders, selection)?.participant.registration_item_id : null)
-  if (checking || camperPhase === 'loading') return <section className="participant-portal cp-access-loading" aria-busy="true"><div className="cp-loading-indicator" aria-hidden="true" /><p role="status">Opening your portal…</p></section>
+  if (checking || camperPhase === 'loading') return <LaunchSplash />
   if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state"><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
-  return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : undefined}>
-    {!profile && <div className="participant-page-heading"><Link to="/dic" className="cp-auth-brand"><CamperBrand /></Link><p className="cp-auth-help"><Link className="cp-back-link" to="/">Back to main website</Link></p><div className="cp-auth-title"><span className="cp-auth-kicker">YOUR CAMPER WORLD</span><h1>Welcome back</h1><p>Sign in to your DIC 2026 Camper Portal</p></div></div>}
+  return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : !profile ? authTheme : undefined}>
+    {!profile && <aside className="cw-auth-editorial"><LaunchBrand/><div><span> DIC 2026 · THE OUTLIERS</span><h2>A sanctuary for faith, fellowship, and purposeful growth.</h2><p>23 December 2026 – 1 January 2027</p><p>Your camp programme, digital ID and welfare support in one place.</p></div><Link to="/">← Dawana website</Link></aside>}
+    {!profile && <div className="participant-page-heading cw-auth-heading"><div className="cw-auth-utility"><Link to="/">← Dawana website</Link><button type="button" onClick={toggleAuthTheme} aria-pressed={authTheme==='dark'}>{authTheme==='dark'?'Light mode':'Dark mode'}</button></div><LaunchBrand/><div className="cp-auth-title"><h1>Your journey begins here.</h1><p>Reconnect with faith and step into your camp experience.</p></div></div>}
     {!profile && (loginOpen || challenge || Boolean(error) || retryUntil > 0) && <ParticipantAuthStatus retryUntil={retryUntil} now={now} error={error} phase={deliveryPhase} channels={channels} deliveryError={deliveryError} onRetry={retryAccess} />}{profile && error && <p className="participant-error" role="alert">{error}</p>}{notice && !retryUntil && <div className="cp-auth-toast" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>}
     {!profile && logoutFailed && <button className="button" disabled={loggingOut} onClick={logout}>{loggingOut?'Signing out…':'Retry server sign-out'}</button>}
-    {!profile ? <div className="participant-access-panel"><div className="cp-auth-panel-header"><span className="cp-auth-eyebrow">SECURE CAMPER ACCESS</span><h2>Participant sign in</h2><p>Use your username or email and password to continue.</p></div><CamperInstall />{challenge && <><h2>Check your inbox</h2><p>Enter the six-digit code sent through {channels.find(c => c.value === channel)?.label || 'your selected channel'} if your booking details match.</p></>}
+    {!profile ? <div className="participant-access-panel">{challenge && <><h2>Check your inbox</h2><p>Enter the six-digit code sent through {channels.find(c => c.value === channel)?.label || 'your selected channel'} if your booking details match.</p></>}
       {!challenge && <PortalCredentialLogin capabilities={capabilities} recoveryAvailable={deliveryPhase === 'ready' && channels.some(c => c.available)} recoveryLoading={loginOpen && deliveryPhase === 'loading'} onCheckRecovery={!loginOpen && deliveryPhase === 'loading' ? () => recoverAccount('reset') : undefined} busy={busy || loggingOut || now < retryUntil} onLogin={passwordLogin} onRecover={recoverAccount} onTransition={transitionCredentials} />}
       <PortalLoginChoices showGoogle={false} open={loginOpen || Boolean(challenge)} onVerify={() => { if (challenge) { setChallenge(null); setCode(''); setNotice(''); setLoginOpen(false) } else setLoginOpen(value => !value) }} />
       {(loginOpen || challenge) && <form id="cp-booking-verification" onSubmit={challenge ? verify : requestCode}>
@@ -299,7 +310,7 @@ export default function ParticipantPortal() {
         <button className="button" disabled={busy || loggingOut || now < retryUntil || deliveryPhase !== 'ready' || !channels.some((c) => c.available)}>{busy ? 'Please wait…' : challenge ? 'Verify secure access' : 'Send verification code'}</button>
         {challenge && <label className="cp-remember-device"><input type="checkbox" checked={rememberDevice} disabled={!capabilities?.session?.remember_seconds} onChange={event => setRememberDevice(event.target.checked)} />Keep me signed in on this personal device (up to {sessionPersistenceLabel(capabilities?.session?.remember_seconds || 1800)}). Do not use on shared devices.</label>}
       </form>}{challenge && <><p className="cp-code-expiry" role="status">{now < codeExpiresAt ? `Code expires in ${Math.floor((codeExpiresAt - now) / 60000)}:${String(Math.floor((codeExpiresAt - now) / 1000) % 60).padStart(2, '0')}` : 'This code has expired. Request a new code.'}</p><div className="portal-id-actions"><button disabled={busy || now < resendAt || now < retryUntil} onClick={() => requestCode()}>{now < resendAt ? `Resend in ${Math.ceil((resendAt - now) / 1000)}s` : 'Resend code'}</button><button disabled={busy} onClick={() => { setChallenge(null); setCode(''); setNotice('') }}>Change booking details</button></div></>}
-    </div> : <>
+    <CamperInstall compact /></div> : <>
       {card ? <ParticipantIDCard card={card} onClose={() => setCard(null)} /> : new URLSearchParams(location.search).get('view') === 'feedback' && new URLSearchParams(location.search).has('channel') ? <CamperFeedback embedded replyCount={replyCount} selectedItemId={selectedCamper(orders, selection)?.participant.registration_item_id} /> : <CamperExperience replyCount={replyCount} orders={orders} selection={selection} onSelect={value => { access.invalidate(); setCard(null); setSelection(value) }} busy={busy} onOpenID={openID} onLogout={logout} onRefreshBookings={() => perform(load)} loggingOut={loggingOut} expiresAt={profile.expires_at} accountSettings={<PortalAccountSettings capabilities={capabilities} busy={busy} onVerify={() => recoverAccount('setup')} run={action => perform(ticket => action((path, body) => read(ticket, path, body)))} />} />}
     </>}
   </section>
