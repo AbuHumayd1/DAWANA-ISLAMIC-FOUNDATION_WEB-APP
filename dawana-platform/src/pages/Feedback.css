@@ -16,3 +16,22 @@
 .feedback-details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;white-space:pre-wrap}
 .feedback-form :focus-visible,.feedback-controls :focus-visible,.welfare-item button:focus-visible{outline:3px solid var(--gold,#b8860b);outline-offset:3px}
 .welfare-item button,.feedback-controls button{min-height:44px;padding:10px 16px;font:inherit}
+
+.dic-unread-count { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:22px; padding:0 6px; border-radius:999px; background:#b52d3e; color:white!important; font-size:11px; font-weight:700; line-height:1; flex-shrink:0; font-variant-numeric:tabular-nums; }
+.ops-app .ops-welfare-alert { display:inline-flex; align-items:center; gap:8px; padding:8px 12px; min-height:44px; border:1px solid var(--ops-ex-border); border-radius:12px; color:var(--ops-ex-text); text-decoration:none; }
+.ops-welfare-alert svg { width:20px; height:20px; }
+.ops-app .ops-nav-link .dic-unread-count,.ops-app .ops-nav-section .dic-unread-count { margin-inline-start:auto; }
+.ops-app .feedback-form textarea { min-height:104px; border-radius:12px; background:var(--ops-ex-surface); color:var(--ops-ex-text); border-color:var(--ops-ex-border); }
+.ops-app .welfare-item { padding:14px; margin-block:8px; border:1px solid var(--ops-ex-border); border-radius:12px; background:var(--ops-ex-surface); }
+.cp-experience .cp-navigation button { position:relative; }
+.cp-experience .cp-navigation button .dic-unread-count { position:absolute; top:2px; inset-inline-start:calc(50% + 8px); }
+.cp-experience .cw-care-links a,.cf-channel-nav button { gap:8px; }
+.cp-experience .cw-care-links a .dic-unread-count { margin-inline-start:auto; }
+.camper-feedback-shell .cf-complaint-history { display:grid; gap:14px; margin-block:20px; }
+.camper-feedback-shell .cf-complaint-history > button { justify-self:start; }
+.camper-feedback-shell .cf-complaint-record { border:1px solid #b79b5855; border-radius:18px; padding:18px; background:#fffdf7; color:#172420; overflow-wrap:anywhere; }
+.camper-feedback-shell[data-theme=dark] .cf-complaint-record { background:#15211c; color:#e7f2ee; border-color:#34483c; }
+.camper-feedback-shell .cf-complaint-record h3,.camper-feedback-shell .cf-complaint-record h4 { color:inherit; }
+.camper-feedback-shell .cf-official-replies > div { background:#edf4e9; color:#173a2c; padding:12px; border-radius:12px; margin-block:8px; }
+.camper-feedback-shell[data-theme=dark] .cf-official-replies > div { background:#203d30; color:#e7f2ee; }
+@media(max-width:600px){.ops-welfare-alert-label{display:none}.ops-app .ops-welfare-alert{padding:6px 8px;gap:4px}}
