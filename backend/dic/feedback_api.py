@@ -58,11 +58,13 @@ class CamperWelfareSubmitView(PortalView):
         item = portal_item(request,item_id(request.query_params))
         rows = WelfareReport.objects.filter(edition=item.order.edition,
             reporter_registrant=item.order.primary_registrant,
-            affected_participant=item.participant).order_by('-created_at')
-        # Explicit allowlist: no officer identity, notes, private events or reporter contacts.
+            affected_participant=item.participant).prefetch_related('events').order_by('-created_at')
+        # Explicit allowlist: only deliberately published replies, never notes, actor or internal changes.
         return Response({'results':[dict(id=str(row.pk),category=row.category,description=row.description,
             urgency=row.urgency,status=row.status,status_label=STATUSES[row.status],
-            time=row.created_at.isoformat()) for row in rows]})
+            time=row.created_at.isoformat(), responses=[dict(message=event.changes['camper_response'], time=event.created_at.isoformat())
+                for event in sorted(row.events.all(), key=lambda event: (event.created_at, event.pk))
+                if event.kind == 'updated' and isinstance(event.changes.get('camper_response'), str) and event.changes['camper_response']]) for row in rows]})
 
     def post(self,request):
         authorized_grant(request)
