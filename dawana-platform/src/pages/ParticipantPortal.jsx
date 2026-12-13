@@ -7,6 +7,7 @@ import { returnedCamperKey, selectedCamper } from '../services/camperSelection'
 import './ParticipantPortal.css'
 import '../components/dic/CamperExperience.css'
 import DigitalIDPresentation from '../components/dic/DigitalIDPresentation'
+import { useCamperReplyCount } from '../services/welfareNotifications'
 import CamperFeedback from './CamperFeedback'
 import CamperExperience from '../components/dic/CamperExperience'
 import CamperBrand from '../components/dic/CamperBrand'
@@ -274,6 +275,7 @@ export default function ParticipantPortal() {
     setNotice(result.detail)
   })
 
+  const replyCount = useCamperReplyCount(profile ? selectedCamper(orders, selection)?.participant.registration_item_id : null)
   if (checking || camperPhase === 'loading') return <section className="participant-portal cp-access-loading" aria-busy="true"><div className="cp-loading-indicator" aria-hidden="true" /><p role="status">Opening your portal…</p></section>
   if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state"><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
   return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : undefined}>
@@ -289,7 +291,7 @@ export default function ParticipantPortal() {
         {challenge && <label className="cp-remember-device"><input type="checkbox" checked={rememberDevice} disabled={!capabilities?.session?.remember_seconds} onChange={event => setRememberDevice(event.target.checked)} />Keep me signed in on this personal device (up to {sessionPersistenceLabel(capabilities?.session?.remember_seconds || 1800)}). Do not use on shared devices.</label>}
       </form>}{challenge && <><p className="cp-code-expiry" role="status">{now < codeExpiresAt ? `Code expires in ${Math.floor((codeExpiresAt - now) / 60000)}:${String(Math.floor((codeExpiresAt - now) / 1000) % 60).padStart(2, '0')}` : 'This code has expired. Request a new code.'}</p><div className="portal-id-actions"><button disabled={busy || now < resendAt || now < retryUntil} onClick={() => requestCode()}>{now < resendAt ? `Resend in ${Math.ceil((resendAt - now) / 1000)}s` : 'Resend code'}</button><button disabled={busy} onClick={() => { setChallenge(null); setCode(''); setNotice('') }}>Change booking details</button></div></>}
     </div> : <>
-      {card ? <ParticipantIDCard card={card} onClose={() => setCard(null)} /> : new URLSearchParams(location.search).get('view') === 'feedback' && new URLSearchParams(location.search).has('channel') ? <CamperFeedback embedded selectedItemId={selectedCamper(orders, selection)?.participant.registration_item_id} /> : <CamperExperience orders={orders} selection={selection} onSelect={value => { access.invalidate(); setCard(null); setSelection(value) }} busy={busy} onOpenID={openID} onLogout={logout} onRefreshBookings={() => perform(load)} loggingOut={loggingOut} expiresAt={profile.expires_at} accountSettings={<PortalAccountSettings capabilities={capabilities} busy={busy} onVerify={() => recoverAccount('setup')} run={action => perform(ticket => action((path, body) => read(ticket, path, body)))} />} />}
+      {card ? <ParticipantIDCard card={card} onClose={() => setCard(null)} /> : new URLSearchParams(location.search).get('view') === 'feedback' && new URLSearchParams(location.search).has('channel') ? <CamperFeedback embedded replyCount={replyCount} selectedItemId={selectedCamper(orders, selection)?.participant.registration_item_id} /> : <CamperExperience replyCount={replyCount} orders={orders} selection={selection} onSelect={value => { access.invalidate(); setCard(null); setSelection(value) }} busy={busy} onOpenID={openID} onLogout={logout} onRefreshBookings={() => perform(load)} loggingOut={loggingOut} expiresAt={profile.expires_at} accountSettings={<PortalAccountSettings capabilities={capabilities} busy={busy} onVerify={() => recoverAccount('setup')} run={action => perform(ticket => action((path, body) => read(ticket, path, body)))} />} />}
     </>}
   </section>
 }
