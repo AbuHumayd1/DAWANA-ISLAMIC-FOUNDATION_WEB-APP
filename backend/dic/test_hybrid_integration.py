@@ -37,7 +37,7 @@ class HybridPortraitIntegrationTests(SimpleTestCase):
         text = pdf[0].get_text()
         self.assertNotIn('SYNTHETIC CONCEPT',text)
         self.assertNotIn('NOT A VALID ID',text)
-        self.assertIn('Housing assignment pending',text)
+        self.assertIn('Housing assignment pending',' '.join(text.split()))
         self.assertNotIn(card['enrollment'].participant_number,text)
         self.assertIn('CAMP CLASS',text)
         from .portrait_pdf import mm
