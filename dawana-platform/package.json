@@ -4,12 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --test src/services/*.test.js",
-    "dev": "vite",
-    "build": "vite build",
+    "test": "node scripts/camper-icons.mjs && node --test src/services/*.test.js",
+    "dev": "node scripts/camper-icons.mjs && vite",
+    "build": "node scripts/camper-icons.mjs && vite build",
     "lint": "oxlint src scripts vite.config.js",
     "preview": "vite preview",
-    "build:staging": "node scripts/build-staging.mjs"
+    "build:staging": "node scripts/camper-icons.mjs && node scripts/build-staging.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
