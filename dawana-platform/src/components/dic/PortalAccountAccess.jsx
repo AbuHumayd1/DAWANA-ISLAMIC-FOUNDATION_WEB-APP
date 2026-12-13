@@ -4,7 +4,7 @@ import './PortalPhase3.css'
 
 export function PasswordField({ value, onChange, autoComplete = 'current-password', label = 'Password', required = true }) {
   const [visible, setVisible] = useState(false)
-  return <label>{label}<span className="cp-password-field"><input aria-label={label} required={required} maxLength={128} type={visible ? 'text' : 'password'} autoComplete={autoComplete} value={value} onChange={event => onChange(event.target.value)} /><button type="button" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'}>{visible ? 'Hide' : 'Show'}</button></span></label>
+  return <label>{label}<span className="cp-password-field"><input aria-label={label} required={required} maxLength={128} type={visible ? 'text' : 'password'} autoComplete={autoComplete} value={value} onChange={event => onChange(event.target.value)} /><button type="button" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{visible&&<path d="M3 3l18 18"/>}</svg></button></span></label>
 }
 
 export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, onTransition, recoveryAvailable = false, recoveryLoading = false, onCheckRecovery }) {
@@ -21,7 +21,7 @@ export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, 
     <fieldset disabled={!enabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
       <label className="cp-remember-device"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Keep me signed in</label>
       <button className="button" type="submit">{busy ? 'Signing in…' : 'Sign In'}</button></fieldset>
-  </form>{!enabled && <p role="status">Password accounts await approved setup. Contact authorized DIC staff if secure booking verification is unavailable.</p>}
+  </form>{!enabled && <p role="status">Password sign-in is currently unavailable. Please try again or use booking verification.</p>}
     <button type="button" className="cp-text-button cp-recovery-link" onClick={() => setRecoveryOpen(true)}>Forgot your sign-in details?</button>
   </div>
 }

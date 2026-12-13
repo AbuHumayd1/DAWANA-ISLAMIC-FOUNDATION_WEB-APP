@@ -40,3 +40,5 @@
 @media(prefers-reduced-motion:no-preference) { .cp-route button,.cp-route a { transition:transform .15s ease,background .15s ease; }.cp-route button:not(:disabled):active { transform:scale(.985); } }
 @media(prefers-reduced-motion:reduce) { .cp-route .cp-page { animation:none; } }
 @keyframes cp-enter { from { opacity:.5; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+
+.cp-route .cp-day-loading{display:grid;gap:14px;padding:18px;border:1px solid #b79b5844;border-radius:16px}.cp-route .cp-day-loading div{height:54px;border-radius:10px;background:currentColor;opacity:.07}.cp-route .cp-day-loading div:first-of-type{height:110px}.cp-route .cp-day-loading p{margin:0;font-size:14px}

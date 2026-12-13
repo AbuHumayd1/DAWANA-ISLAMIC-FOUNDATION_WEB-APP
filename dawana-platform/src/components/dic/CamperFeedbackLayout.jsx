@@ -9,7 +9,7 @@ export function FeedbackWelcome({ channel = 'daily' }) {
     final: ['Final camp evaluation', 'Reflect on the camp and help us improve future editions.'],
   }
   const [title,description] = copy[channel] || copy.daily
-  return <header className="cf-welcome"><div><span className="cf-eyebrow">CAMPER WORLD · YOUR VOICE</span><h1>{title}</h1><p>{description}</p></div><span className="cf-welcome-art" aria-hidden="true">✧</span></header>
+  return <header className="cf-welcome"><div><span className="cf-eyebrow">YOUR VOICE MATTERS</span><h1>{title}</h1><p>{description}</p></div></header>
 }
 
 export function FeedbackChannelNav({ channel, onChange, replyCount = 0 }) {

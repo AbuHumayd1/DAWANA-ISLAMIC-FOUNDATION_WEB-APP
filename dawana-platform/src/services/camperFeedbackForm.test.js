@@ -97,7 +97,7 @@ test('feedback navigation retains daily, complaint submission, status and final 
 
 test('feedback styling uses component scope, responsive rating grids and readable surface contrast',()=>{
   const css=fs.readFileSync(new URL('../components/dic/CamperFeedbackWorld.css',import.meta.url),'utf8')
-  postcss.parse(css).walkRules(rule=>{for(const selector of rule.selectors)assert.match(selector,/^\.(?:cw-feedback-page|cw-experience-form|cf-[\w-]+)/)})
+  postcss.parse(css).walkRules(rule=>{for(const selector of rule.selectors)assert.match(selector,/^(?:\.cp-route (?:\[data-theme=dark\] )?)?\.(?:cw-feedback-page|cw-experience-form|cf-[\w-]+)/)})
   assert.doesNotMatch(css,/@import|@font-face|:root\s*\{/)
   assert.match(css,/grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/)
   assert.match(css,/@media \(max-width:699px\)/)
