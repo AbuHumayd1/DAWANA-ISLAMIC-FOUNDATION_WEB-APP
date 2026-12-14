@@ -78,7 +78,10 @@ class IDReturnAndGuardianTests(PortalFixtures, TestCase):
         self.assertEqual(response.context_data['return_url'], reverse('admin:dic_campenrollment_changelist'))
         browser, _ = self.portal_client()
         response = browser.get(self.portal_card_url(), {'return_to': 'operations'})
-        self.assertEqual(response.context_data['return_url'], 'https://dawanaislamicfoundation.org/dic/participant?view=digital-id&camper=' + str(self.enrollment.pk))
+        self.assertEqual(response.context_data['return_url'], 'https://dawanaislamicfoundation.org/dic/participant?view=me&camper=' + str(self.enrollment.pk))
+        self.assertEqual(response.context_data['return_label'], 'Return to my profile')
+        response = browser.get(self.portal_card_url(), {'return_to': 'https://evil.invalid/'})
+        self.assertEqual(response.context_data['return_url'], 'https://dawanaislamicfoundation.org/dic/participant?view=me&camper=' + str(self.enrollment.pk))
 
     def test_approved_child_document_does_not_require_house_or_housing_configuration(self):
         from .housing_service import review_guardian

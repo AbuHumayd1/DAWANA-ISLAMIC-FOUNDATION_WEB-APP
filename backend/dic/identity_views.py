@@ -69,7 +69,7 @@ def _render_authorized_cards(request, enrollments, download=False, batch=False, 
     frontend = public_site(request)['public_site_url'].rstrip('/')
     return_url, return_label = reverse('admin:dic_campenrollment_changelist'), 'Return to Participant Directory'
     if portal:
-        return_url, return_label = frontend + '/dic/participant?view=digital-id', 'Return to My Digital ID'
+        return_url, return_label = frontend + '/dic/participant?view=me', 'Return to my profile'
         if len(cards) == 1:
             return_url += '&camper=' + str(cards[0]['enrollment'].pk)
     elif request.GET.get('return_to') == 'operations' and len(cards) == 1:
