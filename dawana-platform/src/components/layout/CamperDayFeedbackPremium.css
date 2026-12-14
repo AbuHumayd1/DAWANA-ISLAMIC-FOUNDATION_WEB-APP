@@ -48,7 +48,7 @@
 .cp-route .camper-feedback-shell .cf-portal-bottom a:focus-visible{outline:3px solid #b99b57;outline-offset:2px}
 .cp-route .camper-feedback-shell .cw-feedback-page{padding-bottom:24px}
 .cp-route .camper-feedback-shell .cf-back-link{font-weight:600;color:#42624d}
-.cp-route .camper-feedback-shell .cf-welcome{background:linear-gradient(125deg,#123f2e,#1c553e);border:1px solid #49765b;box-shadow:0 8px 24px #123a2b14}
+/* Feedback header presentation belongs to CamperFeedbackWorld.css. */
 .cp-route .camper-feedback-shell .cf-portal-bar a:focus-visible{outline:3px solid #b99b57;outline-offset:2px}
 .cp-route .camper-feedback-shell[data-theme=dark]{background:#111e18;color:#eaf4e9}
 .cp-route .camper-feedback-shell[data-theme=dark] .cf-portal-bar{background:#12241b;color:#eaf4e9;border-color:#365544}
