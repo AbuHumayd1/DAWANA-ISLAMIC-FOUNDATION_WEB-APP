@@ -113,7 +113,7 @@
 .cp-route .cp-auth .cp-auth-title p { margin:3px 0 0; color:#52665a; font-size:.92rem; line-height:1.55; }
 .cp-route .cp-auth .cp-auth-help { order:2; margin:0; }
 .cp-route .cp-auth .cp-back-link { font-size:.83rem; color:#386a52; text-decoration-thickness:1px; }
-.cp-route .cp-auth .participant-access-panel { max-width:520px; padding:clamp(22px,5vw,38px); border:1px solid #d5e1d6; border-radius:24px; background:#fffefa; box-shadow:0 18px 54px #0d352019,0 3px 10px #0d35200a; margin:0 auto; }
+.cp-route .cp-auth .participant-access-panel { max-width:520px; padding:clamp(22px,5vw,38px); border:1px solid var(--cw-line,#d5e1d6); border-radius:24px; background:var(--cw-surface,#fffefa); box-shadow:0 18px 54px #0d352019,0 3px 10px #0d35200a; margin:0 auto; }
 .cp-route .cp-auth .cp-auth-panel-header { margin:0 0 22px; padding:0 0 19px; border-bottom:1px solid #e6eadf; }
 .cp-route .cp-auth .cp-auth-eyebrow { display:block; color:#9b7b42; letter-spacing:.13em; font-size:.68rem; font-weight:700; }
 .cp-route .cp-auth .cp-auth-panel-header h2 { margin:7px 0 3px; color:#183e2e; font-size:1.3rem; line-height:1.25; }
