@@ -959,3 +959,20 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
  .ops-app.ops-executive .ops-sidebar.is-open{position:fixed;inset:var(--ops-mobile-header) auto 0 0;width:min(320px,90vw);max-width:90vw;height:auto;max-height:none;overflow-y:auto;overscroll-behavior:contain;z-index:39;padding-bottom:max(24px,env(safe-area-inset-bottom))}
  .ops-app.ops-executive .ops-drawer-backdrop{inset:var(--ops-mobile-header) 0 0;z-index:38}
 }
+
+/* Staff sign-in: centered as a single composition, not independent viewport rows. */
+main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);align-content:safe center;justify-items:center;min-height:100svh;padding:max(24px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));color:var(--heading)}
+.ops-login-page .ops-login-frame{display:grid;gap:18px;width:min(100%,440px);min-width:0}
+.ops-login-page .ops-login-utility{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;padding:0 2px}
+.ops-login-page .ops-login-utility .ops-website-link{display:inline-flex;align-items:center;min-height:44px;font-size:14px;text-decoration:none;color:var(--heading)}
+.ops-login-page .ops-login-utility .appearance-controls{display:flex;align-items:center;justify-content:flex-end;flex:none;margin:0;padding:0}
+.ops-login-page .ops-login-utility .theme-toggle{flex-shrink:0;transform:none;min-height:44px}
+.ops-login-page .ops-login-card{width:100%;margin:0;padding:clamp(22px,5vw,36px);border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--heading)}
+.ops-login-page .ops-login-heading{margin:26px 0 22px}.ops-login-page .ops-login-heading h1{font-size:clamp(26px,6vw,30px);line-height:1.2}.ops-login-page .ops-login-heading p{margin:8px 0 0;line-height:1.55}
+.ops-login-page .ops-login-form{gap:16px}.ops-login-page .ops-login-form label{font-size:14px;gap:7px}
+/* Safari zooms on focus when the computed input font is smaller than 16 CSS pixels. Preserve user pinch zoom. */
+.ops-login-page .ops-login-form input{box-sizing:border-box;font-size:16px;line-height:1.4;min-height:48px;padding:11px 12px;background:var(--panel);color:var(--heading);border-color:var(--line);border-radius:9px}
+.ops-login-page .ops-login-form input:focus-visible{outline:2px solid #b79b58;outline-offset:2px}
+.ops-login-page .ops-login-form .ops-button{min-height:48px;margin-top:4px;border-radius:9px}
+.ops-login-page .ops-login-footnote{margin:18px 0 0;font-size:13px;line-height:1.55}
+@media(max-height:600px){main.ops-login-page{align-content:start;padding-block:18px}.ops-login-page .ops-login-frame{gap:10px}.ops-login-page .ops-login-heading{margin:18px 0}}
