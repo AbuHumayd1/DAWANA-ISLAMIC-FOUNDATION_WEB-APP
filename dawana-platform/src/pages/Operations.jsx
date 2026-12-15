@@ -1,5 +1,5 @@
 import RegistrationTabs from '../components/operations/RegistrationTabs'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   downloadOperationsReport,
@@ -150,6 +150,7 @@ function Operations() {
   }
 
   const handleLogout = async () => {
+    setError(null)
     try {
       await signOut()
       setUser(null)
@@ -164,7 +165,7 @@ function Operations() {
 
   return (
     <Routes>
-      <Route element={<OperationsShell user={user} onLogout={handleLogout} />}>
+      <Route element={<OperationsShell user={user} onLogout={handleLogout} logoutError={error} />}>
         <Route index element={user.can_access_campsite ? <CampsiteFoundation user={user} /> : <EmptyState title="Campsite staff access required" detail="An active staff account with explicit DIC Operations permission is required." />} />
         <Route path="registration-overview" element={<DashboardPage />} />
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
@@ -235,13 +236,28 @@ function BrandLockup() {
   return <div className="ops-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation" /><span><strong>Da&apos;wãnã</strong><small>ISLAMIC FOUNDATION</small></span></div>
 }
 
-function OperationsShell({ user, onLogout }) {
+function OperationsShell({ user, onLogout, logoutError }) {
+  const accountRef = useRef(null)
+  const [signingOut, setSigningOut] = useState(false)
+  const requestLogout = async () => {
+    if (signingOut) return
+    setSigningOut(true)
+    try { await onLogout() } finally { setSigningOut(false) }
+  }
+  useEffect(() => {
+    const dismissAccount = event => { if (accountRef.current?.open && !accountRef.current.contains(event.target)) accountRef.current.open = false }
+    const escapeAccount = event => { if (event.key === 'Escape' && accountRef.current?.open) { accountRef.current.open = false; accountRef.current.querySelector('summary')?.focus(); event.stopImmediatePropagation() } }
+    document.addEventListener('pointerdown', dismissAccount)
+    document.addEventListener('keydown', escapeAccount, true)
+    return () => { document.removeEventListener('pointerdown', dismissAccount); document.removeEventListener('keydown', escapeAccount, true) }
+  }, [])
   const newComplaints = useNewComplaintCount(user)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
   const location = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
+    if (accountRef.current) accountRef.current.open = false
     // Preserve the officer's desktop sidebar choice between pages.
     // Only dismiss the navigation overlay on smaller screens.
     if (window.matchMedia('(max-width: 900px)').matches) setMenuOpen(false)
@@ -263,13 +279,13 @@ function OperationsShell({ user, onLogout }) {
         <Link to="/dic/operations" className="ops-top-brand"><BrandLockup /></Link>
         <div className="ops-top-spacer" />{newComplaints > 0 && <Link className="ops-welfare-alert" to="/dic/operations/welfare?status=new" aria-label={`${newComplaints} new welfare complaints`}> <Icon name="clipboard"/><span className="ops-welfare-alert-label">Complaints</span><span className="dic-unread-count">{newComplaints > 99 ? "99+" : newComplaints}</span></Link>}
         <div className="ops-header-appearance"><AppearanceControls /></div>
-        <details className="ops-account-menu">
-          <summary aria-label="Account and appearance"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
+        <details className="ops-account-menu" ref={accountRef}>
+          <summary aria-label="Staff account and sign out"><span className="ops-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><span className="ops-profile-copy"><strong>{user.display_name}</strong><small>{user.role}</small></span></summary>
           <div className="ops-account-popover">
             <Link className="ops-website-link" to="/">Main website</Link>
             {user.can_access_django_admin && <a className="ops-admin-link" href={backendUrl('/admin/')}>Administration</a>}
             <button type="button" onClick={event => { event.currentTarget.closest('details').open = false; setPasswordOpen(true) }}>Change password</button>
-            <button onClick={onLogout} aria-label="Sign out"><Icon name="logout" />Sign out</button>
+            <button type="button" onClick={requestLogout} disabled={signingOut} aria-label="Sign out"><Icon name="logout" />{signingOut ? 'Signing out…' : 'Sign out'}</button>
           </div>
         </details>
       </header>
@@ -281,9 +297,10 @@ function OperationsShell({ user, onLogout }) {
             {user.can_access_django_admin && <a className="ops-button ops-button-secondary" href={backendUrl('/admin/')}>Administration</a>}
             <button type="button" className="ops-button ops-button-secondary" onClick={() => setPasswordOpen(true)}>Change password</button>
           </div>
+          <button type="button" className="ops-sidebar-signout" onClick={requestLogout} disabled={signingOut}><Icon name="logout" />{signingOut ? 'Signing out…' : 'Sign out'}</button>
           <div className="ops-sidebar-footer"><span className="ops-live-dot" />Staff workspace</div>
         </aside>
-        <main className="ops-main"><Outlet /></main>
+        <main className="ops-main">{logoutError && <p role="alert" className="ops-signout-error">{logoutError}</p>}<Outlet /></main>
       </div>
       {passwordOpen && <StaffPasswordChange onChangePassword={changeOperationsPassword} onClose={() => setPasswordOpen(false)} />}
     </div>
