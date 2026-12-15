@@ -935,3 +935,27 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
  .ops-app.ops-executive .compact-checkin-list .ops-button { min-height:44px; }
  .ops-app.ops-executive .aftercamp-edition-picker > label { position:static; margin-top:8px; box-shadow:none; }
 }
+
+/* Staff navigation: one consistent mobile header grid, with overlays anchored to the actual header. */
+.ops-app.ops-executive .ops-topbar{position:sticky;top:0;z-index:40;overflow:visible;backdrop-filter:none}
+.ops-app.ops-executive .ops-account-menu:not([open]) .ops-account-popover{display:none}
+.ops-app.ops-executive .ops-account-popover{right:0;left:auto;max-width:calc(100vw - 24px);max-height:calc(100dvh - 90px);overflow-y:auto;color:var(--ops-ex-text)}
+.ops-app.ops-executive .ops-account-popover .ops-admin-link{display:flex}
+.ops-app.ops-executive .ops-sidebar-signout{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;margin-top:16px;border:1px solid #ffffff35;border-radius:8px;background:transparent;color:#f0f5f2;text-align:left;cursor:pointer;flex-shrink:0}
+.ops-sidebar-signout svg{width:18px;height:18px;flex:none}.ops-signout-error{padding:12px;border:1px solid #c65e5e;border-radius:8px;color:var(--ops-ex-text)}
+@media(max-width:900px){
+ .ops-app.ops-executive{--ops-mobile-header:64px}
+ .ops-app.ops-executive .ops-topbar{display:grid;grid-template-columns:44px minmax(0,1fr) 44px 44px;grid-template-rows:minmax(44px,auto);align-items:center;gap:6px;padding:10px 12px;min-height:var(--ops-mobile-header);height:auto}
+ .ops-app.ops-executive .ops-top-spacer{display:none}
+ .ops-app.ops-executive .ops-menu-toggle{grid-column:1;grid-row:1;width:44px;height:44px}
+ .ops-app.ops-executive .ops-top-brand{grid-column:2;grid-row:1;min-width:0;overflow:hidden}
+ .ops-app.ops-executive .ops-brand{min-width:0;gap:6px}.ops-app.ops-executive .ops-brand>span{min-width:0}.ops-app.ops-executive .ops-brand small{font-size:9px;letter-spacing:.04em;white-space:normal}
+ .ops-app.ops-executive .ops-header-appearance{grid-column:3;grid-row:1;margin:0;justify-content:center;min-width:0}.ops-app.ops-executive .ops-header-appearance .theme-toggle{transform:scale(.72);transform-origin:center}
+ .ops-app.ops-executive .ops-account-menu{grid-column:4;grid-row:1;min-width:0;justify-self:end}
+ .ops-app.ops-executive .ops-account-menu summary{width:44px;height:44px;padding:4px;justify-content:center;gap:0}.ops-app.ops-executive .ops-account-menu summary::after{display:none}
+ .ops-app.ops-executive .ops-account-popover{right:0;left:auto;width:min(260px,calc(100vw - 24px));z-index:60}
+ .ops-app.ops-executive .ops-welfare-alert{grid-column:2/-1;grid-row:2;justify-self:end}
+ .ops-app.ops-executive:has(.ops-welfare-alert){--ops-mobile-header:108px}
+ .ops-app.ops-executive .ops-sidebar.is-open{position:fixed;inset:var(--ops-mobile-header) auto 0 0;width:min(320px,90vw);max-width:90vw;height:auto;max-height:none;overflow-y:auto;overscroll-behavior:contain;z-index:39;padding-bottom:max(24px,env(safe-area-inset-bottom))}
+ .ops-app.ops-executive .ops-drawer-backdrop{inset:var(--ops-mobile-header) 0 0;z-index:38}
+}
