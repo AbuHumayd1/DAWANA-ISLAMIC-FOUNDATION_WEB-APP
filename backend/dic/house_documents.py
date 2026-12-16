@@ -9,18 +9,20 @@ from .models import House, HouseAllocation, CampEnrollment, RegistrationOrderIte
 from .registration_scope import active_orders
 from .scoring_catalogue import INDIVIDUAL_ACTIVITIES, COLLECTIVE_ACTIVITIES, PRAYERS, RAWATIB
 from .portrait_pdf import require_pdf_dependencies
+from .arrival_registers import registration_rows, summarize, status_text, register_xlsx, snapshot_time
 
 def roster(edition, house):
     ids = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).values('participant_id')
     allocations = HouseAllocation.objects.filter(edition=edition, house=house, status='allocated', participant_id__in=ids).select_related('participant').order_by('participant__full_name','participant_id')
     numbers = dict(CampEnrollment.objects.filter(edition=edition, participant_id__in=ids).values_list('participant_id','participant_number'))
+    statuses = registration_rows(edition)
     seen = set()
     rows = []
     for allocation in allocations:
         if allocation.participant_id in seen:
             continue
         seen.add(allocation.participant_id)
-        rows.append(dict(participant_id=allocation.participant_id, name=allocation.participant.full_name, number=numbers.get(allocation.participant_id,'') or 'Not issued'))
+        rows.append(dict(participant_id=allocation.participant_id, name=allocation.participant.full_name, number=numbers.get(allocation.participant_id,'') or 'Not issued', **statuses[str(allocation.participant_id)]))
     return rows
 
 def score_breakdown(rows, scores, awards):
@@ -82,7 +84,8 @@ def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
             ['Recorded date', 'Activity', 'Action', 'Points'],
             [[row.created_at.date(), row.activity, row.entry_type, row.points] for row in scores], [90,265,90,74])
     elif not day:
-        section('House membership register','Private operational copy. Do not circulate outside authorised camp staff.',['No.','Camper name','Participant ID'],base,[32,312,175])
+        stats = summarize(rows)
+        section('House membership register', f"Printed: {snapshot_time()} | Registered: {stats['registered']} | Checked in: {stats['checked_in']} | Awaiting check-in: {stats['awaiting_check_in']}. Routine clearance requires both; refer pending cases to the desk. Confidential staff copy.", ['No.','Camper name','Participant ID','Registered','Checked in'], [r + list(status_text(rows[i])) for i,r in enumerate(base)], [29,205,145,65,71])
     else:
         # Use full activity descriptions. The catalogue remains the only scoring authority.
         def readable(value):
@@ -148,7 +151,7 @@ class HouseDocumentsView(OperationsBaseView):
         rows = roster(edition,house)
         output = request.query_params.get('output','')
         if not output:
-            return Response(dict(house=house.name,members=rows,start_date=edition.camp_start_date,end_date=edition.camp_end_date,can_view_scores=request.user.has_perm('dic.can_view_dic_scores')))
+            return Response(dict(house=house.name,members=rows,totals=summarize(rows),generated_at=snapshot_time(),start_date=edition.camp_start_date,end_date=edition.camp_end_date,can_view_scores=request.user.has_perm('dic.can_view_dic_scores')))
         if output not in ('register','worksheet','scores'):
             raise ValidationError('Choose register, worksheet or scoring report.')
         day = None
@@ -169,8 +172,11 @@ class HouseDocumentsView(OperationsBaseView):
             require_activity_storage()
             scores = list(HouseScoreTransaction.objects.filter(edition=edition,house=house).order_by('created_at','pk'))
             awards = {award.ledger_entry_id: award for award in ActivityAward.objects.filter(edition=edition, house=house).select_related('participant')}
-        pdf = render_house_pdf(edition,house,rows,day,scores,awards)
+        fmt = request.query_params.get('format', 'pdf')
+        if fmt not in ('pdf', 'xlsx') or (fmt == 'xlsx' and output != 'register'):
+            raise ValidationError('Excel is available for the membership register only.')
+        pdf = register_xlsx(edition,house.name,rows) if fmt == 'xlsx' else render_house_pdf(edition,house,rows,day,scores,awards)
         DICAdminAuditEvent.objects.create(actor=request.user,action='house_document_exported',target_type='House',target_id=str(house.pk),details=dict(edition=edition.pk,output=output,count=len(rows),date=str(day) if day else None))
-        response = HttpResponse(pdf,content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="house-{house.pk}-{output}.pdf"'
+        response = HttpResponse(pdf,content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' if fmt == 'xlsx' else 'application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="house-{house.pk}-{output}.{fmt}"'
         return response
