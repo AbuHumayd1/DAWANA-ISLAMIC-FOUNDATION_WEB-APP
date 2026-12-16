@@ -2,7 +2,7 @@ import ArrivalMonitor from '../components/operations/ArrivalMonitor'
 import CampCountdown,{useCampClock} from '../components/dic/CampCountdown'
 import './CampCommandCentre.css'
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { getOperationsData } from '../services/operationsApi'
 import { campsiteModules, campsiteMetricValue, campsiteOverviewPath } from '../services/campsiteModules'
 import { HelpDetails } from '../components/operations/OperationsControls'
@@ -52,8 +52,7 @@ export function CampsiteMetrics({ metrics, definitions, phase }) {
 }
 
 export default function CampsiteFoundation({ user }) {
-  const [params, setParams] = useSearchParams()
-  const edition = params.get('edition') || ''
+  const edition = ''
   const [state, setState] = useState({ data: null, error: '', path: '' })
   const [refresh, setRefresh] = useState(0)
   useEffect(() => { const timer = window.setInterval(() => { if (!document.hidden) setRefresh(value => value+1) }, 60000); return () => window.clearInterval(timer) }, [])
@@ -79,16 +78,11 @@ export default function CampsiteFoundation({ user }) {
   const scoped = key => '/dic/operations/' + key + (data?.edition ? '?edition=' + encodeURIComponent(data.edition.id) : '')
   return <div className="camp-command-centre" data-phase={phase}>
     <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div></div>
-    {error ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button ops-button-secondary" onClick={() => { setState({ data: null, error: '', path: '' }); setRefresh(value => value+1) }}>Retry overview</button>{edition && <button className="ops-button ops-button-secondary" onClick={() => setParams({})}>Use current edition</button>}</section>
+    {error ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button ops-button-secondary" onClick={() => { setState({ data: null, error: '', path: '' }); setRefresh(value => value+1) }}>Retry overview</button></section>
       : loading || !data ? <section className="ops-panel" aria-busy="true" role="status">Loading authorised campsite information…</section>
         : <>
-          <label className="ops-filter campsite-edition">Camp edition<select value={data.edition?.id || ''} onChange={event => setParams({ edition: event.target.value })}>
-            {!data.edition && <option value="">No camp edition configured</option>}
-            {(data.editions || []).map(item => <option key={item.id} value={item.id}>{item.name} ({item.year})</option>)}
-          </select></label>
           {!data.edition ? <section className="ops-panel"><h2>No camp edition configured</h2><p>An authorised administrator must configure the camp before operational metrics are available.</p></section>
-            : <><p className="campsite-context">Showing <strong>{data.edition.name}</strong>.</p>
-              <ArrivalMonitor edition={data.edition.id}/><CampCountdown edition={data.edition} staff compact /><h2 className="command-section-title">{phase === 'before' ? 'Registration & readiness' : 'Camp operational overview'}</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} phase={phase} />
+            : <><CampCountdown edition={data.edition} staff compact /><ArrivalMonitor edition={data.edition.id}/><h2 className="command-section-title">{phase === 'before' ? 'Registration & readiness' : 'Camp operational overview'}</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} phase={phase} />
               <p className="ops-small-note">Metrics refresh every minute while this page is visible. Daily attendance is separate from initial arrival.</p></>}
         </>}
     <section className="ops-panel command-shortcuts"><h2>Operations shortcuts</h2><div className="campsite-module-grid">
