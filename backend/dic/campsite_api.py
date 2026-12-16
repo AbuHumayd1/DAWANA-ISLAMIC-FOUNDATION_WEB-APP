@@ -16,7 +16,7 @@ def require_campsite_staff(user):
         raise PermissionDenied('Active authorized campsite staff access is required.')
 
 
-def campsite_metrics(edition):
+def campsite_metrics(edition, arrival_snapshot=None):
     """Use the existing ID eligibility definition without preparing or issuing IDs."""
     items = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).select_related(
         'participant', 'order', 'category').order_by('participant_id', 'pk')
@@ -50,6 +50,8 @@ def campsite_metrics(edition):
     if CampCheckIn._meta.db_table in connection.introspection.table_names():
         arrived = set(CampCheckIn.objects.filter(edition=edition, participant_id__in=seen)
                       .values_list('participant_id', flat=True))
+    if arrival_snapshot is not None:
+        arrival_snapshot.update(seen=seen, eligible=eligible, arrived=arrived)
     from .headcount_api import additional_count
     additional = additional_count(edition)
     return dict(additional_attendees=additional, total_recorded_arrivals=len(arrived)+additional if arrived is not None and additional is not None else None, checked_in=len(arrived) if arrived is not None else None,
@@ -66,9 +68,33 @@ class CampsiteOverviewView(OperationsBaseView):
         require_campsite_staff(request.user)
         edition = _edition_from_request(request)
         editions = list(CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year'))
+        snapshot = {}
+        metrics = campsite_metrics(edition, arrival_snapshot=snapshot) if edition else None
+        arrival = None
+        if edition and snapshot.get('arrived') is not None:
+            from .models import AcademicAssignment, AcademicClass, House
+            seen, eligible, arrived = (snapshot[key] for key in ('seen', 'eligible', 'arrived'))
+            def counts(ids):
+                ids = set(ids) & seen
+                return dict(registered=len(ids & eligible), checked_in=len(ids & arrived),
+                    awaiting_check_in=len((ids & eligible)-arrived),
+                    needs_registration_review=len(ids-eligible), cleared=len(ids & eligible & arrived))
+            classes, houses = [], []
+            if request.user.has_perm('dic.manage_dic_classes'):
+                members = {}
+                for cid, pid in AcademicAssignment.objects.filter(edition=edition).values_list('academic_class_id','participant_id'):
+                    members.setdefault(cid,set()).add(pid)
+                classes = [dict(name=name, **counts(members.get(cid, set()))) for cid,name in AcademicClass.objects.filter(edition=edition,active=True).values_list('pk','name')]
+            if request.user.has_perm('dic.view_houseallocation'):
+                members = {}
+                for hid,pid in HouseAllocation.objects.filter(edition=edition,status='allocated').values_list('house_id','participant_id'):
+                    members.setdefault(hid,set()).add(pid)
+                houses = [dict(name=name, **counts(members.get(hid,set()))) for hid,name in House.objects.filter(edition=edition).values_list('pk','name')]
+            arrival = dict(totals=counts(seen), classes=classes, houses=houses, generated_at=timezone.now().isoformat())
         return Response(dict(
+            arrival=arrival,
             edition=dict(id=edition.pk, name=edition.name, year=edition.year, camp_start_date=edition.camp_start_date.isoformat(), camp_end_date=edition.camp_end_date.isoformat()) if edition else None,
-            editions=editions, metrics=campsite_metrics(edition) if edition else None,
+            editions=editions, metrics=metrics,
             definitions=dict(
                 registered_participants='Distinct participants with active registration items in this edition; trashed, archived, expired and cancelled bookings are excluded.',
                 eligible_participants='Existing ID eligibility: confirmed registration, trusted payment evidence and no unresolved source or identity restriction.',
