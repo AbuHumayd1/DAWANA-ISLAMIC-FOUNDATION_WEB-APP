@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { getOperationsData, postOperationsData } from '../services/operationsApi'
 import { assignmentPayload, draftPayload, localDateTime, managementPath } from '../services/campManagement'
+import { ArrivalTable, ArrivalTotals, useArrivalSnapshot } from '../components/operations/ArrivalMonitor'
 import OperationsDialog from '../components/operations/OperationsDialog'
 import './CampManagement.css'
 
@@ -95,17 +96,17 @@ export function AssignmentEditor({ camper, target, busy, onSave, onCancel, embed
 
 function ClassRegisterDialog({edition,row,onClose}) {
   const path = '/classes/'+row.id+'/register/?edition='+encodeURIComponent(edition)
-  const resource = useResource(path)
+  const resource = useArrivalSnapshot(path)
   const [day,setDay] = useState('')
   const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
   const selected = day || resource.data?.start_date || ''
   const url = base+path+'&scope=all'
   return <OperationsDialog label={'Print '+row.name+' register'} onDismiss={onClose}>
-    <h2>{row.name} — class registers</h2><Status resource={resource}/>
-    {resource.data&&<><p>{resource.data.total} assigned campers. Both registers include every assigned camper.</p>
-      <div className="cm-actions"><a className="ops-button ops-button-secondary" href={url+'&output=register'}>Download class register (PDF)</a></div>
+    <h2>{row.name} — class registers</h2>{resource.error&&<p role="alert">{resource.error} — verify latest status at the desk.</p>}{!resource.data&&!resource.error&&<p>Loading register…</p>}
+    {resource.data&&<><ArrivalTotals totals={resource.data.totals}/><ArrivalTable rows={resource.data.members}/><p>{resource.data.total} assigned campers. Both registers include every assigned camper.</p>
+      <div className="cm-actions"><a className="ops-button ops-button-secondary" href={url+'&output=register'}>Download class register (PDF)</a><a className="ops-button ops-button-secondary" href={url+'&output=register&format=xlsx'}>Excel register</a></div>
       <label className="cm-field">Meal register date<input type="date" min={resource.data.start_date} max={resource.data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label>
-      <div className="cm-actions"><a className="ops-button ops-button-primary" href={url+'&output=meals&date='+encodeURIComponent(selected)}>Download attendance and meal register (PDF)</a></div>
+      <div className="cm-actions"><a className="ops-button ops-button-primary" href={url+'&output=meals&date='+encodeURIComponent(selected)}>Download attendance and meal register (PDF)</a><a className="ops-button ops-button-secondary" href={url+'&output=meals&format=xlsx&date='+encodeURIComponent(selected)}>Excel meal register</a></div>
     </>}
     <button type="button" onClick={onClose}>Close</button>
   </OperationsDialog>
