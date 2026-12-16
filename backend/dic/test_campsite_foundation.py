@@ -37,7 +37,7 @@ class CampsiteFoundationTests(SimpleTestCase):
             response = self.request(self.user(),'?edition=2026')
         self.assertEqual(response.status_code,200)
         self.assertEqual(select.call_args.args[0].query_params['edition'],'2026')
-        metrics.assert_called_once_with(edition)
+        metrics.assert_called_once_with(edition, arrival_snapshot={})
         self.assertEqual(response.data['edition'],dict(id=2026,name='Synthetic Edition',year=2026,
             camp_start_date='2026-12-23',camp_end_date='2027-01-01'))
         self.assertEqual(response['Cache-Control'],'no-store')
@@ -109,3 +109,22 @@ class CampsiteFoundationTests(SimpleTestCase):
         self.assertEqual(result,dict(additional_attendees=None,total_recorded_arrivals=None,checked_in=None,eligible_not_arrived=None,registered_participants=4,eligible_participants=2,
             awaiting_payment_verification=1,assigned_participants=1,awaiting_house_assignment=1,
             active_ids=1,requiring_attention=1,complimentary_tutors=0,attendance=None))
+
+    def test_arrival_summary_reuses_eligibility_and_exposes_no_personal_records(self):
+        edition = SimpleNamespace(pk=2026,name='Synthetic Edition',year=2026,
+            camp_start_date=date(2026,12,23),camp_end_date=date(2027,1,1))
+        def metrics(edition, arrival_snapshot=None):
+            arrival_snapshot.update(seen={1,2,3}, eligible={1,2}, arrived={1,3})
+            return {'eligible_participants':2}
+        with patch('dic.campsite_api._edition_from_request',return_value=edition), \
+             patch('dic.campsite_api.CampEdition.objects') as editions, \
+             patch('dic.campsite_api.campsite_metrics',side_effect=metrics) as summary:
+            editions.order_by.return_value.values.return_value = []
+            response = self.request(self.user())
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(summary.call_count,1)
+        arrival = response.data['arrival']
+        self.assertEqual(arrival['totals'],dict(registered=2,checked_in=2,awaiting_check_in=1,needs_registration_review=1,cleared=1))
+        self.assertEqual(arrival['classes'],[])
+        self.assertEqual(arrival['houses'],[])
+        self.assertNotIn('rows',arrival)
