@@ -11,6 +11,7 @@ from .launch_operations_api import LaunchOperationsBase, edition_for
 from .models import AcademicClass, AcademicAssignment, CampEnrollment, CampCheckIn, RegistrationOrderItem, DICAdminAuditEvent, LAGOS_TIME_ZONE
 from .registration_scope import active_orders
 from .portrait_pdf import require_pdf_dependencies
+from .arrival_registers import registration_rows, summarize, status_text, register_xlsx, snapshot_time
 
 
 def class_roster(edition, academic_class):
@@ -22,9 +23,9 @@ def class_roster(edition, academic_class):
     ).select_related('participant').order_by('participant__full_name','participant_id'))
     ids = [row.participant_id for row in assignments]
     numbers = dict(CampEnrollment.objects.filter(edition=edition,participant_id__in=ids).values_list('participant_id','participant_number'))
-    arrived = set(CampCheckIn.objects.filter(edition=edition,participant_id__in=ids).values_list('participant_id',flat=True))
+    statuses = registration_rows(edition)
     return [dict(name=row.participant.full_name, number=numbers.get(row.participant_id) or 'Not issued',
-                 checked_in=row.participant_id in arrived) for row in assignments]
+                 **statuses[str(row.participant_id)]) for row in assignments]
 
 
 def render_class_register(edition, academic_class, rows, day=None, checked_only=False):
@@ -54,13 +55,13 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
         canvas.drawString(34,55,'Class official: __________________________  Signature: _______________________')
         canvas.drawString(34,39,'Confidential operational copy | Secretariat / class officials only')
         canvas.restoreState()
-    heading = ['No.','Camper name','Participant ID']
-    widths = [29,290,196]
-    records = [[i,row['name'],row['number']] for i,row in enumerate(rows,1)]
+    heading = ['No.','Camper name','Participant ID','Registered','Checked in']
+    widths = [29,205,145,65,71]
+    records = [[i,row['name'],row['number'],*status_text(row)] for i,row in enumerate(rows,1)]
     if day:
-        heading = ['No.','Camper name','Participant ID','Present','B','L','D']
-        widths = [26,187,126,56,40,40,40]
-        records = [[i,row['name'],row['number'],'','','',''] for i,row in enumerate(rows,1)]
+        heading = ['No.','Camper name','Participant ID','Registered','Checked in','Present','B','L','D']
+        widths = [24,145,110,57,57,44,26,26,26]
+        records = [[i,row['name'],row['number'],*status_text(row),'','','',''] for i,row in enumerate(rows,1)]
     # A full-width table with repeated headings and generous blank marking space.
     table = Table([[p(v) for v in heading]]+[[p(v) for v in row] for row in records],colWidths=widths,repeatRows=1)
     table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#e2ede6')),
@@ -69,6 +70,8 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
     story = [Paragraph(escape(title),styles['Heading1']), p(edition.name), Paragraph(escape(academic_class.name),styles['Heading2']),
         p(f'Date: {day.isoformat() if day else "Membership snapshot"} | Printed: {snapshot}'),
         p(f'{"Checked-in campers only" if checked_only else "All current active assigned campers"} | Total listed: {len(rows)}')]
+    stats = summarize(rows)
+    story += [p(f"Registered: {stats['registered']} | Checked in: {stats['checked_in']} | Awaiting check-in: {stats['awaiting_check_in']} | Registration review: {stats['needs_registration_review']}"), p('Routine clearance requires verified registration and check-in. Refer pending cases to the desk; provide supervised welfare support as needed.')]
     if day:
         story += [p('Tick Present for attendance; B = breakfast, L = lunch, D = dinner. Tick each meal once, when actually served. Blank means not confirmed.')]
     story += [Spacer(1,10),table]
@@ -91,7 +94,7 @@ class ClassRegisterView(LaunchOperationsBase):
         rows = class_roster(edition,academic_class)
         if not output:
             return Response(dict(name=academic_class.name,total=len(rows),checked_in=sum(row['checked_in'] for row in rows),
-                start_date=edition.camp_start_date,end_date=edition.camp_end_date))
+                start_date=edition.camp_start_date,end_date=edition.camp_end_date, members=rows, totals=summarize(rows), generated_at=snapshot_time()))
         day = None
         if output == 'meals':
             try:
@@ -101,9 +104,12 @@ class ClassRegisterView(LaunchOperationsBase):
             if not edition.camp_start_date <= day <= edition.camp_end_date:
                 raise ValidationError('Choose a date within this camp edition.')
         
-        pdf = render_class_register(edition,academic_class,rows,day,scope=='checked-in')
+        fmt = request.query_params.get('format', 'pdf')
+        if fmt not in ('pdf', 'xlsx'):
+            raise ValidationError('Choose PDF or Excel.')
+        pdf = register_xlsx(edition, academic_class.name, rows, day) if fmt == 'xlsx' else render_class_register(edition,academic_class,rows,day,scope=='checked-in')
         DICAdminAuditEvent.objects.create(actor=request.user,action='class_register_exported',target_type='AcademicClass',
             target_id=str(academic_class.pk),details=dict(edition=edition.pk,output=output,scope=scope,count=len(rows),date=str(day) if day else None))
-        response = HttpResponse(pdf,content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="dic-class-{academic_class.pk}-{output}.pdf"'
+        response = HttpResponse(pdf,content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' if fmt == 'xlsx' else 'application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="dic-class-{academic_class.pk}-{output}.{fmt}"'
         return response

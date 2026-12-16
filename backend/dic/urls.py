@@ -72,6 +72,7 @@ from .participant_api import (
 
 from .house_documents import HouseDocumentsView
 from .class_register import ClassRegisterView
+from .arrival_registers import ArrivalMonitorView
 
 from .headcount_api import HeadcountView
 
@@ -118,6 +119,7 @@ urlpatterns = [
     path('operations/welfare/notifications/',WelfareNotificationsView.as_view(),name='welfare-notifications'),
     path('operations/welfare/',WelfareReportsView.as_view(),name='welfare-reports'),
     path('operations/welfare/<uuid:report_id>/',WelfareReportDetailView.as_view(),name='welfare-detail'),
+    path('operations/arrival-monitor/', ArrivalMonitorView.as_view(), name='operations-arrival-monitor'),
     path('operations/campsite/', CampsiteOverviewView.as_view(), name='operations-campsite'),
     path('operations/check-in/', CampCheckInView.as_view(), name='operations-check-in'),
     path('operations/scoring/', HouseScoringView.as_view(), name='operations-scoring'),

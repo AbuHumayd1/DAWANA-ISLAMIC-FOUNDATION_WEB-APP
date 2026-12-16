@@ -1,3 +1,4 @@
+import ArrivalMonitor from '../components/operations/ArrivalMonitor'
 import CampCountdown,{useCampClock} from '../components/dic/CampCountdown'
 import './CampCommandCentre.css'
 import { useEffect, useState } from 'react'
@@ -87,7 +88,7 @@ export default function CampsiteFoundation({ user }) {
           </select></label>
           {!data.edition ? <section className="ops-panel"><h2>No camp edition configured</h2><p>An authorised administrator must configure the camp before operational metrics are available.</p></section>
             : <><p className="campsite-context">Showing <strong>{data.edition.name}</strong>.</p>
-              <CampCountdown edition={data.edition} staff compact /><h2 className="command-section-title">{phase === 'before' ? 'Registration & readiness' : 'Camp operational overview'}</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} phase={phase} />
+              <ArrivalMonitor edition={data.edition.id}/><CampCountdown edition={data.edition} staff compact /><h2 className="command-section-title">{phase === 'before' ? 'Registration & readiness' : 'Camp operational overview'}</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} phase={phase} />
               <p className="ops-small-note">Metrics refresh every minute while this page is visible. Daily attendance is separate from initial arrival.</p></>}
         </>}
     <section className="ops-panel command-shortcuts"><h2>Operations shortcuts</h2><div className="campsite-module-grid">

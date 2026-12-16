@@ -1,3 +1,4 @@
+import { ArrivalTable, ArrivalTotals, useArrivalSnapshot } from '../components/operations/ArrivalMonitor'
 import RegistrationTabs from '../components/operations/RegistrationTabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -615,15 +616,16 @@ function PaymentTable({ rows, count }) {
 
 function HouseDocuments({ house, edition, onClose }) {
   const path = '/houses/' + house.id + '/documents/?edition=' + edition
-  const {data, loading, error, retry} = useData(path)
+  const {data,error} = useArrivalSnapshot(path)
+  const loading = !data&&!error
   const [day, setDay] = useState('')
   const selected = day || data?.start_date || ''
   const base = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic/operations'
   return <OperationsDialog label={`${house.name} members and downloads`} onDismiss={onClose}>
     <div className="ops-panel-heading"><h2>{house.name} — members</h2><button type="button" className="ops-button" onClick={onClose}>Close</button></div>
-    {loading && <LoadingState />}{error && <ErrorState error={error} onRetry={retry}/>}
-    {data && <><p>{data.members.length} assigned members</p><div className="ops-house-document-actions"><a className="ops-button ops-button-secondary" href={base + path + '&output=register'}>Download register (PDF)</a>{data.can_view_scores && <a className="ops-button ops-button-secondary" href={base+path+'&output=scores'}>Download scoring report (PDF)</a>}<label className="ops-form-field">Activity date<input type="date" min={data.start_date} max={data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label><a className="ops-button ops-button-primary" href={base+path+'&output=worksheet&date='+encodeURIComponent(selected)}>Download daily worksheet (PDF)</a></div>
-      <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Name</th><th>Participant ID</th></tr></thead><tbody>{data.members.map((member,i)=><tr key={i}><td>{member.name}</td><td>{member.number}</td></tr>)}</tbody></table></div></>}
+    {loading && <LoadingState />}{error && <p role="alert">{error} — verify latest status at the desk.</p>}
+    {data && <><ArrivalTotals totals={data.totals}/><p>{data.members.length} assigned members</p><div className="ops-house-document-actions"><a className="ops-button ops-button-secondary" href={base + path + '&output=register'}>Download register (PDF)</a><a className="ops-button ops-button-secondary" href={base+path+'&output=register&format=xlsx'}>Excel register</a>{data.can_view_scores && <a className="ops-button ops-button-secondary" href={base+path+'&output=scores'}>Download scoring report (PDF)</a>}<label className="ops-form-field">Activity date<input type="date" min={data.start_date} max={data.end_date} value={selected} onChange={e=>setDay(e.target.value)}/></label><a className="ops-button ops-button-primary" href={base+path+'&output=worksheet&date='+encodeURIComponent(selected)}>Download daily worksheet (PDF)</a></div>
+      <ArrivalTable rows={data.members}/></>}
   </OperationsDialog>
 }
 
