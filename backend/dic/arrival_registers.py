@@ -2,7 +2,6 @@
 import io
 from django.utils import timezone
 from django.http import HttpResponse
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
 from .campsite_api import require_campsite_staff
@@ -39,7 +38,7 @@ def status_text(row):
 
 def register_xlsx(edition, name, rows, day=None):
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     book = Workbook()
     sheet = book.active
