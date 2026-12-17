@@ -100,3 +100,18 @@ test('approved activities stay within Camper Explore and use only the moderated 
   assert.match(source,/Array\.isArray\(result\.activities\)/)
   assert.equal(approvedActivities instanceof Function,true)
 })
+
+
+test('splash paints the iOS safe-area canvas and restores portal-specific document settings on exit', () => {
+  const portal = fs.readFileSync(new URL('../pages/ParticipantPortal.jsx',import.meta.url),'utf8')
+  const css = fs.readFileSync(new URL('../components/dic/CamperLaunch.css',import.meta.url),'utf8')
+  assert.ok(portal.includes("html.classList.add('cw-splash-active')"))
+  assert.ok(portal.includes("return () => html.classList.remove('cw-splash-active')"))
+  assert.ok(portal.includes('viewport-fit=cover'))
+  assert.ok(portal.includes('viewport.content=previousViewport'))
+  assert.ok(portal.includes("statusBar.content='black-translucent'"))
+  assert.ok(portal.includes('statusBar.remove()'))
+  assert.match(css,/html\.cw-splash-active[^{}]*\{background:#103e30!important;color-scheme:dark\}/)
+  assert.ok(css.includes('env(safe-area-inset-top,0px)'))
+  assert.ok(css.includes('env(safe-area-inset-bottom,0px)'))
+})
