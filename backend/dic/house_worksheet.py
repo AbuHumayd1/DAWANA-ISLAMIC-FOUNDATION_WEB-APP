@@ -14,7 +14,7 @@ def worksheet_groups():
     rawatib = [(f'Rawatib {period.replace("_"," ")}',2) for period in RAWATIB]
     activities = [(printable(a.name),a.points) for a in INDIVIDUAL_ACTIVITIES if a.frequency not in ('prayer','rawatib')]
     return [('Prayer punctuality & worship', prayers[:12]), ('Prayer & Sunnah Rawatib', prayers[12:]+rawatib),
-        *[('Individual activities',activities[i:i+13]) for i in range(0,len(activities),13)],
+        *[('Individual activities',activities[i:i+16]) for i in range(0,len(activities),16)],
         ('Collective participation',[(printable(a.name),a.points) for a in COLLECTIVE_ACTIVITIES if a.threshold])]
 
 
@@ -29,8 +29,8 @@ def render_daily_worksheet(edition, house, rows, day):
     pdf.setTitle('Daily house worksheet')
     margin=24
     usable=width-2*margin
-    name_width=190
-    header_height=67
+    name_width=175
+    header_height=70
     row_height=12
     page=0
     ink=HexColor('#172420')
@@ -67,10 +67,10 @@ def render_daily_worksheet(edition, house, rows, day):
             pdf.drawString(margin+5,top-16,'Camper name')
             for i,(label,points) in enumerate(columns):
                 x=margin+name_width+i*cell
-                pdf.setFont('Helvetica',8)
-                wrapped=simpleSplit(label,'Helvetica',8,cell-6)
+                pdf.setFont('Helvetica',7)
+                wrapped=simpleSplit(label,'Helvetica',7,cell-4)
                 for j,word in enumerate(wrapped):
-                    pdf.drawCentredString(x+cell/2,top-12-j*9,word)
+                    pdf.drawCentredString(x+cell/2,top-10-j*8,word)
                 pdf.setFont('Helvetica-Bold',8)
                 pdf.drawCentredString(x+cell/2,top-header_height+7,f'+{points}')
             y=top-header_height
