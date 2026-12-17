@@ -753,8 +753,54 @@ class HouseAdmin(admin.ModelAdmin):
             return "Unconfirmed — allocation blocked"
         return max(obj.capacity - obj.allocation_occupancy, 0)
 
+    change_list_template = "admin/dic/house/change_list.html"
+
+    def rename_dic2026(self, request):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from django.http import HttpResponseNotAllowed
+        from django.utils.cache import add_never_cache_headers
+        from .management.commands.rename_dic2026_houses import Command, OLD
+        if not (request.user.is_active and request.user.is_staff and request.user.is_superuser):
+            raise PermissionDenied
+        if request.method not in ("GET", "POST"):
+            return HttpResponseNotAllowed(["GET", "POST"])
+        edition = CampEdition.objects.filter(year=2026).first()
+        changes = []
+        error = None
+        result = None
+        if edition is None:
+            error = "DIC 2026 edition not found."
+        else:
+            changes = [{"old": old, "new": new} for new, (old, _) in OLD.items()
+                       if House.objects.filter(edition=edition, name=old).exists()]
+            try:
+                call_command(Command(actor=request.user), stdout=StringIO())
+                if request.method == "POST":
+                    if request.POST.get("confirm") != "rename-dic2026":
+                        raise CommandError("Explicit confirmation is required.")
+                    if changes:
+                        call_command(Command(actor=request.user), apply=True, stdout=StringIO())
+                        result = "House names updated. Existing allocations and approval retained."
+                        changes = []
+                    else:
+                        result = "Already updated. No changes made."
+            except CommandError as exc:
+                error = str(exc)
+        response = TemplateResponse(request, "admin/dic/house/rename_dic2026.html", {
+            **self.admin_site.each_context(request),
+            "title": "Update DIC 2026 House Names",
+            "opts": self.model._meta, "changes": changes,
+            "error": error, "result": result,
+        })
+        add_never_cache_headers(response)
+        return response
+
     def get_urls(self):
         custom_urls = [
+            path("rename-dic2026/", self.admin_site.admin_view(self.rename_dic2026),
+                 name="dic_house_rename_dic2026"),
             path(
                 "<path:object_id>/reserve-authorization/",
                 self.admin_site.admin_view(self.reserve_authorization),
