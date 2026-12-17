@@ -1,0 +1,7 @@
+{% extends "admin/change_list.html" %}
+{% block object-tools-items %}
+{% if request.user.is_superuser %}
+<li><a href="{% url 'admin:dic_house_rename_dic2026' %}">Update DIC 2026 House Names</a></li>
+{% endif %}
+{{ block.super }}
+{% endblock %}
