@@ -80,7 +80,11 @@ def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
     from xml.sax.saxutils import escape
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=32,rightMargin=32,topMargin=32,bottomMargin=40)
+    from .premium_badge_concepts import register_fonts
+    register_fonts()
     styles = getSampleStyleSheet()
+    for style in styles.byName.values():
+        style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
     small = ParagraphStyle('cell', parent=styles['Normal'], fontSize=9, leading=12)
     story = []
     def p(value):
@@ -111,7 +115,7 @@ def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
         stats = summarize(rows)
         section('House membership register', f"Printed: {snapshot_time()} | Registered: {stats['registered']} | Checked in: {stats['checked_in']} | Awaiting check-in: {stats['awaiting_check_in']}. Routine clearance requires both; refer pending cases to the desk. Confidential staff copy.", ['No.','Camper name','Participant ID','Registered','Checked in'], [r + list(status_text(rows[i])) for i,r in enumerate(base)], [29,205,145,65,71])
     def footer(canvas, document):
-        canvas.setFont('Helvetica',8)
+        canvas.setFont('PremiumSans',8)
         canvas.drawString(32,22,'Confidential | House master and secretariat only')
         canvas.drawRightString(A4[0]-32,22,str(document.page))
     doc.build(story,onFirstPage=footer,onLaterPages=footer)
