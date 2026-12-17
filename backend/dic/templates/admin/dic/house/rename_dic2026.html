@@ -1,0 +1,14 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div style="max-width: 42rem">
+<p>Only the three approved labels change. House IDs, 30-person capacities, existing members, scores and allocation approval are preserved.</p>
+{% if error %}<p class="errornote">{{ error }}</p>{% elif result %}<p>{{ result }}</p>{% elif changes %}
+<ul>{% for change in changes %}<li>{{ change.old }} → <strong>{{ change.new }}</strong></li>{% endfor %}</ul>
+<form method="post">{% csrf_token %}
+<input type="hidden" name="confirm" value="rename-dic2026">
+<div class="submit-row"><input type="submit" value="Confirm and Apply" class="default"></div>
+</form>
+{% else %}<p>Already updated. No changes required.</p>{% endif %}
+<p><a href="{% url 'admin:dic_house_changelist' %}">Return to Houses</a></p>
+</div>
+{% endblock %}
