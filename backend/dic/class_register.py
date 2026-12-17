@@ -23,9 +23,9 @@ def class_roster(edition, academic_class):
     ).select_related('participant').order_by('participant__full_name','participant_id'))
     ids = [row.participant_id for row in assignments]
     numbers = dict(CampEnrollment.objects.filter(edition=edition,participant_id__in=ids).values_list('participant_id','participant_number'))
-    statuses = registration_rows(edition)
+    statuses = registration_rows(edition, participant_ids=ids)
     return [dict(name=row.participant.full_name, number=numbers.get(row.participant_id) or 'Not issued',
-                 **statuses[str(row.participant_id)]) for row in assignments]
+                 **statuses[str(row.participant_id)]) for row in assignments if str(row.participant_id) in statuses]
 
 
 def render_class_register(edition, academic_class, rows, day=None, checked_only=False):
