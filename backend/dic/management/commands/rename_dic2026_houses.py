@@ -16,6 +16,10 @@ OLD = {
 class Command(BaseCommand):
     help = 'Review or apply only the three approved DIC 2026 house label changes.'
 
+    def __init__(self, *args, actor=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.actor = actor
+
     def add_arguments(self, parser):
         parser.add_argument('--apply', action='store_true')
 
@@ -58,6 +62,6 @@ class Command(BaseCommand):
         # All allocation policy fields, supervisor identity and approval date stay unchanged.
         after = allocation_configuration_fingerprint(edition)
         CampEdition.objects.filter(pk=edition.pk, allocation_approved_configuration=before).update(allocation_approved_configuration=after)
-        DICAdminAuditEvent.objects.create(action='dic2026_house_labels_renamed',target_type='CampEdition',target_id=str(edition.pk),
+        DICAdminAuditEvent.objects.create(actor=self.actor, action='dic2026_house_labels_renamed',target_type='CampEdition',target_id=str(edition.pk),
             details={'changes':changes,'capacity_per_house':30,'previous_fingerprint':before,'new_fingerprint':after})
         self.stdout.write('House labels updated in place; existing approval preserved.')
