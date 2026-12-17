@@ -20,12 +20,19 @@ test('presentation uses published edition content and explicitly selected unchan
  assert.match(display,/muted loop playsInline/)
  assert.doesNotMatch(display,/localStorage|sessionStorage|dangerouslySetInnerHTML/)
 })
-test('command centre prioritises existing metrics and distinguishes arrival from attendance',()=>{
+test('command centre uses a single aggregate snapshot and retains arrival semantics',()=>{
  const dashboard=source('../pages/CampsiteFoundation.jsx')
- assert.match(dashboard,/eligible_not_arrived/)
- assert.match(dashboard,/shortcutPriority/)
- assert.match(dashboard,/60000/)
- assert.match(dashboard,/phase=\{phase\}/)
+ const monitor=source('../components/operations/ArrivalMonitor.jsx')
+ assert.match(dashboard,/30000/)
+ assert.match(dashboard,/!document.hidden/)
+ assert.ok(dashboard.includes('data={data.arrival}'))
+ assert.ok(dashboard.indexOf('<CampCountdown edition=') < dashboard.indexOf('<ArrivalMonitor edition='))
+ assert.doesNotMatch(dashboard,/command-shortcuts|shortcutPriority|eligible_not_arrived/)
+ const summary=monitor.slice(monitor.indexOf('export default function ArrivalMonitor'))
+ assert.doesNotMatch(summary,/useArrivalSnapshot\(|ArrivalTable|data\.rows/)
+ assert.match(monitor,/totals\.awaiting_check_in/)
+ assert.match(monitor,/totals\.checked_in/)
+ assert.match(summary,/Last available figures shown/)
 })
 
 test('camper countdown is integrated into welcome rather than a second full-width banner',()=>{

@@ -58,17 +58,17 @@ test('executive sidebar renders semantic accordion headings, current-page state 
   for (const path of ['/finance','/payments','/activity','/id-printing','/participant-ids','/reports','/scoring','/individual-scoring','/scoring-history','/feedback','/feedback-submit','/welfare']) assert.equal(restricted.includes(`href="/dic/operations${path}"`), false)
 })
 
-test('overview keeps exact metric definitions available while showing short cards and unavailable attendance', () => {
-  const keys = ['registered_participants','eligible_participants','awaiting_payment_verification','assigned_participants','awaiting_house_assignment','active_ids','requiring_attention','attendance']
+test('overview shows only essential readiness cards with exact definitions and safe unavailable values', () => {
+  const keys = ['awaiting_house_assignment','active_ids','additional_attendees','total_recorded_arrivals']
   const definitions = Object.fromEntries(keys.map(key => [key, `Exact definition for ${key}`]))
-  const markup = render(Metrics, { metrics: { registered_participants: 0, active_ids: 12, attendance: null }, definitions })
+  const markup = render(Metrics, { metrics: { awaiting_house_assignment: 0, active_ids: 12, additional_attendees: null, total_recorded_arrivals: 3, attendance: null }, definitions })
   for (const definition of Object.values(definitions)) assert.ok(markup.includes(definition))
+  assert.equal((markup.match(/data-metric=/g)||[]).length,4)
   assert.match(markup, /<strong>0<\/strong>/)
   assert.match(markup, /<strong>12<\/strong>/)
-  assert.match(markup, /data-metric="attendance"[^>]*><div class="ops-metric-copy"><span>Campsite attendance<\/span><strong class="ops-metric-unavailable">Unavailable<\/strong>/)
-  assert.match(markup, /<details class="ops-help"><summary>About these figures/)
-  assert.doesNotMatch(markup, /<details[^>]* open/)
-  assert.match(markup, /do not confirm that someone has arrived/)
+  assert.match(markup, /<strong>3<\/strong>/)
+  assert.match(markup, /data-metric="additional_attendees"[^>]*><div class="ops-metric-copy"><span>Guests &amp; officials<\/span><strong class="ops-metric-unavailable">Unavailable<\/strong>/)
+  assert.doesNotMatch(markup, /data-metric="(?:attendance|eligible_participants|checked_in|eligible_not_arrived)"|About these figures/)
 })
 
 test('secondary filters remain mounted with values and accessible apply and clear actions', () => {
