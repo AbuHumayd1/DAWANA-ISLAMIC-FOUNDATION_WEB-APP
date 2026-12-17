@@ -529,3 +529,33 @@ class IntegratedReleaseTests(portal.PortalFixtures,TestCase):
         call_command('rename_dic2026_houses',apply=True,stdout=io.StringIO())
         self.assertEqual(DICAdminAuditEvent.objects.filter(action='dic2026_house_labels_renamed').count(),1)
         self.assertEqual(initialize(self.edition,self.owner),0)
+
+    def test_house_rename_admin_requires_superuser_and_csrf_and_is_read_only_on_get(self):
+        from .allocation import allocation_configuration_fingerprint
+        from .management.commands.rename_dic2026_houses import OLD
+        initialize(self.edition, self.owner)
+        for name,(old,arabic) in OLD.items():
+            h=House.objects.get(edition=self.edition,name=name)
+            notes=h.eligibility_notes.split('\\\\n')
+            notes[0]='Arabic: '+arabic
+            House.objects.filter(pk=h.pk).update(name=old,eligibility_notes='\\\\n'.join(notes))
+        self.edition.refresh_from_db()
+        self.edition.allocation_approved_configuration=allocation_configuration_fingerprint(self.edition)
+        self.edition.save(update_fields=['allocation_approved_configuration'])
+        url=reverse('admin:dic_house_rename_dic2026')
+        staff=get_user_model().objects.create_user(username='rename-staff',password='synthetic',is_staff=True)
+        client=Client(enforce_csrf_checks=True)
+        client.force_login(staff)
+        self.assertEqual(client.get(url).status_code,403)
+        client.force_login(self.owner)
+        self.assertContains(client.get(url),'Confirm and Apply')
+        self.assertEqual(House.objects.filter(edition=self.edition,name__in=[v[0] for v in OLD.values()]).count(),3)
+        self.assertEqual(client.post(url,{'confirm':'rename-dic2026'}).status_code,403)
+        token=client.cookies['csrftoken'].value
+        self.assertContains(client.post(url,{'confirm':'wrong','csrfmiddlewaretoken':token}),'Explicit confirmation is required')
+        self.assertContains(client.post(url,{'confirm':'rename-dic2026','csrfmiddlewaretoken':token}),'House names updated')
+        self.assertEqual(House.objects.filter(edition=self.edition,name__in=OLD).count(),3)
+        self.assertEqual(DICAdminAuditEvent.objects.get(action='dic2026_house_labels_renamed').actor_id,self.owner.pk)
+        self.assertNotContains(client.get(url),'Confirm and Apply')
+        self.assertContains(client.post(url,{'confirm':'rename-dic2026','csrfmiddlewaretoken':token}),'Already updated')
+        self.assertEqual(DICAdminAuditEvent.objects.filter(action='dic2026_house_labels_renamed').count(),1)
