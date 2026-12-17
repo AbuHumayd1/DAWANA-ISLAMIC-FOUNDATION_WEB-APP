@@ -35,3 +35,18 @@ class ArrivalRegisterTests(SimpleTestCase):
         self.assertEqual(len(re.findall(rb'/Type\s*/Page\b',pdf)), len(worksheet_groups())+1)
         self.assertLessEqual(len(worksheet_groups())+1,7)
         self.assertNotIn(b'PRIVATE-ID',pdf)
+
+    def test_register_snapshot_passes_only_requested_participants(self):
+        from unittest.mock import patch
+        from .arrival_registers import registration_rows
+        edition=SimpleNamespace(pk=1)
+        with patch('dic.arrival_registers.require_checkin_storage'), patch('dic.arrival_registers.checkin_directory',return_value=([],{})) as directory:
+            self.assertEqual(registration_rows(edition,participant_ids=[7,9]),{})
+            directory.assert_called_once_with(edition,participant_ids=[7,9])
+
+    def test_house_register_embeds_unicode_font(self):
+        from .house_documents import render_house_pdf
+        rows=[dict(name='Ṣāliḥ',number='TEST',registered=True,checked_in=False)]
+        pdf=render_house_pdf(SimpleNamespace(name='DIC 2026'),SimpleNamespace(name='Saʿd ibn Muʿādh'),rows)
+        self.assertIn(b'/FontFile2',pdf)
+        self.assertIn(b'/ToUnicode',pdf)
