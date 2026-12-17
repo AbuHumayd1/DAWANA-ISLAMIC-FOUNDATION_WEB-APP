@@ -7,22 +7,43 @@ from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
 from .models import House, HouseAllocation, CampEnrollment, RegistrationOrderItem, DICAdminAuditEvent
 from .registration_scope import active_orders
-from .scoring_catalogue import INDIVIDUAL_ACTIVITIES, COLLECTIVE_ACTIVITIES, PRAYERS, RAWATIB
 from .portrait_pdf import require_pdf_dependencies
-from .arrival_registers import registration_rows, summarize, status_text, register_xlsx, snapshot_time
+from .arrival_registers import summarize, status_text, register_xlsx, snapshot_time
 
-def roster(edition, house):
-    ids = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).values('participant_id')
-    allocations = HouseAllocation.objects.filter(edition=edition, house=house, status='allocated', participant_id__in=ids).select_related('participant').order_by('participant__full_name','participant_id')
-    numbers = dict(CampEnrollment.objects.filter(edition=edition, participant_id__in=ids).values_list('participant_id','participant_number'))
-    statuses = registration_rows(edition)
-    seen = set()
-    rows = []
+def roster(edition, house, *, names_only=False):
+    """Only evaluate eligibility for members of the requested house."""
+    from .checkin_services import candidate_for, REASONS, require_checkin_storage
+    from .registration_scope import operational_eligibility
+    from .models import CampCheckIn
+    if not names_only:
+        require_checkin_storage()
+    allocations = list(HouseAllocation.objects.filter(edition=edition, house=house, status='allocated')
+        .select_related('participant').order_by('participant__full_name','participant_id'))
+    ids = {a.participant_id for a in allocations}
+    if not ids:
+        return []
+    items = RegistrationOrderItem.objects.filter(participant_id__in=ids,
+        order__in=active_orders().filter(edition=edition)).select_related('order','category').order_by('pk')
+    sources = {}
+    for item in items:
+        sources.setdefault(item.participant_id, item)
+    if names_only:
+        return [dict(name=a.participant.full_name) for a in allocations if a.participant_id in sources]
+    enrollments = {e.participant_id:e for e in CampEnrollment.objects.filter(edition=edition,participant_id__in=ids)}
+    arrived = set(CampCheckIn.objects.filter(edition=edition,participant_id__in=ids).values_list('participant_id',flat=True))
+    seen, rows = set(), []
     for allocation in allocations:
-        if allocation.participant_id in seen:
+        pid = allocation.participant_id
+        if pid in seen or pid not in sources:
             continue
-        seen.add(allocation.participant_id)
-        rows.append(dict(participant_id=allocation.participant_id, name=allocation.participant.full_name, number=numbers.get(allocation.participant_id,'') or 'Not issued', **statuses[str(allocation.participant_id)]))
+        seen.add(pid)
+        item, enrollment = sources[pid], enrollments.get(pid)
+        result = operational_eligibility(candidate_for(item,enrollment))
+        rows.append(dict(participant_id=pid,name=allocation.participant.full_name,
+            number=enrollment.participant_number if enrollment else 'Not issued',
+            registered=bool(result['eligible']),checked_in=pid in arrived,
+            registration_note=REASONS.get(result['code'],'Staff review required'),
+            registration_number=str(item.order.public_id)))
     return rows
 
 def score_breakdown(rows, scores, awards):
@@ -49,6 +70,9 @@ def score_breakdown(rows, scores, awards):
 
 def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
     require_pdf_dependencies()
+    if day is not None and scores is None:
+        from .house_worksheet import render_daily_worksheet
+        return render_daily_worksheet(edition, house, rows, day)
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -86,53 +110,6 @@ def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
     elif not day:
         stats = summarize(rows)
         section('House membership register', f"Printed: {snapshot_time()} | Registered: {stats['registered']} | Checked in: {stats['checked_in']} | Awaiting check-in: {stats['awaiting_check_in']}. Routine clearance requires both; refer pending cases to the desk. Confidential staff copy.", ['No.','Camper name','Participant ID','Registered','Checked in'], [r + list(status_text(rows[i])) for i,r in enumerate(base)], [29,205,145,65,71])
-    else:
-        # Use full activity descriptions. The catalogue remains the only scoring authority.
-        def readable(value):
-            import unicodedata
-            return ''.join(c for c in unicodedata.normalize('NFKD', value) if not unicodedata.combining(c)).replace('ʿ', "'").replace('ʾ', "'").replace('Ṣ','S').replace('ṣ','s')
-        def named_section(title, instructions, labels):
-            if story:
-                story.append(PageBreak())
-            n = len(labels)
-            section(title, instructions, ['No.', 'Camper name', 'Participant ID'] + labels,
-                [r + [''] * n for r in base], [24,155,100] + [240/n] * n)
-        for prayer in PRAYERS:
-            named_section(prayer.title() + ' prayer',
-                'Tick one punctuality column only; congregation and post-prayer remembrance may also be marked when verified.',
-                ['Before Adhan (+3)', 'After Adhan, before Iqamah (+2)', 'Congregational prayer (+2)', 'Post-prayer Adhkar (+2)'])
-        for i in range(0, len(RAWATIB), 3):
-            named_section('Sunnah Rawatib', 'Tick each verified prayer period (+2 per period).',
-                [v.replace('_', ' ').title() for v in RAWATIB[i:i+3]])
-        daily = [a for a in INDIVIDUAL_ACTIVITIES if a.frequency == 'daily']
-        for i in range(0, len(daily), 3):
-            named_section('Daily individual activities', 'Tick verified completion. Blank means not verified.',
-                [f'{readable(a.name)} (+{a.points})' for a in daily[i:i+3]])
-        for category in dict.fromkeys(a.category for a in INDIVIDUAL_ACTIVITIES if a.frequency in ('target','session','once')):
-            activities = [a for a in INDIVIDUAL_ACTIVITIES if a.category == category and a.frequency in ('target','session','once')]
-            for activity in activities:
-                story.append(PageBreak())
-                rule = {'target': 'Record the distinct approved target, task or incident and evidence.',
-                        'session': 'Record the approved session reference.',
-                        'once': 'Once during camp; record verified underlying achievements.'}[activity.frequency]
-                if activity.cap_bucket:
-                    rule += f' Separate daily {activity.cap_bucket} cap: 10 points.'
-                section(readable(activity.name), f'{activity.points} points. {rule} Add a continuation sheet for additional occurrences.',
-                    ['No.', 'Camper name', 'Participant ID', 'Reference / evidence'],
-                    [r + [''] for r in base], [24,155,100,240])
-        for activity in COLLECTIVE_ACTIVITIES:
-            story.append(PageBreak())
-            rule = f'{activity.points} house points. {activity.frequency.title()} activity.'
-            if activity.threshold:
-                rule += f' At least {activity.threshold}% of eligible, non-exempt members.'
-                if activity.mode == 'prayer_target':
-                    rule += ' At least four distinct punctual prayers per camper; secretariat verifies underlying awards.'
-                section(readable(activity.name), rule + ' Mark attendance and document any approved exemptions.',
-                    ['No.', 'Camper name', 'Participant ID', 'Attended', 'Exemption / reason'],
-                    [r + ['', ''] for r in base], [24,155,100,60,180])
-            else:
-                rule += ' Attach official marks for all relevant houses.' if activity.mode in ('inspection','competition') else ' Record verified collective completion.'
-                section(readable(activity.name), rule, ['Event / target reference', 'Official result / evidence'], [['',''],['',''],['','']], [180,339])
     def footer(canvas, document):
         canvas.setFont('Helvetica',8)
         canvas.drawString(32,22,'Confidential | House master and secretariat only')
@@ -148,8 +125,8 @@ class HouseDocumentsView(OperationsBaseView):
         house = House.objects.filter(pk=house_id, edition=edition).first() if edition else None
         if not house:
             raise NotFound('House not found in this edition.')
-        rows = roster(edition,house)
         output = request.query_params.get('output','')
+        rows = roster(edition,house, names_only=True) if output == 'worksheet' else roster(edition,house)
         if not output:
             return Response(dict(house=house.name,members=rows,totals=summarize(rows),generated_at=snapshot_time(),start_date=edition.camp_start_date,end_date=edition.camp_end_date,can_view_scores=request.user.has_perm('dic.can_view_dic_scores')))
         if output not in ('register','worksheet','scores'):
