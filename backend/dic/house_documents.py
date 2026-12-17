@@ -10,12 +10,13 @@ from .registration_scope import active_orders
 from .portrait_pdf import require_pdf_dependencies
 from .arrival_registers import summarize, status_text, register_xlsx, snapshot_time
 
-def roster(edition, house):
+def roster(edition, house, *, names_only=False):
     """Only evaluate eligibility for members of the requested house."""
     from .checkin_services import candidate_for, REASONS, require_checkin_storage
     from .registration_scope import operational_eligibility
     from .models import CampCheckIn
-    require_checkin_storage()
+    if not names_only:
+        require_checkin_storage()
     allocations = list(HouseAllocation.objects.filter(edition=edition, house=house, status='allocated')
         .select_related('participant').order_by('participant__full_name','participant_id'))
     ids = {a.participant_id for a in allocations}
@@ -26,6 +27,8 @@ def roster(edition, house):
     sources = {}
     for item in items:
         sources.setdefault(item.participant_id, item)
+    if names_only:
+        return [dict(name=a.participant.full_name) for a in allocations if a.participant_id in sources]
     enrollments = {e.participant_id:e for e in CampEnrollment.objects.filter(edition=edition,participant_id__in=ids)}
     arrived = set(CampCheckIn.objects.filter(edition=edition,participant_id__in=ids).values_list('participant_id',flat=True))
     seen, rows = set(), []
@@ -122,8 +125,8 @@ class HouseDocumentsView(OperationsBaseView):
         house = House.objects.filter(pk=house_id, edition=edition).first() if edition else None
         if not house:
             raise NotFound('House not found in this edition.')
-        rows = roster(edition,house)
         output = request.query_params.get('output','')
+        rows = roster(edition,house, names_only=True) if output == 'worksheet' else roster(edition,house)
         if not output:
             return Response(dict(house=house.name,members=rows,totals=summarize(rows),generated_at=snapshot_time(),start_date=edition.camp_start_date,end_date=edition.camp_end_date,can_view_scores=request.user.has_perm('dic.can_view_dic_scores')))
         if output not in ('register','worksheet','scores'):
