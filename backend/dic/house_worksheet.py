@@ -14,7 +14,8 @@ def worksheet_groups():
     rawatib = [(f'Rawatib {period.replace("_"," ")}',2) for period in RAWATIB]
     activities = [(printable(a.name),a.points) for a in INDIVIDUAL_ACTIVITIES if a.frequency not in ('prayer','rawatib')]
     return [('Prayer punctuality & worship', prayers[:12]), ('Prayer & Sunnah Rawatib', prayers[12:]+rawatib),
-        *[('Individual activities',activities[i:i+13]) for i in range(0,len(activities),13)]]
+        *[('Individual activities',activities[i:i+13]) for i in range(0,len(activities),13)],
+        ('Collective participation',[(printable(a.name),a.points) for a in COLLECTIVE_ACTIVITIES if a.threshold])]
 
 
 def render_daily_worksheet(edition, house, rows, day):
@@ -30,7 +31,7 @@ def render_daily_worksheet(edition, house, rows, day):
     usable=width-2*margin
     name_width=190
     header_height=67
-    row_height=13
+    row_height=12
     page=0
     ink=HexColor('#172420')
     green=HexColor('#103E30')
@@ -47,7 +48,7 @@ def render_daily_worksheet(edition, house, rows, day):
         pdf.drawString(margin,height-59,printable(f'{edition.name} | {house.name} | {day}'))
         pdf.setFont('Helvetica',8)
         pdf.drawRightString(width-margin,height-24,f'{len(rows)} assigned members')
-        pdf.drawString(margin,height-72,'Tick verified activities only. For each prayer, tick at most one punctuality box. Blank = not verified.')
+        pdf.drawString(margin,height-72,'Tick verified activities only. One punctuality box per prayer. Blank = not verified. Secretariat applies scoring rules.')
     def footer():
         pdf.setFillColor(ink)
         pdf.setFont('Helvetica',8)
@@ -94,10 +95,13 @@ def render_daily_worksheet(edition, house, rows, day):
             pdf.line(margin,y,margin+usable,y)
             pdf.rect(margin,y,usable,top-y,stroke=1,fill=0)
             footer()
+    # Attendance-based collective activities retain per-person ticks rather than
+    # treating a house leader's check as proof of the threshold.
+    # Render these with the same roster grid through worksheet_groups below.
     heading('Collective house activities')
     pdf.setFont('Helvetica',9)
     pdf.drawString(margin,height-88,'Tick completed activities; official points, thresholds and exemptions are verified by the secretariat.')
-    for i,a in enumerate(COLLECTIVE_ACTIVITIES):
+    for i,a in enumerate(a for a in COLLECTIVE_ACTIVITIES if not a.threshold):
         y=height-110-i*24
         pdf.setStrokeColor(ink)
         pdf.rect(margin,y-2,11,11,stroke=1,fill=0)
