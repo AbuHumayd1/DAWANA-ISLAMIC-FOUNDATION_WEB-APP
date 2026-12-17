@@ -67,3 +67,9 @@
 /* Paint the actual viewport canvas, including iOS safe areas, while splash is mounted. */
 html.cw-splash-active,html.cw-splash-active body,html.cw-splash-active #root,html.cw-splash-active .cp-route{background:#103e30!important;color-scheme:dark}
 .cp-route .participant-portal.cw-launch-splash{min-height:100dvh;padding-top:calc(env(safe-area-inset-top,0px) + 28px);padding-bottom:calc(env(safe-area-inset-bottom,0px) + 24px)}
+
+/* Portal-scoped canvas covers the system safe area, not only the splash. */
+html.cw-portal-active,html.cw-portal-active body,html.cw-portal-active #root,html.cw-portal-active .cp-route{background:var(--cw-viewport-bg,#103e30)!important}
+html.cw-portal-active .cp-route .cp-authenticated .cp-header{padding-top:calc(20px + env(safe-area-inset-top,0px))}
+html.cw-portal-active .cp-route .cp-auth{background-image:none}
+html.cw-splash-active,html.cw-splash-active body,html.cw-splash-active #root,html.cw-splash-active .cp-route{background:#103e30!important}
