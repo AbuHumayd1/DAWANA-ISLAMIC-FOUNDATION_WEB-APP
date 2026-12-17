@@ -35,7 +35,11 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
     output = io.BytesIO()
+    from .premium_badge_concepts import register_fonts
+    register_fonts()
     styles = getSampleStyleSheet()
+    for style in styles.byName.values():
+        style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
     cell = ParagraphStyle('register-cell', parent=styles['Normal'], fontSize=9, leading=12, splitLongWords=True)
     def p(value):
         return Paragraph(escape(str(value)),cell)
@@ -45,13 +49,13 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
     def page(canvas, document):
         canvas.saveState()
         canvas.setFillColor(colors.HexColor('#103e30'))
-        canvas.setFont('Helvetica-Bold',11)
+        canvas.setFont('PremiumBold',11)
         canvas.drawString(34,A4[1]-32,'DAWANA ISLAMIC FOUNDATION')
-        canvas.setFont('Helvetica',9)
+        canvas.setFont('PremiumSans',9)
         canvas.drawString(34,A4[1]-47,'DARUL ISLAM CAMP | CLASS REGISTER')
         canvas.drawRightString(A4[0]-34,A4[1]-47,f'Page {document.page}')
         canvas.line(34,A4[1]-56,A4[0]-34,A4[1]-56)
-        canvas.setFont('Helvetica',8)
+        canvas.setFont('PremiumSans',8)
         canvas.drawString(34,55,'Class official: __________________________  Signature: _______________________')
         canvas.drawString(34,39,'Confidential operational copy | Secretariat / class officials only')
         canvas.restoreState()
