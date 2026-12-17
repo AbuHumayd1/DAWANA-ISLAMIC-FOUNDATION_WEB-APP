@@ -19,7 +19,7 @@ test('approved inventory retains eight exact houses, four of each gender and 240
   assert.equal(config.houses.filter(row => row.gender === 'male').length, 4)
   assert.equal(config.houses.filter(row => row.gender === 'female').length, 4)
   assert.equal(config.houses.reduce((sum,row) => sum+row.capacity, 0), 240)
-  assert.deepEqual(config.houses.map(row => row.name), ['ʿUkkāshah ibn Miḥṣan','Al-Barāʾ ibn Mālik','ʿAbdullāh ibn Umm Maktūm','Usayd ibn Ḥuḍayr','Nusaybah bint Kaʿb','Asmāʾ bint Yazīd','Umm Sulaym','Al-Shifāʾ bint ʿAbdullāh'])
+  assert.deepEqual(config.houses.map(row => row.name), ['ʿUkkāshah ibn Miḥṣan','Al-Barāʾ ibn Mālik','ʿAbdullāh ibn Umm Maktūm','Saʿd ibn Muʿādh','Nusaybah bint Kaʿb','Asmāʾ bint Yazīd','Rumayṣāʾ bint Milḥān','Fāṭimah bint al-Khaṭṭāb'])
   assert.ok(config.houses.every(row => row.capacity === 30 && row.status === 'active' && row.purpose === 'participants'))
 })
 
