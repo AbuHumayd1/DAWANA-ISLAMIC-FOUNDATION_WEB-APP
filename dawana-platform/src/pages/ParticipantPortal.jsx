@@ -56,7 +56,7 @@ export default function ParticipantPortal() {
   const [launchReady,setLaunchReady] = useState(false)
   useEffect(()=>{const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;const timer=window.setTimeout(()=>setLaunchReady(true),reduced?0:1800);return()=>window.clearTimeout(timer)},[])
   const closeID=()=>{setCard(null);navigate('/dic/participant?view=me',{replace:true})}
-  useEffect(() => {
+  useLayoutEffect(() => {
     const manifest = document.createElement('link'); manifest.rel='manifest'; manifest.href='/dic-camper.webmanifest'; document.head.append(manifest)
     const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='Camper World'
     const icons = Array.from(document.querySelectorAll('link[rel="apple-touch-icon"]')); const originals = icons.map(icon=>icon.getAttribute('href')); icons.forEach(icon=>icon.href='/dic-camper-180.png'); const touch=document.createElement('link'); touch.rel='apple-touch-icon'; touch.href='/dic-camper-180.png'; document.head.append(touch)
@@ -74,6 +74,23 @@ export default function ParticipantPortal() {
   const [authTheme,setAuthTheme] = useState(()=>{try{return localStorage.getItem('dic-camper-appearance')==='dark'?'dark':'light'}catch{return 'light'}})
   const toggleAuthTheme=()=>setAuthTheme(value=>{const next=value==='dark'?'light':'dark';try{localStorage.setItem('dic-camper-appearance',next)}catch{/* optional preference */}return next})
   const [profile, setProfile] = useState(null)
+  useLayoutEffect(() => {
+    const html = document.documentElement
+    html.classList.add('cw-portal-active')
+    const sync = () => {
+      const surface = document.querySelector('.cp-route .participant-portal')
+      const background = surface ? getComputedStyle(surface).backgroundColor : ''
+      const fallback = !launchReady ? '#103e30' : authTheme === 'dark' ? '#0d1512' : '#F7F8F5'
+      const colour = background && background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent' ? background : fallback
+      html.style.setProperty('--cw-viewport-bg', colour)
+      const theme = document.querySelector('meta[name="theme-color"]')
+      if (theme) theme.content = colour
+    }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(html, {attributes:true,attributeFilter:['data-theme']})
+    return () => {observer.disconnect();html.classList.remove('cw-portal-active');html.style.removeProperty('--cw-viewport-bg')}
+  }, [launchReady, authTheme, profile])
   const [checking, setChecking] = useState(() => !participantSessionClosed() || oauthReturn(location.hash))
   const [orders, setOrders] = useState([])
   const [camperPhase, setCamperPhase] = useState('idle')
