@@ -23,11 +23,11 @@ LEGACY_KEYS = {
     'ukkashahibnmihsan': 'ukkashah',
     'albaraibnmalik': 'bara',
     'abdullahibnummmaktum': 'abdullah',
-    'usaydibnhudayr': 'usayd',
+    'sadibnmuadh': 'usayd',
     'nusaybahbintkab': 'nusaybah',
     'asmabintyazid': 'asma',
-    'ummsulaym': 'sulaym',
-    'alshifabintabdullah': 'shifa',
+    'rumaysabintmilhan': 'sulaym',
+    'fatimahbintalkhattab': 'shifa',
 }
 
 

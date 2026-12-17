@@ -30,7 +30,7 @@ class FinalHouseConfigurationTests(SimpleTestCase):
         self.assertEqual({row['badge_colour'] for row in rows}, {'#147D64','#244B91','#B46B19','#743B94','#B83F75','#168A9C','#A53E46','#677D29'})
         self.assertTrue(all(row['arabic_name'] and row['motto'] and row['status']=='active' and row['purpose']=='participants' for row in rows))
         self.assertEqual(rows[0]['name'], 'ʿUkkāshah ibn Miḥṣan')
-        self.assertEqual(rows[-1]['name'], 'Al-Shifāʾ bint ʿAbdullāh')
+        self.assertEqual(rows[-1]['name'], 'Fāṭimah bint al-Khaṭṭāb')
 
     def test_limit_is_edition_specific(self):
         self.assertEqual(house_capacity_limit(self.edition()), 30)

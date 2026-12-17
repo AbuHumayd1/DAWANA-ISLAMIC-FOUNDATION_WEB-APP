@@ -499,3 +499,33 @@ class IntegratedReleaseTests(portal.PortalFixtures,TestCase):
             from pypdf import PdfReader
             text=PdfReader(io.BytesIO(payload)).pages[0].extract_text()
             self.assertIn('Adéwálé',text);self.assertIn('synthetic-reference',text)
+
+    def test_label_rename_preserves_stable_ids_and_existing_approval(self):
+        from .allocation import allocation_configuration_fingerprint
+        from .management.commands.rename_dic2026_houses import OLD
+        initialize(self.edition, self.owner)
+        for name,(old,arabic) in OLD.items():
+            house=House.objects.get(edition=self.edition,name=name)
+            notes=house.eligibility_notes.split('\\\\n')
+            notes[0]='Arabic: '+arabic
+            House.objects.filter(pk=house.pk).update(name=old,eligibility_notes='\\\\n'.join(notes))
+        self.edition.refresh_from_db()
+        self.edition.allocation_strategy='balanced'
+        from django.utils import timezone
+        self.edition.allocation_strategy_approved_at=timezone.now()
+        self.edition.allocation_strategy_approved_by=self.owner
+        self.edition.allocation_strategy_approval_note='Synthetic approved policy'
+        self.edition.allocation_approved_configuration=allocation_configuration_fingerprint(self.edition)
+        self.edition.save()
+        before=list(House.objects.filter(edition=self.edition).order_by('pk').values_list('pk','canonical_key','capacity','gender','badge_colour'))
+        call_command('rename_dic2026_houses',stdout=io.StringIO())
+        self.assertEqual(House.objects.filter(edition=self.edition,name__in=[v[0] for v in OLD.values()]).count(),3)
+        call_command('rename_dic2026_houses',apply=True,stdout=io.StringIO())
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.allocation_approved_configuration,allocation_configuration_fingerprint(self.edition))
+        self.assertEqual(self.edition.allocation_strategy_approved_by_id,self.owner.pk)
+        self.assertEqual(before,list(House.objects.filter(edition=self.edition).order_by('pk').values_list('pk','canonical_key','capacity','gender','badge_colour')))
+        self.assertEqual(House.objects.filter(edition=self.edition,name__in=OLD).count(),3)
+        call_command('rename_dic2026_houses',apply=True,stdout=io.StringIO())
+        self.assertEqual(DICAdminAuditEvent.objects.filter(action='dic2026_house_labels_renamed').count(),1)
+        self.assertEqual(initialize(self.edition,self.owner),0)
