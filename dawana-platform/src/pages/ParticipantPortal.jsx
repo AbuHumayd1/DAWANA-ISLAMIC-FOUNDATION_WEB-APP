@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { createRequestScope, assertParticipantAccess } from '../services/requestScope'
 import { participantRequest, participantDeliveryOptions } from '../services/participantApi'
@@ -43,6 +43,11 @@ function LaunchBrand() {
   return <div className="cw-launch-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation" /><div><strong>Camper World</strong><span>The Outliers · DIC 2026</span></div></div>
 }
 function LaunchSplash() {
+  useLayoutEffect(() => {
+    const html = document.documentElement
+    html.classList.add('cw-splash-active')
+    return () => html.classList.remove('cw-splash-active')
+  }, [])
   return <section className="participant-portal cw-launch-splash" aria-busy="true"><span className="cw-launch-event">DARUL ISLAM CAMP 2026</span><div className="cw-launch-center"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation" /><h1>Camper World</h1><p>THE OUTLIERS</p><span className="cw-launch-dates">23 December – 1 January</span><div className="cw-launch-progress" aria-hidden="true"/><span role="status">Preparing your camp experience…</span></div><small>Dawana Islamic Foundation</small></section>
 }
 export default function ParticipantPortal() {
@@ -56,9 +61,13 @@ export default function ParticipantPortal() {
     const title = document.querySelector('meta[name="apple-mobile-web-app-title"]'); const previous = title?.content; if(title) title.content='Camper World'
     const icons = Array.from(document.querySelectorAll('link[rel="apple-touch-icon"]')); const originals = icons.map(icon=>icon.getAttribute('href')); icons.forEach(icon=>icon.href='/dic-camper-180.png'); const touch=document.createElement('link'); touch.rel='apple-touch-icon'; touch.href='/dic-camper-180.png'; document.head.append(touch)
     const theme = document.createElement('meta'); theme.name='theme-color'; theme.content='#103e30'; document.head.append(theme)
+    const viewport = document.querySelector('meta[name="viewport"]')
+    const previousViewport = viewport?.content
+    if (viewport && !viewport.content.includes('viewport-fit=')) viewport.content += ', viewport-fit=cover'
+    const statusBar = document.createElement('meta'); statusBar.name='apple-mobile-web-app-status-bar-style'; statusBar.content='black-translucent'; document.head.append(statusBar)
     const standalone = document.createElement('meta'); standalone.name='apple-mobile-web-app-capable'; standalone.content='yes'; document.head.append(standalone)
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/dic-camper-sw.js',{scope:'/dic/'}).catch(()=>{})
-    return () => {manifest.remove();theme.remove();standalone.remove();touch.remove();icons.forEach((icon,i)=>{if(originals[i]!==null)icon.setAttribute('href',originals[i]);else icon.removeAttribute('href')});if(title)title.content=previous}
+    return () => {manifest.remove();theme.remove();standalone.remove();statusBar.remove();if(viewport && previousViewport !== undefined)viewport.content=previousViewport;touch.remove();icons.forEach((icon,i)=>{if(originals[i]!==null)icon.setAttribute('href',originals[i]);else icon.removeAttribute('href')});if(title)title.content=previous}
   }, [])
   const [oauthReturned] = useState(() => oauthReturn(location.hash))
   const [returnCamper] = useState(() => new URLSearchParams(location.search).get('camper'))
