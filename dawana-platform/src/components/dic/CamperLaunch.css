@@ -63,3 +63,7 @@
 .cp-route .participant-portal.cp-auth[data-theme] .participant-access-panel .cp-password-field button{background:transparent;color:var(--cw-muted)}
 .cp-route .participant-portal.cp-auth[data-theme] .participant-access-panel #cp-booking-verification{border-color:var(--cw-line)}
 .cp-route .participant-portal.cp-auth[data-theme] .participant-access-panel .cp-remember-device input{accent-color:var(--cw-action)}
+
+/* Paint the actual viewport canvas, including iOS safe areas, while splash is mounted. */
+html.cw-splash-active,html.cw-splash-active body,html.cw-splash-active #root,html.cw-splash-active .cp-route{background:#103e30!important;color-scheme:dark}
+.cp-route .participant-portal.cw-launch-splash{min-height:100dvh;padding-top:calc(env(safe-area-inset-top,0px) + 28px);padding-bottom:calc(env(safe-area-inset-bottom,0px) + 24px)}
