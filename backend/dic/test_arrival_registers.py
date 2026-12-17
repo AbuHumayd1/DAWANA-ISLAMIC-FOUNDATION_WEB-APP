@@ -24,3 +24,14 @@ class ArrivalRegisterTests(SimpleTestCase):
         self.assertEqual(sheet['B5'].data_type, 's')
         self.assertEqual(sheet['D5'].value, 'Yes')
         self.assertEqual(sheet['E5'].value, 'No')
+
+    def test_full_house_daily_worksheet_is_compact_and_name_only(self):
+        from datetime import date
+        from .house_worksheet import render_daily_worksheet, worksheet_groups
+        import re
+        rows = [dict(name=f'Synthetic camper {i}', number='PRIVATE-ID') for i in range(30)]
+        pdf = render_daily_worksheet(SimpleNamespace(name='DIC 2026'), SimpleNamespace(name='Al-Barāʾ ibn Mālik'), rows, date(2026,12,23))
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertEqual(len(re.findall(rb'/Type\s*/Page\b',pdf)), len(worksheet_groups())+1)
+        self.assertLessEqual(len(worksheet_groups())+1,7)
+        self.assertNotIn(b'PRIVATE-ID',pdf)
