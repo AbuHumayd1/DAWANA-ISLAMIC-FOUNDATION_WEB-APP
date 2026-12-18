@@ -84,7 +84,8 @@ def render_house_pdf(edition, house, rows, day=None, scores=None, awards=None):
     register_fonts()
     styles = getSampleStyleSheet()
     for style in styles.byName.values():
-        style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
+        if isinstance(style, ParagraphStyle):
+            style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
     small = ParagraphStyle('cell', parent=styles['Normal'], fontSize=9, leading=12)
     story = []
     def p(value):
