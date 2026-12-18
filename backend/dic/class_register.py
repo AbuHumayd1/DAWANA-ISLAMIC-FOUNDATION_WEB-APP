@@ -39,7 +39,8 @@ def render_class_register(edition, academic_class, rows, day=None, checked_only=
     register_fonts()
     styles = getSampleStyleSheet()
     for style in styles.byName.values():
-        style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
+        if isinstance(style, ParagraphStyle):
+            style.fontName = 'PremiumBold' if style.fontName.endswith(('Bold', 'BoldOblique')) else 'PremiumSans'
     cell = ParagraphStyle('register-cell', parent=styles['Normal'], fontSize=9, leading=12, splitLongWords=True)
     def p(value):
         return Paragraph(escape(str(value)),cell)
