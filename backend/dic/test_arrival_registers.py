@@ -50,3 +50,22 @@ class ArrivalRegisterTests(SimpleTestCase):
         pdf=render_house_pdf(SimpleNamespace(name='DIC 2026'),SimpleNamespace(name='Saʿd ibn Muʿādh'),rows)
         self.assertIn(b'/FontFile2',pdf)
         self.assertIn(b'/ToUnicode',pdf)
+
+    def test_class_register_embeds_unicode_font(self):
+        from datetime import date
+        from .class_register import render_class_register
+        rows = [dict(name='Ṣāliḥ', number='TEST', registered=True, checked_in=False)]
+        for day in (None, date(2026, 12, 23)):
+            with self.subTest(day=day):
+                pdf = render_class_register(SimpleNamespace(name='DIC 2026'),
+                    SimpleNamespace(name='Taʿlīm'), rows, day=day)
+                self.assertIn(b'/FontFile2', pdf)
+                self.assertIn(b'/ToUnicode', pdf)
+
+    def test_house_scoring_report_embeds_unicode_font(self):
+        from .house_documents import render_house_pdf
+        rows = [dict(participant_id=1, name='Ṣāliḥ', number='TEST', registered=True, checked_in=False)]
+        pdf = render_house_pdf(SimpleNamespace(name='DIC 2026'),
+            SimpleNamespace(name='Saʿd ibn Muʿādh'), rows, scores=[], awards={})
+        self.assertIn(b'/FontFile2', pdf)
+        self.assertIn(b'/ToUnicode', pdf)
