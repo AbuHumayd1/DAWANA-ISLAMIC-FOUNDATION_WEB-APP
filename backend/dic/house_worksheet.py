@@ -23,6 +23,8 @@ def render_daily_worksheet(edition, house, rows, day):
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.colors import HexColor
     from reportlab.lib.utils import simpleSplit
+    from .premium_badge_concepts import register_fonts
+    register_fonts()
     output = io.BytesIO()
     width,height = landscape(A4)
     pdf = canvas.Canvas(output,pagesize=(width,height))
@@ -40,18 +42,18 @@ def render_daily_worksheet(edition, house, rows, day):
         nonlocal page
         page+=1
         pdf.setFillColor(green)
-        pdf.setFont('Helvetica-Bold',11)
+        pdf.setFont('PremiumBold',11)
         pdf.drawString(margin,height-24,'DAWANA ISLAMIC FOUNDATION')
-        pdf.setFont('Helvetica-Bold',15)
+        pdf.setFont('PremiumBold',15)
         pdf.drawString(margin,height-43,title)
-        pdf.setFont('Helvetica',10)
-        pdf.drawString(margin,height-59,printable(f'{edition.name} | {house.name} | {day}'))
-        pdf.setFont('Helvetica',8)
+        pdf.setFont('PremiumSans',10)
+        pdf.drawString(margin,height-59,f'{edition.name} | {house.name} | {day}')
+        pdf.setFont('PremiumSans',8)
         pdf.drawRightString(width-margin,height-24,f'{len(rows)} assigned members')
         pdf.drawString(margin,height-72,'Tick verified activities only. One punctuality box per prayer. Blank = not verified. Secretariat applies scoring rules.')
     def footer():
         pdf.setFillColor(ink)
-        pdf.setFont('Helvetica',8)
+        pdf.setFont('PremiumSans',8)
         pdf.drawString(margin,21,'House leader: ____________________   Signature: ______________')
         pdf.drawRightString(width-margin,21,f'Confidential | {page}')
         pdf.showPage()
@@ -63,27 +65,27 @@ def render_daily_worksheet(edition, house, rows, day):
             pdf.setFillColor(HexColor('#e2ece5'))
             pdf.rect(margin,top-header_height,usable,header_height,stroke=0,fill=1)
             pdf.setFillColor(ink)
-            pdf.setFont('Helvetica-Bold',9)
+            pdf.setFont('PremiumBold',9)
             pdf.drawString(margin+5,top-16,'Camper name')
             for i,(label,points) in enumerate(columns):
                 x=margin+name_width+i*cell
-                pdf.setFont('Helvetica',7)
-                wrapped=simpleSplit(label,'Helvetica',7,cell-4)
+                pdf.setFont('PremiumSans',7)
+                wrapped=simpleSplit(label,'PremiumSans',7,cell-4)
                 for j,word in enumerate(wrapped):
                     pdf.drawCentredString(x+cell/2,top-10-j*8,word)
-                pdf.setFont('Helvetica-Bold',8)
+                pdf.setFont('PremiumBold',8)
                 pdf.drawCentredString(x+cell/2,top-header_height+7,f'+{points}')
             y=top-header_height
             for row in rows[start:start+30]:
                 pdf.setStrokeColor(line)
                 pdf.setLineWidth(.35)
                 pdf.line(margin,y,margin+usable,y)
-                name=printable(row['name'])
+                name=str(row['name'])
                 size=9
-                while size>5 and pdf.stringWidth(name,'Helvetica',size)>name_width-10:
+                while size>5 and pdf.stringWidth(name,'PremiumSans',size)>name_width-10:
                     size-=.25
                 pdf.setFillColor(ink)
-                pdf.setFont('Helvetica',size)
+                pdf.setFont('PremiumSans',size)
                 pdf.drawString(margin+5,y-9.5,name)
                 for i in range(len(columns)):
                     x=margin+name_width+(i+.5)*cell
@@ -99,14 +101,14 @@ def render_daily_worksheet(edition, house, rows, day):
     # treating a house leader's check as proof of the threshold.
     # Render these with the same roster grid through worksheet_groups below.
     heading('Collective house activities')
-    pdf.setFont('Helvetica',9)
+    pdf.setFont('PremiumSans',9)
     pdf.drawString(margin,height-88,'Tick completed activities; official points, thresholds and exemptions are verified by the secretariat.')
     for i,a in enumerate(a for a in COLLECTIVE_ACTIVITIES if not a.threshold):
         y=height-110-i*24
         pdf.setStrokeColor(ink)
         pdf.rect(margin,y-2,11,11,stroke=1,fill=0)
         pdf.setFillColor(ink)
-        pdf.setFont('Helvetica',10)
+        pdf.setFont('PremiumSans',10)
         label=f'{printable(a.name)} (+{a.points})'
         if a.threshold: label+=f' | {a.threshold}% participation'
         pdf.drawString(margin+20,y,label)

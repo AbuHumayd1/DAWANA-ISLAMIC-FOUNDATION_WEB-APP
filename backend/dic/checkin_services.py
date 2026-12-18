@@ -52,15 +52,22 @@ def checkin_summary(row):
         staff=row.checked_in_by.get_full_name() or row.checked_in_by.get_username())
 
 
-def checkin_directory(edition, search='', view='active'):
-    """Small camp directory. Totals always describe the entire selected edition."""
+def checkin_directory(edition, search='', view='active', *, participant_ids=None):
+    """Small camp directory. Totals describe the selected edition unless an explicit participant scope is supplied."""
     orders = active_orders() if view == 'active' else lifecycle_orders()
     items = RegistrationOrderItem.objects.filter(order__in=orders.filter(edition=edition)).select_related(
         'participant', 'order', 'category').order_by('participant__full_name', 'participant_id', 'pk')
-    enrollments = {row.participant_id: row for row in CampEnrollment.objects.filter(edition=edition)}
-    arrivals = {row.participant_id: row for row in CampCheckIn.objects.filter(edition=edition).select_related('checked_in_by')}
-    houses = {row.participant_id: row.house.name for row in HouseAllocation.objects.filter(
-        edition=edition, status='allocated').select_related('house')}
+    enrollment_qs = CampEnrollment.objects.filter(edition=edition)
+    arrival_qs = CampCheckIn.objects.filter(edition=edition)
+    house_qs = HouseAllocation.objects.filter(edition=edition, status='allocated')
+    if participant_ids is not None:
+        items = items.filter(participant_id__in=participant_ids)
+        enrollment_qs = enrollment_qs.filter(participant_id__in=participant_ids)
+        arrival_qs = arrival_qs.filter(participant_id__in=participant_ids)
+        house_qs = house_qs.filter(participant_id__in=participant_ids)
+    enrollments = {row.participant_id: row for row in enrollment_qs}
+    arrivals = {row.participant_id: row for row in arrival_qs.select_related('checked_in_by')}
+    houses = {row.participant_id: row.house.name for row in house_qs.select_related('house')}
     seen, rows, needs_attention = set(), [], 0
     checked_in = 0
     for item in items:

@@ -13,9 +13,9 @@ def snapshot_time():
     return timezone.localtime(timezone.now(), LAGOS_TIME_ZONE).isoformat()
 
 
-def registration_rows(edition):
+def registration_rows(edition, *, participant_ids=None):
     require_checkin_storage()
-    directory, _ = checkin_directory(edition)
+    directory, _ = (checkin_directory(edition) if participant_ids is None else checkin_directory(edition, participant_ids=participant_ids))
     return {row['participant_id']: dict(
         registered=bool(row['eligibility']['eligible']),
         checked_in=bool(row['check_in']),

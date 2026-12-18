@@ -115,3 +115,13 @@ test('splash paints the iOS safe-area canvas and restores portal-specific docume
   assert.ok(css.includes('env(safe-area-inset-top,0px)'))
   assert.ok(css.includes('env(safe-area-inset-bottom,0px)'))
 })
+
+test('Camper World viewport remains scoped beyond splash and follows the actual rendered theme', () => {
+  const portal = fs.readFileSync(new URL('../pages/ParticipantPortal.jsx',import.meta.url),'utf8')
+  const css = fs.readFileSync(new URL('../components/dic/CamperLaunch.css',import.meta.url),'utf8')
+  assert.ok(portal.includes("html.classList.add('cw-portal-active')"))
+  assert.ok(portal.includes("html.classList.remove('cw-portal-active')"))
+  assert.ok(portal.includes('getComputedStyle(surface).backgroundColor'))
+  assert.ok(portal.includes('theme.content = colour'))
+  assert.match(css,/html\.cw-portal-active[^{}]*\{background:var\(--cw-viewport-bg,#103e30\)!important\}/)
+})
