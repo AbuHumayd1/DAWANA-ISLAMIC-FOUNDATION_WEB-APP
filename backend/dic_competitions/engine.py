@@ -1,0 +1,284 @@
+"""Pure server-side transitions. A caller must lock the Event row before mutation."""
+from copy import deepcopy
+import secrets
+
+
+class RuleError(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise RuleError(message)
+
+
+def integer(value, low, high):
+    require(type(value) is int and low <= value <= high, f'Enter a whole number from {low} to {high}.')
+    return value
+
+
+def start_clock(state, seconds, now):
+    state['deadline'] = now + seconds
+
+
+def pause(state, now):
+    require(not state.get('paused') and state['phase'] != 'finished', 'Cannot pause now.')
+    state['remaining'] = max(0, state['deadline'] - now) if state.get('deadline') is not None else None
+    state['deadline'] = None
+    state['paused'] = True
+
+
+def resume(state, now):
+    require(state.get('paused'), 'Not paused.')
+    state['paused'] = False
+    remaining = state.pop('remaining', None)
+    state['deadline'] = now + remaining if remaining is not None else None
+
+
+def balanced_deck(bank, rng):
+    # Interleave shuffled subject/difficulty groups; assignments persist in the
+    # event, and no question is used twice. Empty metadata is its own group.
+    groups = {}
+    for question in bank:
+        groups.setdefault((question.get('difficulty', ''), question.get('subject', '')), []).append(question)
+    for group in groups.values():
+        rng.shuffle(group)
+    result = []
+    while groups:
+        keys = list(groups)
+        rng.shuffle(keys)
+        for key in keys:
+            result.append(groups[key].pop())
+            if not groups[key]:
+                del groups[key]
+    return result
+
+
+def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds):
+    require(len(teams) == 8, 'Exactly eight houses are required.')
+    rng = secrets.SystemRandom()
+    teams = list(teams)
+    rng.shuffle(teams)
+    require(len(bank) >= 7 * questions and len(ties) >= 7, 'Approve enough distinct questions for seven matches and at least seven tie-breakers.')
+    bank = balanced_deck(bank, rng)
+    rng.shuffle(ties)
+    return dict(phase='board', teams=teams, matches=[], match=0, pairs=[teams[i:i+2] for i in range(0, 8, 2)],
+                active=0, scores=[0, 0], used=[], selected=None, answer=None, question=None,
+                bank=bank, ties=ties, board=bank[:questions], round_size=questions, direct=direct, steal=steal,
+                direct_seconds=direct_seconds, steal_seconds=steal_seconds, deadline=None, paused=False, history=[], match_history=[])
+
+
+def active_seat(state):
+    return 1 - state['active'] if state['phase'] in ('steal', 'steal_answer') else state['active']
+
+
+def quest_select(state, tile, seat):
+    require(not state['paused'] and state['phase'] == 'board' and seat == state['active'], 'It is not your selection turn.')
+    integer(tile, 0, len(state['board'])-1)
+    require(tile not in state['used'], 'That question is already used.')
+    state['selected'] = tile
+    state['phase'] = 'selection'
+
+
+def quest_submit(state, option, seat, now):
+    integer(option, 0, 3)
+    require(not state['paused'] and state['phase'] in ('question', 'steal') and active_seat(state) == seat, 'No answer opportunity for this seat.')
+    require(now <= state['deadline'], 'Time has expired.')
+    state['answer'] = option
+    state['phase'] = 'answer' if state['phase'] == 'question' else 'steal_answer'
+
+
+def quest_action(state, action, data, now):
+    if action == 'pause':
+        return pause(state, now)
+    if action == 'resume':
+        return resume(state, now)
+    require(not state['paused'], 'Resume the match first.')
+    phase = state['phase']
+    if action == 'select':
+        return quest_select(state, data.get('tile'), state['active'])
+    if action == 'reject_selection':
+        require(phase == 'selection', 'No pending selection.')
+        state.update(phase='board', selected=None)
+    elif action == 'reveal_question':
+        require(phase == 'selection', 'Select a number first.')
+        state['used'].append(state['selected'])
+        state['question'] = state['board'][state['selected']]
+        state.update(phase='question', answer=None, attempt=[])
+        start_clock(state, state['direct_seconds'], now)
+    elif action == 'submit':
+        return quest_submit(state, data.get('option'), active_seat(state), now)
+    elif action == 'resolve':
+        require(phase in ('question', 'steal', 'answer', 'steal_answer'), 'No open answer opportunity.')
+        submitted = phase in ('answer', 'steal_answer')
+        require(submitted or now >= state['deadline'], 'Wait for an answer or the timer to end.')
+        seat = active_seat(state)
+        correct = submitted and state['answer'] == state['question']['correct']
+        steal = phase in ('steal', 'steal_answer')
+        state['attempt'].append(dict(seat=seat, option=state['answer'] if submitted else None, correct=correct))
+        if correct:
+            state['scores'][seat] += state['steal'] if steal else state['direct']
+        if not correct and not steal:
+            state.update(phase='steal', answer=None)
+            start_clock(state, state['steal_seconds'], now)
+        else:
+            state['history'].append(dict(question=state['question']['id'], attempts=deepcopy(state['attempt']), scores=list(state['scores'])))
+            state.update(phase='reveal', deadline=None)
+    elif action == 'next':
+        require(phase == 'reveal', 'Resolve all answer opportunities first.')
+        state.update(question=None, answer=None, selected=None, deadline=None)
+        state['active'] = 1 - state['active']
+        if len(state['used']) < len(state['board']):
+            state['phase'] = 'board'
+        elif state['scores'][0] == state['scores'][1]:
+            require(bool(state['ties']), 'No approved tie-breakers remain; add a reviewed reserve before continuing.')
+            state['board'].append(state['ties'].pop(0))
+            state['phase'] = 'board'
+        else:
+            winner = state['pairs'][state['match']][int(state['scores'][1] > state['scores'][0])]
+            state['matches'].append(dict(teams=state['pairs'][state['match']], scores=list(state['scores']), winner=winner))
+            state['match_history'].append(deepcopy(state['history']))
+            n = len(state['matches'])
+            if n == 7:
+                state.update(phase='finished', winner=winner)
+            else:
+                if n == 4:
+                    w = [m['winner'] for m in state['matches']]
+                    state['pairs'].extend([w[:2], w[2:4]])
+                if n == 6:
+                    state['pairs'].append([m['winner'] for m in state['matches'][4:6]])
+                state.update(match=n, phase='between', scores=[0, 0], used=[], active=0, history=[],
+                             board=state['bank'][n * state['round_size']:(n+1)*state['round_size']])
+    elif action == 'start_match':
+        require(phase == 'between', 'No next match.')
+        state['phase'] = 'board'
+    else:
+        raise RuleError('Unknown match action.')
+
+
+def live_state(bank, seconds, accuracy_points=500, speed_points=500):
+    return dict(phase='lobby', bank=bank, index=-1, question=None, seconds=seconds,
+                players={}, answers={}, history=[], deadline=None, paused=False,
+                accuracy_points=accuracy_points, speed_points=speed_points)
+
+
+def live_answer(state, player, option, now):
+    integer(option, 0, 3)
+    require(player in state['players'], 'Join the game first.')
+    require(state['phase'] == 'question' and now <= state['deadline'] and not state['paused'], 'Answers are closed.')
+    if player in state['answers']:
+        require(state['answers'][player]['option'] == option, 'Your answer is already locked.')
+        return
+    points = 0
+    if option == state['question']['correct']:
+        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now)/state['seconds'])))
+    state['answers'][player] = dict(option=option, points=points)
+
+
+def live_action(state, action, now):
+    if action == 'start':
+        require(state['phase'] in ('lobby', 'reveal'), 'Finish this question first.')
+        state['index'] += 1
+        if state['index'] >= len(state['bank']):
+            state.update(phase='finished', deadline=None, question=None)
+        else:
+            state.update(phase='question', question=state['bank'][state['index']], answers={})
+            start_clock(state, state['seconds'], now)
+    elif action == 'resolve':
+        require(state['phase'] == 'question' and now >= state['deadline'], 'Wait for the timer to end.')
+        for player, answer in state['answers'].items():
+            state['players'][player]['score'] += answer['points']
+        state['history'].append(dict(question=state['question']['id'], answers=deepcopy(state['answers'])))
+        state.update(phase='reveal', deadline=None)
+    else:
+        raise RuleError('Unknown audience action.')
+
+
+def leaderboard(state):
+    return sorted(state['players'].values(), key=lambda p: (-p['score'], p['label'].casefold()))
+
+
+def quran_results(state):
+    rows = []
+    for entry in state['entries']:
+        marks = state['marks'].get(entry['id'], {})
+        if len(marks) >= state['judges']:
+            scores = [sum(mark.values()) for mark in marks.values()]
+            rows.append(dict(id=entry['id'], name=entry['name'], category=entry['category'], score=round(sum(scores)/len(scores), 2)))
+    rows.sort(key=lambda r: (r['category'], -r['score'], r['name']))
+    category = None
+    position = rank = 0
+    previous = None
+    for row in rows:
+        if row['category'] != category:
+            category, position, rank, previous = row['category'], 0, 0, None
+        position += 1
+        if row['score'] != previous:
+            rank = position
+        row['rank'] = rank
+        previous = row['score']
+    return rows
+
+
+def projection(state, kind, role, now, access=None):
+    # Explicit whitelist: never serialize internal state or future questions to players/projectors.
+    result = dict(phase=state['phase'], paused=state.get('paused', False), deadline=state.get('deadline'),
+                  server_time=now, remaining=state.get('remaining'))
+    if kind == 'quest':
+        result.update(teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
+                      active=active_seat(state), tiles=len(state['board']), used=state['used'], selected=state['selected'],
+                      tie_breaker=len(state['board']) > state['round_size'] and len(state['used']) >= state['round_size'],
+                      matches=state['matches'], winner=state.get('winner'), submitted=state['phase'] in ('answer', 'steal_answer'))
+        if role != 'host':
+            def safe(team):
+                return {k: team[k] for k in ('id', 'name', 'colour')}
+            result['teams'] = [safe(t) for t in result['teams']]
+            result['matches'] = [dict(teams=[safe(t) for t in m['teams']], scores=m['scores'], winner=safe(m['winner'])) for m in result['matches']]
+            if result['winner']:
+                result['winner'] = safe(result['winner'])
+        if role == 'seat':
+            result['seat'] = access.seat
+            result['seat_match'] = access.match
+            own_locked = state['phase'] in ('answer', 'steal_answer') and access.seat == active_seat(state)
+            own_attempt = next((attempt for attempt in state.get('attempt', []) if attempt['seat'] == access.seat), None) if state['question'] else None
+            result['submitted'] = own_locked or bool(own_attempt and own_attempt['option'] is not None)
+            if own_locked:
+                result['selected_answer'] = state['answer']
+            elif own_attempt:
+                result['selected_answer'] = own_attempt['option']
+        if role == 'host':
+            result['answer'] = state['answer']
+            result['history'] = state['history']
+        if state['question']:
+            question = state['question']
+            result['question'] = dict(prompt=question['prompt'], options=question['options'])
+            if role == 'host' or state['phase'] == 'reveal':
+                result['question']['correct'] = question['correct']
+            if state['phase'] == 'reveal':
+                result['attempts'] = state['attempt']
+    elif kind == 'live':
+        result.update(index=state['index'], count=len(state['bank']), players=len(state['players']),
+                      answered=len(state['answers']))
+        if state['question']:
+            q = state['question']
+            result['question'] = dict(prompt=q['prompt'], options=q['options'])
+            if state['phase'] == 'reveal' or role == 'host':
+                result['question']['correct'] = q['correct']
+        if state['phase'] in ('reveal', 'finished'):
+            result['leaderboard'] = leaderboard(state)[:20]
+        if role == 'player':
+            player = str(access.pk)
+            result['me'] = state['players'][player]
+            result['submitted'] = player in state['answers']
+            if result['submitted']:
+                result['selected_answer'] = state['answers'][player]['option']
+    else:
+        result['current'] = next((dict(name=e['name'], category=e['category']) for e in state['entries'] if e['id'] == state.get('current')), None)
+        if role in ('host', 'judge'):
+            result['current_id'] = state.get('current')
+            result.update(entries=state['entries'], categories=state['categories'], criteria=state['criteria'], judges=state['judges'])
+            if role == 'host':
+                result.update(marks=state['marks'], results=quran_results(state))
+        if state['phase'] == 'finished':
+            result['results'] = quran_results(state)
+    return result

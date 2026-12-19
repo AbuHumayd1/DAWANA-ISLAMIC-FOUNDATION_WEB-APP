@@ -1,0 +1,205 @@
+import { useEffect, useState } from 'react'
+import CompetitionStage, { Options } from './CompetitionStage'
+import { eventPath, gameLink, getOfficial, joinLink, postOfficial } from './competitionApi'
+import './competition.css'
+
+const number = v => Number(v)
+const Fields = ({children}) => <div className="cc-fields">{children}</div>
+function Field({label,children}) {return <label className="cc-field"><span>{label}</span>{children}</label>}
+function Btn({children,onClick,disabled=false,type='button',primary=false}) {return <button type={type} className={primary?'cc-primary':'cc-button'} onClick={onClick} disabled={disabled}>{children}</button>}
+function Card({title,children,className=''}) {return <section className={'cc-card '+className}><h2>{title}</h2>{children}</section>}
+
+function BankStudio({user, run}) {
+  const [rows,setRows]=useState([])
+  const [classes,setClasses]=useState([])
+  const [bank,setBank]=useState('live')
+  const [prompt,setPrompt]=useState('')
+  const [options,setOptions]=useState(['','','',''])
+  const [correct,setCorrect]=useState(0)
+  const [reference,setReference]=useState('')
+  const [subject,setSubject]=useState('')
+  const [difficulty,setDifficulty]=useState('')
+  const [editing,setEditing]=useState(null)
+  const [paste,setPaste]=useState('')
+  const load=async()=>{const result=await getOfficial('/bank/');setRows(result.rows);setClasses(result.classes)}
+  useEffect(()=>{load().catch(()=>{})},[])
+  const banks=[...classes.flatMap(c=>[c,'tie:'+c]),'live']
+  function edit(row){
+    setEditing(row.id);setBank(row.bank);setPrompt(row.prompt);setOptions(row.options);setCorrect(row.correct);setReference(row.reference);setSubject(row.subject);setDifficulty(row.difficulty)
+  }
+  function reset(){setEditing(null);setPrompt('');setOptions(['','','','']);setReference('');setSubject('');setDifficulty('');setCorrect(0)}
+  return <div className="cc-columns">
+    {user.permissions.competition_bank&&<Card title={editing?'Edit draft question':'Draft a question'}>
+      <form onSubmit={e=>{e.preventDefault();run(async()=>{await postOfficial('/bank/',{rows:[{id:editing,bank,prompt,options,correct,reference,subject,difficulty}]});reset();await load()})}}>
+        <Field label="Question bank"><select value={bank} onChange={e=>setBank(e.target.value)}>{banks.map(b=><option key={b}>{b}</option>)}</select></Field>
+        <Field label="Question"><textarea required value={prompt} onChange={e=>setPrompt(e.target.value)}/></Field>
+        {options.map((op,i)=><Field label={'Option '+'ABCD'[i]} key={i}><input required value={op} onChange={e=>setOptions(o=>o.map((v,j)=>i===j?e.target.value:v))}/></Field>)}
+        <Fields><Field label="Correct answer (private)"><select value={correct} onChange={e=>setCorrect(number(e.target.value))}>{options.map((_,i)=><option value={i} key={i}>{'ABCD'[i]}</option>)}</select></Field>
+        <Field label="Reference"><input required value={reference} onChange={e=>setReference(e.target.value)}/></Field>
+        <Field label="Subject"><input value={subject} onChange={e=>setSubject(e.target.value)}/></Field>
+        <Field label="Difficulty"><select value={difficulty} onChange={e=>setDifficulty(e.target.value)}><option value="">Choose</option><option>Easy</option><option>Medium</option><option>Challenging</option></select></Field></Fields>
+        <Btn type="submit" primary>Save draft</Btn> {editing&&<Btn onClick={reset}>Cancel edit</Btn>}
+      </form>
+      <details><summary>Import spreadsheet rows</summary><p>Paste tab-separated rows from Excel: bank, question, A, B, C, D, correct letter, reference, subject, difficulty. No header.</p><textarea rows={7} value={paste} onChange={e=>setPaste(e.target.value)}/>
+      <Btn onClick={()=>run(async()=>{const imported=paste.trim().split(/\r?\n/).map(line=>{const [b,p,a,c,d,f,answer,ref,sub='',diff='']=line.split('\t');return {bank:b,prompt:p,options:[a,c,d,f],correct:'ABCD'.indexOf((answer||'').toUpperCase()),reference:ref,subject:sub,difficulty:diff}})
+        await postOfficial('/bank/',{rows:imported});setPaste('');await load()})}>Import drafts</Btn></details>
+    </Card>}
+    <Card title="Question library">
+      <div className="cc-bank-list">{rows.map(row=><article key={row.id}><small>{row.bank} · {row.approved_by_id?'Approved':'Draft'}</small><b>{row.prompt}</b><p>{row.reference}</p><div className="cc-actions">
+        {!row.approved_by_id&&user.permissions.competition_bank&&<Btn onClick={()=>edit(row)}>Edit</Btn>}
+        {!row.approved_by_id&&user.permissions.competition_review&&<Btn onClick={()=>run(async()=>{if(window.confirm('Verify the question, answer and reference before approval. Approve this question?')){await postOfficial('/bank/',{action:'approve',id:row.id});await load()}})}>Review & approve</Btn>}
+      </div><details><summary>Review choices</summary><ol type="A">{row.options.map((o,i)=><li key={i}>{o} {i===row.correct?'✓':''}</li>)}</ol></details></article>)}
+      {!rows.length&&<p>No questions yet. Add drafts, then approve them for competition use.</p>}</div>
+    </Card>
+  </div>
+}
+
+function CreateEvent({ kind, roster, events, create }) {
+  const [name,setName]=useState(kind==='quest'?'DIC Quest':kind==='live'?'DIC Live':'Qur’an competition')
+  const [date,setDate]=useState('')
+  const [cls,setCls]=useState('')
+  const [reps,setReps]=useState({})
+  const [parent,setParent]=useState('')
+  const [count,setCount]=useState(kind==='quest'?4:5)
+  const [seconds,setSeconds]=useState(kind==='quest'?30:20)
+  const [stealSeconds,setStealSeconds]=useState(15)
+  const [accuracyPoints,setAccuracyPoints]=useState(500)
+  const [speedPoints,setSpeedPoints]=useState(500)
+  const [direct,setDirect]=useState(10)
+  const [steal,setSteal]=useState(5)
+  const [cats,setCats]=useState('')
+  const [criteria,setCriteria]=useState('Memorisation:50\nTajweed:30\nFluency:15\nPresentation:5')
+  const [judges,setJudges]=useState(2)
+  const [entries,setEntries]=useState([])
+  const [camper,setCamper]=useState('')
+  const [category,setCategory]=useState('')
+  const [prompt,setPrompt]=useState('')
+  const categories=cats.split('\n').map(t=>t.trim()).filter(Boolean)
+  const submit=e=>{
+    e.preventDefault()
+    let data={kind,name,scheduled_at:date?date+':00+01:00':null}
+    if(kind==='quest')data={...data,class_id:number(cls),reps,questions:number(count),direct_seconds:number(seconds),steal_seconds:number(stealSeconds),direct:number(direct),steal:number(steal)}
+    if(kind==='live')data={...data,parent,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
+    if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.split('\n').filter(Boolean).map(c=>{const [k,v]=c.split(':');return [k.trim(),number(v)]})),judges:number(judges),entries}
+    create(data)
+  }
+  return <Card title={'Create '+(kind==='quest'?'class tournament':kind==='live'?'audience game':'individual competition')}>
+    <form onSubmit={submit}><Fields><Field label="Competition name"><input required value={name} onChange={e=>setName(e.target.value)}/></Field>
+      <Field label="Scheduled start (WAT)"><input type="datetime-local" value={date} onChange={e=>setDate(e.target.value)}/></Field></Fields>
+      {kind==='quest'&&<><Field label="Camp class"><select required value={cls} onChange={e=>{setCls(e.target.value);setReps({})}}><option value="">Select class</option>{roster.classes.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></Field>
+        <h3>House representatives</h3><Fields>{roster.houses.map(h=><Field key={h.id} label={h.name}><select required value={reps[h.id]||''} onChange={e=>setReps(r=>({...r,[h.id]:e.target.value}))}><option value="">Select representative</option>{roster.campers.filter(c=>c.house===h.id&&c.academic_class===number(cls)).map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></Field>)}</Fields>
+        <Fields>{[['Questions per match',count,setCount,2,30],['Direct seconds',seconds,setSeconds,5,120],['Steal seconds',stealSeconds,setStealSeconds,5,120],['Direct points',direct,setDirect,1,100],['Steal points',steal,setSteal,1,100]].map(([label,v,set,min,max])=><Field key={label} label={label}><input type="number" required min={min} max={max} value={v} onChange={e=>set(e.target.value)}/></Field>)}</Fields><p>Seven matches; only approved class questions and class-specific tie-breakers are drawn.</p></>}
+      {kind==='live'&&<><Field label="Paused Quest tournament"><select required value={parent} onChange={e=>setParent(e.target.value)}><option value="">Choose main match</option>{events.filter(e=>e.kind==='quest'&&e.phase!=='finished').map(e=><option value={e.id} key={e.id}>{e.name}</option>)}</select></Field>
+        <Fields><Field label="Questions"><input type="number" min={1} max={20} value={count} onChange={e=>setCount(e.target.value)}/></Field><Field label="Seconds per question"><input type="number" min={5} max={60} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field><Field label="Correct answer points"><input type="number" min={1} max={1000} value={accuracyPoints} onChange={e=>setAccuracyPoints(e.target.value)}/></Field><Field label="Maximum speed bonus"><input type="number" min={0} max={1000} value={speedPoints} onChange={e=>setSpeedPoints(e.target.value)}/></Field></Fields></>}
+      {kind==='quran'&&<><Fields><Field label="Categories / memorisation portions (one per line)"><textarea required value={cats} onChange={e=>setCats(e.target.value)}/></Field>
+        <Field label="Criteria and maximum marks (total 100)"><textarea required value={criteria} onChange={e=>setCriteria(e.target.value)}/></Field>
+        <Field label="Required judges"><input type="number" min={1} max={10} value={judges} onChange={e=>setJudges(e.target.value)}/></Field></Fields>
+        <h3>Individual contestants</h3><Fields>
+          <Field label="Camper"><select value={camper} onChange={e=>setCamper(e.target.value)}><option value="">Choose camper</option>{roster.campers.filter(c=>!entries.some(x=>x.id===c.id)).map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></Field>
+          <Field label="Category"><select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Choose category</option>{categories.map(c=><option key={c}>{c}</option>)}</select></Field>
+        </Fields><Field label="Private recitation prompt"><textarea value={prompt} onChange={e=>setPrompt(e.target.value)}/></Field>
+        <Btn disabled={!camper||!category||!prompt.trim()} onClick={()=>{setEntries(x=>[...x,{id:camper,category,prompt}]);setCamper('');setPrompt('')}}>Add contestant</Btn>
+        <ul>{entries.map(entry=><li key={entry.id}>{roster.campers.find(c=>c.id===entry.id)?.name} · {entry.category} <Btn onClick={()=>setEntries(x=>x.filter(y=>y.id!==entry.id))}>Remove</Btn></li>)}</ul></>}
+      <Btn type="submit" primary>Create competition</Btn>
+    </form>
+  </Card>
+}
+
+function MarkForm({game,action}) {
+  const entry=game.entries?.find(e=>e.id===game.current_id)
+  const [marks,setMarks]=useState({})
+  useEffect(()=>setMarks({}),[entry?.id])
+  if(!entry||game.phase!=='reciting'||!game.can_judge)return null
+  const existing=game.my_marks?.[entry.id]
+  return <Card title="Private judging"><h3>{entry.name}</h3><p>{entry.prompt}</p>
+    {existing?<p>✓ Your marks are saved.</p>:<form onSubmit={e=>{e.preventDefault();action('judge',{entry:entry.id,marks})}}>
+      {Object.entries(game.criteria).map(([k,v])=><Field key={k} label={k+' / '+v}><input required type="number" min={0} max={v} value={marks[k]??''} onChange={e=>setMarks(m=>({...m,[k]:number(e.target.value)}))}/></Field>)}
+      <Btn type="submit" primary>Submit private marks</Btn>
+    </form>}</Card>
+}
+function HostControls({game,action,issue,links,roster,run,onNewLive}){
+  const [audio,setAudio]=useState('')
+  const [correction,setCorrection]=useState({seat:0,score:0,reason:''})
+  const [judgeEdit,setJudgeEdit]=useState(null)
+  useEffect(()=>()=>{if(audio)URL.revokeObjectURL(audio)},[audio])
+  const phase=game.phase
+  const click=(a,label,disabled=false)=> <Btn onClick={()=>action(a)} disabled={disabled} primary={['reveal_question','resolve','next','start_match','start','publish'].includes(a)}>{label}</Btn>
+  const ended=game.deadline!=null && Date.now()/1000>=game.deadline
+  return <div className="cc-control-grid">
+    <Card title="Broadcast & access">
+      <div className="cc-actions"><Btn onClick={()=>issue('display')}>Create projector link</Btn>
+      {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}</div>
+      {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
+      {game.kind==='live'&&game.pin&&<a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Audience join link · PIN {game.pin}</a>}
+      {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
+    </Card>
+    <Card title="Games master" className="cc-command-card">
+      {game.kind==='quest'&&<>
+        <p>{game.teams.map(t=>roster?.campers.find(c=>c.id===t.representative)?.name||t.name).join(' vs ')}</p>
+        <div className="cc-actions">{phase!=='finished'&&(game.paused?click('resume','Resume main match'):click('pause','Pause main match'))}
+          {game.paused&&<Btn onClick={onNewLive}>Create audience intermission</Btn>}
+          {!game.paused&&phase==='board'&&Array.from({length:game.tiles},(_,i)=><Btn key={i} disabled={game.used.includes(i)} onClick={()=>action('select',{tile:i})}>{i+1}</Btn>)}
+          {!game.paused&&phase==='selection'&&<>{click('reveal_question','Show question & start timer')}{click('reject_selection','Return to board')}</>}
+          {!game.paused&&['answer','steal_answer'].includes(phase)&&click('resolve','Confirm locked answer')}
+          {!game.paused&&['question','steal'].includes(phase)&&<>{click('resolve','Close expired opportunity',!ended)}<Options game={game} select={i=>action('submit',{option:i})} selected={null}/></>}
+          {!game.paused&&phase==='reveal'&&click('next','Continue')}
+          {!game.paused&&phase==='between'&&click('start_match','Start next match')}
+          {phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}
+        </div>
+        {game.answer!=null&&<p>Selected answer: {'ABCD'[game.answer]}</p>}
+        {game.question&&<p className="cc-private-key">Private answer key: {'ABCD'[game.question.correct]} · {game.question.options[game.question.correct]}</p>}
+        <details><summary>Audited score correction</summary><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
+          <Field label="Corrected score"><input type="number" min={0} value={correction.score} onChange={e=>setCorrection(x=>({...x,score:number(e.target.value)}))}/></Field></Fields>
+          <Field label="Reason"><input value={correction.reason} onChange={e=>setCorrection(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!correction.reason} onClick={()=>action('correct',correction)}>Record correction</Btn></details>
+      </>}
+      {game.kind==='live'&&<div className="cc-actions">{['lobby','reveal'].includes(phase)&&click('start',phase==='lobby'?'Start audience game':game.index+1===game.count?'Finish game':'Next question')}
+        {phase==='question'&&click('resolve','Reveal results',!ended)}<p>{game.answered||0} / {game.players} answers saved</p></div>}
+      {game.kind==='quran'&&<><div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div><p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
+        {phase!=='finished'&&<details><summary>Audited judging correction</summary>{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><p key={entry+judge}>{game.entries.find(e=>e.id===entry)?.name} · Judge {judge} <Btn onClick={()=>setJudgeEdit({entry,judge,marks:values,reason:''})}>Correct</Btn></p>))}
+        {judgeEdit&&<><Fields>{Object.entries(game.criteria).map(([key,max])=><Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} value={judgeEdit.marks[key]} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>)}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details>}<Btn disabled={phase==='finished'} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
+      {game.corrections?.length>0&&<details><summary>Correction audit history</summary>{game.corrections.map((c,i)=><p key={i}>{c.created_at} · Official {c.actor_id}: {c.details.reason}</p>)}</details>}
+    </Card>
+  </div>
+}
+
+export default function CompetitionCentre({user}){
+  const [tab,setTab]=useState('quest')
+  const [roster,setRoster]=useState(null)
+  const [events,setEvents]=useState([])
+  const [id,setId]=useState('')
+  const [game,setGame]=useState(null)
+  const [links,setLinks]=useState([])
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const host=user.permissions.competition_host
+  const canBank=user.permissions.competition_bank||user.permissions.competition_review
+  const judge=user.permissions.competition_judge
+  const load=async()=>{if(host)setRoster(await getOfficial('/roster/'));if(host||judge)setEvents((await getOfficial('/events/')).events)}
+  useEffect(()=>{if(!host)setTab(judge?'quran':'bank');load().catch(e=>setError(e.message))},[host,judge])
+  useEffect(()=>{
+    setGame(null); setLinks([])
+    if(!id)return
+    let stopped=false,timer
+    const controller=new AbortController()
+    async function poll(){
+      try{const result=await getOfficial(eventPath(id),{signal:controller.signal});if(!stopped)setGame(g=>!g||result.version>=g.version?{...result,receivedAt:Date.now()}:g)}
+      catch(e){if(!stopped)setError(e.message)}
+      if(!stopped)timer=setTimeout(poll,1500)
+    }
+    poll()
+    return()=>{stopped=true;clearTimeout(timer);controller.abort()}
+  },[id])
+  async function run(fn){setError('');setBusy(true);try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}}
+  function action(action,extra={}){run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,...extra});if(next.id)setGame({...next,receivedAt:Date.now()});if(action==='judge')setGame(g=>({...g,my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));await load()})}
+  function issue(role,seat){run(async()=>{const result=await postOfficial(eventPath(id),{action:'issue',role,seat});const label=role==='display'?'Projector':game.teams[seat].name;setLinks(l=>[...l.filter(x=>x.label!==label),{label,url:gameLink(id,result.token)}])})}
+  function change(t){setTab(t);setId('');setError('')}
+  return <div className="cc-centre">
+    <header className="cc-centre-title"><div><span>DAWANA · DIC ’26</span><h1>Competition Centre</h1><p>Host, judge and manage live competitions.</p></div><img src="/dawana-official-logo.png" alt="Dawana"/></header>
+    <nav className="cc-tabs">{[['quest','DIC Quest',host],['live','DIC Live',host],['quran','Qur’an',host||judge],['bank','Question studio',canBank]].filter(x=>x[2]).map(([t,l])=><button key={t} className={tab===t?'cc-tab-active':''} onClick={()=>change(t)}>{l}</button>)}</nav>
+    {error&&<p className="cc-alert" role="alert">{error}</p>}{busy&&<p role="status">Saving…</p>}
+    {tab==='bank'?<BankStudio user={user} run={run}/>:<>
+      <div className="cc-actions cc-event-picker"><Field label="Competition"><select value={id} onChange={e=>setId(e.target.value)}><option value="">Choose competition</option>{events.filter(e=>e.kind===tab).map(e=><option key={e.id} value={e.id}>{e.name} · {e.phase}</option>)}</select></Field>{id&&<Btn onClick={()=>setId('')}>New competition</Btn>}</div>
+      {id&&game?<><div className={host?'cc-match-workspace':''}><CompetitionStage game={game} role="host"/>{host&&<HostControls game={game} action={action} issue={issue} links={links} roster={roster} run={run} onNewLive={()=>change('live')}/>}</div><MarkForm game={game} action={action}/></>:id?<p>Loading competition…</p>:host&&roster?<CreateEvent key={tab} kind={tab} roster={roster} events={events} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setId(next.id)})}/>:<p>Choose a competition to begin.</p>}
+    </>}
+  </div>
+}
