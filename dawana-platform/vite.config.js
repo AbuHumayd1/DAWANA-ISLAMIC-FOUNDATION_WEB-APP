@@ -11,6 +11,10 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
   plugins: [react(), tailwindcss()],
+  // Synthetic, offline rehearsal exists only in dev or the exact Cloudflare PR branch.
+  define: { __DIC_COMPETITION_REHEARSAL__: JSON.stringify(command === 'serve' || (
+    process.env.CF_PAGES === '1' && process.env.CF_PAGES_BRANCH === 'feature/dic-competition-centre')) },
+
   server: {
     proxy: {
       '/static': {

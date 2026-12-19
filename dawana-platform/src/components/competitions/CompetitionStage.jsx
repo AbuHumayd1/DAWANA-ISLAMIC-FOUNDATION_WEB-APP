@@ -82,7 +82,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
   return <section className={'cc-stage cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
       <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC LIVE':'QUR’AN COMPETITION'}</b></div></div>
-      <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
+      <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{game.preview ? 'REHEARSAL' : connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
     </header>
     {game.kind==='quest' && <div className="cc-scoreboard">
@@ -100,17 +100,17 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
       </div>}
       {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><h1>Next match</h1><p>Get ready for the next two houses.</p></div>}
       {game.kind==='quest' && game.phase==='finished' && <div className="cc-hero cc-winner"><span>✦</span><p>CLASS CHAMPION</p><h1>{game.winner?.name}</h1></div>}
-      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : 'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} connected</p></div>{game.pin && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
+      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : 'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} connected</p></div>{game.pin && <div className="cc-qr-wrap"><QR value={game.preview ? new URL('/dic/competition/rehearsal',window.location.origin).href : joinLink(game.pin)}/><b>{game.preview ? 'DEMO QR' : 'SCAN TO JOIN'}</b></div>}</div>}
       {question && <div className="cc-question" key={key+'-'+game.phase}>
         {game.kind==='live' && <small>QUESTION {game.index+1} / {game.count}</small>}
         <h1>{question.prompt}</h1>
         <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.selected_answer ?? selected}/>
-        {game.submitted && <p className="cc-lock">✓ Answer saved</p>}
+        {game.submitted && <p className="cc-lock">✓ {game.preview ? 'Sample answer selected' : 'Answer saved'}</p>}
         {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
       </div>}
       {game.kind==='live' && game.leaderboard && <><h2>{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
       {game.kind==='quran' && (game.phase==='finished' ? <Results rows={game.results} quran/> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
-      {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}
+      {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>{game.preview ? 'Rehearsal paused.' : 'Your progress is saved.'}</p></div>}
     </main>
     <footer className="cc-stage-footer"><span>{game.name}</span><span>THE OUTLIERS · DIC ’26</span></footer>
   </section>
