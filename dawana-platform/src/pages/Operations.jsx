@@ -1,6 +1,6 @@
 import { ArrivalTable, ArrivalTotals, useArrivalSnapshot } from '../components/operations/ArrivalMonitor'
 import RegistrationTabs from '../components/operations/RegistrationTabs'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   downloadOperationsReport,
@@ -116,6 +116,8 @@ function useData(path) {
   }
 }
 
+const CompetitionCentre = lazy(() => import('../components/competitions/CompetitionCentre'))
+
 function Operations() {
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(true)
@@ -169,6 +171,7 @@ function Operations() {
       <Route element={<OperationsShell user={user} onLogout={handleLogout} logoutError={error} />}>
         <Route index element={user.can_access_campsite ? <CampsiteFoundation user={user} /> : <EmptyState title="Campsite staff access required" detail="An active staff account with explicit DIC Operations permission is required." />} />
         <Route path="registration-overview" element={<DashboardPage />} />
+        <Route path="competitions" element={user.permissions.competitions ? <Suspense fallback={<p>Loading Competition Centre…</p>}><CompetitionCentre user={user} /></Suspense> : <EmptyState title="Competition permission required" />} />
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
         <Route path="announcements" element={user.can_access_campsite && user.permissions.announcements ? <AnnouncementsOperations user={user} /> : <EmptyState title="Announcement permission required" />} />
@@ -727,3 +730,4 @@ function ActivityPage() {
 
 export default Operations
 export { RegistrationListPage, ParticipantListPage, PaymentsPage, ReportsPage, HousesPage }
+

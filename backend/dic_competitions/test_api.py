@@ -1,0 +1,129 @@
+"""Integration checks run against the existing disposable CI database."""
+from datetime import date
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+from .models import Event, Audit
+from .views import issue
+from .test_engine import tournament
+from dic.models import CampEdition
+
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True)
+class CompetitionAccessTests(TestCase):
+    def setUp(self):
+        self.edition = CampEdition.objects.create(name='Synthetic competition camp', year=2099,
+            camp_start_date=date(2099, 12, 23), camp_end_date=date(2099, 12, 31))
+        self.host = get_user_model().objects.create_superuser(username='competition-host', password='test-only-password')
+        self.event = Event.objects.create(edition=self.edition, kind='quest', name='Synthetic Quest',
+            created_by=self.host, state=tournament())
+        self.url = f'/api/v1/dic/competitions/play/{self.event.pk}/'
+        self.official = f'/api/v1/dic/operations/competitions/events/{self.event.pk}/?edition={self.edition.pk}'
+        self.client = APIClient()
+
+    def test_display_requires_token_and_cannot_mutate(self):
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+        token, _ = issue(self.event, 'display')
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('representative', response.json()['teams'][0])
+        self.assertEqual(self.client.post(self.url, {'action':'select','tile':0}, format='json').status_code, 403)
+        self.assertEqual(self.client.get(self.official).status_code, 403)
+
+    def test_participant_answer_is_persisted_and_correct_hidden(self):
+        token, _ = issue(self.event, 'seat', seat=0, match=0)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        self.assertEqual(self.client.post(self.url, {'action':'select','tile':0,'version':0}, format='json').status_code, 200)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.state['selected'], 0)
+        self.client.credentials()
+        self.client.force_login(self.host)
+        r = self.client.post(self.official, {'action':'reveal_question','version':self.event.version}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.client.logout()
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        r = self.client.get(self.url)
+        self.assertNotIn('correct', r.json()['question'])
+        answer = {'action':'answer','option':0,'tile':0,'match':0}
+        self.assertEqual(self.client.post(self.url, answer, format='json').status_code, 200)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.state['answer'], 0)
+        self.assertEqual(self.client.post(self.url, answer, format='json').status_code, 200)
+        self.assertEqual(Audit.objects.filter(event=self.event, action='answer').count(), 1)
+        self.assertNotIn('correct', self.client.get(self.url).json()['question'])
+
+    def test_non_official_cannot_access_question_bank(self):
+        staff = get_user_model().objects.create_user('ordinary-staff', password='test-only-password', is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get('/api/v1/dic/operations/competitions/bank/').status_code, 403)
+
+    @override_settings(DIC_COMPETITIONS_ENABLED=False)
+    def test_default_disabled_gate(self):
+        token, _ = issue(self.event, 'display')
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_live_join_reconnect_and_independent_scoring(self):
+        from .engine import live_state
+        from .test_engine import q
+        from django.utils import timezone
+        event = Event.objects.create(edition=self.edition, kind='live', name='Synthetic Live',
+            created_by=self.host, pin='831042', state=live_state([q(1)], 20))
+        joined = self.client.post('/api/v1/dic/competitions/join/', {'pin':event.pin,'name':'Guest'}, format='json')
+        self.assertEqual(joined.status_code, 201)
+        token = joined.json()['token']
+        official = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        play = f'/api/v1/dic/competitions/play/{event.pk}/'
+        event.refresh_from_db()
+        self.client.force_login(self.host)
+        self.assertEqual(self.client.post(official, {'action':'start','version':event.version}, format='json').status_code, 200)
+        self.client.logout()
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        self.assertEqual(self.client.post(play, {'action':'answer','index':0,'option':1}, format='json').status_code, 200)
+        response = self.client.get(play).json()
+        self.assertTrue(response['submitted'])
+        self.assertNotIn('correct', response['question'])
+        self.assertNotIn('leaderboard', response)
+        event.refresh_from_db()
+        event.state['deadline'] = timezone.now().timestamp()-1
+        event.save(update_fields=['state'])
+        self.client.credentials()
+        self.client.force_login(self.host)
+        r = self.client.post(official, {'action':'resolve','version':event.version}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()['leaderboard'][0]['score'], 500)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.state['scores'], [0,0])
+
+    def test_quran_private_marks_and_publication(self):
+        from django.contrib.auth.models import Permission
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Synthetic Quran',
+            created_by=self.host, state={'phase':'reciting','categories':['A'],'criteria':{'memory':100},
+            'entries':[{'id':'synthetic','name':'Contestant','category':'A','prompt':'private prompt'}],
+            'marks':{}, 'current':'synthetic','judges':2,'deadline':None})
+        token,_ = issue(event,'display')
+        display = f'/api/v1/dic/competitions/play/{event.pk}/'
+        official = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        self.assertNotIn('entries', self.client.get(display).json())
+        self.assertNotIn('marks', self.client.get(display).json())
+        self.client.credentials()
+        for n, score in enumerate([85,95]):
+            judge = get_user_model().objects.create_user(username=f'synthetic-judge-{n}', is_staff=True)
+            judge.user_permissions.add(Permission.objects.get(content_type__app_label='dic_competitions', codename='judge_event'),
+                Permission.objects.get(content_type__app_label='dic', codename='can_view_dic_operations'))
+            self.client.force_login(judge)
+            r = self.client.get(official)
+            self.assertEqual(r.status_code, 200)
+            self.assertNotIn('marks', r.json())
+            self.assertEqual(self.client.post(official, {'action':'judge','entry':'synthetic','marks':{'memory':score}}, format='json').status_code, 200)
+            self.client.logout()
+        self.client.force_login(self.host)
+        event.refresh_from_db()
+        self.assertEqual(self.client.post(official, {'action':'publish','version':event.version}, format='json').status_code, 200)
+        self.client.logout()
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        public = self.client.get(display).json()
+        self.assertEqual(public['results'][0]['score'],90)
+        self.assertNotIn('marks',public)
