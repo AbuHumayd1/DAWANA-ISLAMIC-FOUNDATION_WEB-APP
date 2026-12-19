@@ -158,6 +158,34 @@ def start_quest(e, state):
     return active
 
 
+def quran_setup(e, d):
+    cats = d.get('categories')
+    criteria = d.get('criteria')
+    entries = d.get('entries')
+    valid(isinstance(cats, list) and 0 < len(cats) <= 20, 'Set recitation categories.')
+    cats = [string(c, 120) for c in cats]
+    valid(len(set(cats)) == len(cats), 'Categories must be distinct.')
+    valid(isinstance(criteria, dict) and 0 < len(criteria) <= 12, 'Set judging criteria.')
+    criteria = {string(k, 80): number(v, 1, 100) for k, v in criteria.items()}
+    valid(sum(criteria.values()) == 100, 'Criteria must total 100.')
+    valid(isinstance(entries, list) and 0 < len(entries) <= 300, 'Select individual campers.')
+    paid = {str(p.pk): p.full_name for p in paid_participants(e)}
+    roster = []
+    for entry in entries:
+        valid(isinstance(entry, dict), 'Invalid entry.')
+        pid = entry.get('id')
+        valid(isinstance(pid, str) and pid in paid and entry.get('category') in cats and not any(x['id'] == pid for x in roster), 'Choose distinct eligible campers and categories.')
+        roster.append(dict(id=pid, name=paid[pid], category=entry['category'], prompt=string(entry.get('prompt'), 1000)))
+    required_judges = number(d.get('judges', 2), 1, 10)
+    portions = d.get('portions', {})
+    valid(isinstance(portions, dict) and set(portions) <= set(cats), 'Invalid memorisation portions.')
+    state = dict(phase='ready', categories=cats, criteria=criteria, entries=roster, marks={}, current=None,
+                 judges=required_judges, deadline=None, portions={k: string(v, 300, False) for k,v in portions.items()})
+    if 'judge_ids' in d:
+        state['judge_ids'] = judge_ids(d['judge_ids'], required_judges)
+    return state
+
+
 class CompetitionOfficial(OperationsBaseView):
     def initial(self, request, *args, **kwargs):
         enabled()
@@ -264,7 +292,7 @@ class EventsView(CompetitionOfficial):
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, phase=r.state['phase'],
-                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label')) for r in records[:200]]))
+                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False)) for r in records[:200]]))
 
     @transaction.atomic
     def post(self, request):
@@ -313,30 +341,7 @@ class EventsView(CompetitionOfficial):
                     break
             valid(pin is not None, 'Try creating the game again.')
         elif kind == 'quran':
-            cats = d.get('categories')
-            criteria = d.get('criteria')
-            entries = d.get('entries')
-            valid(isinstance(cats, list) and 0 < len(cats) <= 20, 'Set recitation categories.')
-            cats = [string(c, 120) for c in cats]
-            valid(len(set(cats)) == len(cats), 'Categories must be distinct.')
-            valid(isinstance(criteria, dict) and 0 < len(criteria) <= 12, 'Set judging criteria.')
-            criteria = {string(k, 80): number(v, 1, 100) for k, v in criteria.items()}
-            valid(sum(criteria.values()) == 100, 'Criteria must total 100.')
-            valid(isinstance(entries, list) and 0 < len(entries) <= 300, 'Select individual campers.')
-            paid = {str(p.pk): p.full_name for p in paid_participants(e)}
-            roster = []
-            for entry in entries:
-                valid(isinstance(entry, dict), 'Invalid entry.')
-                pid = entry.get('id')
-                valid(isinstance(pid, str) and pid in paid and entry.get('category') in cats and not any(x['id'] == pid for x in roster), 'Choose distinct eligible campers and categories.')
-                roster.append(dict(id=pid, name=paid[pid], category=entry['category'], prompt=string(entry.get('prompt'), 1000)))
-            required_judges = number(d.get('judges', 2), 1, 10)
-            portions = d.get('portions', {})
-            valid(isinstance(portions, dict) and set(portions) <= set(cats), 'Invalid memorisation portions.')
-            state = dict(phase='ready', categories=cats, criteria=criteria, entries=roster, marks={}, current=None,
-                         judges=required_judges, deadline=None, portions={k: string(v, 300, False) for k,v in portions.items()})
-            if 'judge_ids' in d:
-                state['judge_ids'] = judge_ids(d['judge_ids'], required_judges)
+            state = quran_setup(e, d)
         else:
             raise ValidationError('Choose a competition.')
         event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled, created_by=request.user,
@@ -386,7 +391,7 @@ class EventView(CompetitionOfficial):
                 valid(len(marks) < s['judges'], 'Required judge submissions are complete.')
                 marks[uid] = values
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
-            return Response(dict(saved=True))
+            return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
         if a == 'issue':
             role = d.get('role')
@@ -448,7 +453,12 @@ class EventView(CompetitionOfficial):
             transition(engine.live_action, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
-            if a == 'assign_judges':
+            if a == 'update_setup':
+                valid(s['phase'] == 'ready' and not s['marks'], 'Competition setup is locked once recitation begins.')
+                replacement = quran_setup(event.edition, d)
+                valid('judge_ids' in replacement, 'Assign authorised judges before saving.')
+                event.state = replacement
+            elif a == 'assign_judges':
                 valid(s['phase'] == 'ready' and not s['marks'], 'Assign judges before recitations begin.')
                 s['judge_ids'] = judge_ids(d.get('judge_ids'), s['judges'])
             elif a == 'call':

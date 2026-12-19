@@ -174,3 +174,22 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(self.client.post(official, {'action':'judge','entry':'synthetic','marks':{'memory':100}}, format='json').status_code,403)
         listing = self.client.get(f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}')
         self.assertEqual(listing.data['events'],[])
+
+    def test_quran_setup_edit_is_validated_and_locked_when_reciting(self):
+        from dic.test_allocation import AllocationFixtures
+        camper = AllocationFixtures().make_participant(self.edition, name='Synthetic eligible contestant')
+        data = dict(kind='quran', name='Quran configuration', categories=['A'], portions={'A':'Synthetic portion'},
+                    criteria={'Memory':100}, judges=1, judge_ids=[self.host.pk],
+                    entries=[dict(id=str(camper.pk), category='A', prompt='Synthetic prompt')])
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}'
+        created = self.client.post(path, data, format='json')
+        self.assertEqual(created.status_code,201,created.data)
+        official = f'/api/v1/dic/operations/competitions/events/{created.data["id"]}/?edition={self.edition.pk}'
+        self.assertEqual(self.client.post(official, {**data,'criteria':{'Memory':90},'action':'update_setup','version':0}, format='json').status_code,400)
+        modified = {**data,'criteria':{'Memory':80,'Fluency':20},'action':'update_setup','version':0}
+        result = self.client.post(official,modified,format='json')
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(result.data['criteria'],modified['criteria'])
+        self.assertEqual(self.client.post(official,{'action':'call','entry':str(camper.pk),'version':1},format='json').status_code,200)
+        self.assertEqual(self.client.post(official,{**modified,'version':2},format='json').status_code,400)
