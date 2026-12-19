@@ -21,6 +21,7 @@ DEBUG = env.bool("DJANGO_DEBUG")
 # Independent ID outbox rollout; never enabled by native deployment defaults.
 DIC_AUTO_FULFILLMENT_ENABLED = env.bool('DIC_AUTO_FULFILLMENT_ENABLED', default=False)
 DIC_AUTO_FULFILLMENT_ACTOR_ID = env.int('DIC_AUTO_FULFILLMENT_ACTOR_ID', default=0)
+DIC_COMPETITIONS_ENABLED = env.bool("DIC_COMPETITIONS_ENABLED", default=False)
 DIC_ASSISTED_BOOKING_ENABLED = env.bool('DIC_ASSISTED_BOOKING_ENABLED', default=False)
 # Source-only account rollout: enable only after isolated acceptance and schema approval.
 DIC_PORTAL_ACCOUNTS_ENABLED = env.bool('DIC_PORTAL_ACCOUNTS_ENABLED', default=False)
@@ -110,6 +111,7 @@ INSTALLED_APPS = [
     "accounts.apps.AccountsConfig",
     "dic.apps.DicConfig",
     "dic_scoring.apps.DicScoringConfig",
+    "dic_competitions",
     "dic_finance.apps.DicFinanceConfig",
     "dic_movement.apps.DicMovementConfig",
     "dic_assistance.apps.DicAssistanceConfig",
@@ -256,3 +258,4 @@ FOUNDATION_DONATION_CURRENCY = env('FOUNDATION_DONATION_CURRENCY', default='NGN'
 # No business minimum/maximum: one kobo through the signed 64-bit storage limit.
 FOUNDATION_DONATION_MIN_NGN = env('FOUNDATION_DONATION_MIN_NGN', default='0.01')
 FOUNDATION_DONATION_MAX_NGN = env('FOUNDATION_DONATION_MAX_NGN', default='92233720368547758.07')
+

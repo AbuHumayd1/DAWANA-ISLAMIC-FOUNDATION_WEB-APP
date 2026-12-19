@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from django.test.runner import DiscoverRunner
 
-APPS = ('accounts', 'config', 'health', 'dic', 'dic_scoring', 'dic_finance', 'dic_movement', 'dic_assistance')
+APPS = ('accounts', 'config', 'health', 'dic', 'dic_scoring', 'dic_finance', 'dic_movement', 'dic_assistance', 'dic_competitions')
 REGRESSION_PREFIX = 'dic.test_production_payments.PaymentEntitlementModeTests.'
 
 
@@ -263,3 +263,4 @@ class AcceptanceRunner(DiscoverRunner):
             raise
         finally:
             write_report(self.partition, self.evidence)
+

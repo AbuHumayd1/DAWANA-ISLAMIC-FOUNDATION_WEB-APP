@@ -560,6 +560,12 @@ def _user_data(user):
             "media": any(user.has_perm('dic.'+p) for p in ('view_campphotograph','view_campvideo','view_lecturerecording')),
             "registration_cleanup": bool(user.is_active and user.is_staff and user.has_perm('dic.delete_registrationorder') and user.has_perm('dic.can_manage_registration_access')),
             "manage_order_lifecycle": bool(user.is_active and user.is_staff and _can(user, 'manage_dic_order_lifecycle') and _can(user, 'can_view_dic_finance')),
+            "competitions": bool(getattr(settings, 'DIC_COMPETITIONS_ENABLED', False) and any(
+                user.has_perm('dic_competitions.' + permission) for permission in ('host_event', 'judge_event', 'manage_bank', 'approve_bank'))),
+            "competition_host": user.has_perm('dic_competitions.host_event'),
+            "competition_judge": user.has_perm('dic_competitions.judge_event'),
+            "competition_bank": user.has_perm('dic_competitions.manage_bank'),
+            "competition_review": user.has_perm('dic_competitions.approve_bank'),
             "classes": user.has_perm('dic.manage_dic_classes'),
             "announcements": any(user.has_perm('dic.' + p) for p in ('manage_dic_announcements', 'publish_dic_announcements')),
             "edit_announcements": user.has_perm('dic.manage_dic_announcements'),
@@ -1527,3 +1533,4 @@ class OperationsReportView(OperationsBaseView):
         response["Content-Disposition"] = f'attachment; filename="{filename}.{extension}"'
         response["Cache-Control"] = "no-store"
         return response
+

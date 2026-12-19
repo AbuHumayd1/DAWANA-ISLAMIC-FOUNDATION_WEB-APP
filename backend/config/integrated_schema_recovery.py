@@ -116,6 +116,7 @@ def graph(executor, pinned=True):
         ('dic', '0049_registrationticketnumber'),
         ('dic', '0050_four_class_timetable_audiences'),
         ('dic', '0051_additionalcampattendee'),
+        ('dic_competitions', '0001_initial'),
     )
     for previous, current in zip((TARGET,) + successors, successors):
         if current in loader.graph.nodes:
@@ -378,3 +379,4 @@ def run(recovery=True):
 
 if __name__ == '__main__':
     sys.exit(run())
+

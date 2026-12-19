@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { Layout } from './components/layout/SiteChrome'
 import Home from './pages/Home'
@@ -17,8 +18,11 @@ import ParticipantPortal from './pages/ParticipantPortal'
 import CamperFeedback from './pages/CamperFeedback'
 import './App.css'
 
+const CompetitionJoin = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionJoin})))
+const CompetitionPlay = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionPlay})))
+
 function App() {
-  return <BrowserRouter><Routes><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
+  return <BrowserRouter><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Live…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
 }
 
 function PublicApplication() {
@@ -30,3 +34,4 @@ function PlaceholderPage() {
 }
 
 export default App
+
