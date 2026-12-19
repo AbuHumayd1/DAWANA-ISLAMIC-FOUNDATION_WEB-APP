@@ -30,3 +30,25 @@
 /* Projector answer choices are read-only, not visually muted. */
 .cc-stage .cc-option:disabled{opacity:1}
 .cc-stage .cc-tiles button:disabled:not(.cc-used){opacity:1}
+
+/* Operations theme tokens; public arena retains its independent broadcast palette. */
+.cc-centre { --cc-ink:var(--heading); --cc-border:var(--line); color:var(--text-main); }
+.cc-centre .cc-centre-title h1,.cc-centre .cc-card h2,.cc-centre .cc-card h3 { color:var(--heading); }
+.cc-centre .cc-centre-title span { color:var(--warning-text); }
+.cc-centre .cc-centre-title p,.cc-centre .cc-card p,.cc-centre .cc-card li,.cc-centre .cc-field>span,.cc-centre .cc-bank-list article>small { color:var(--text-muted); }
+.cc-centre .cc-card { background:var(--panel); border-color:var(--line); }
+.cc-centre .cc-tabs { background:var(--panel-soft); border:1px solid var(--line); }
+.cc-centre .cc-tabs button { color:var(--heading); }
+.cc-centre .cc-tabs .cc-tab-active { background:#174a38; color:#fff; }
+.cc-centre input:not([type=file]),.cc-centre textarea,.cc-centre select { background:var(--panel-soft); color:var(--text-main); border-color:var(--line); min-width:0; }
+.cc-centre .cc-button { background:var(--panel); color:var(--heading); border-color:var(--line); }
+.cc-centre .cc-button:not(:disabled):hover { background:var(--panel-green); }
+.cc-centre .cc-primary { background:#164a35; color:#fff; border-color:#164a35; }
+.cc-centre .cc-button:disabled,.cc-centre .cc-primary:disabled { opacity:1; background:var(--panel-soft); color:var(--text-muted); border-color:var(--line); }
+.cc-centre .cc-bank-list article { border-color:var(--line); }
+.cc-centre .cc-link a,.cc-centre .cc-card a { color:var(--success-text); }
+.cc-centre .cc-alert { color:var(--danger-text); background:var(--danger-bg); border-color:var(--line); }
+.cc-centre button:focus-visible { outline:2px solid #b79b58; outline-offset:2px; }
+:root[data-theme="dark"] .cc-centre { color-scheme:dark; }
+:root[data-theme="dark"] .cc-centre .cc-tabs .cc-tab-active { border:1px solid #7cae97; }
+@media(max-width:480px) { .cc-centre .cc-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); } .cc-centre .cc-tabs button { min-height:44px; } }
