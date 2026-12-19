@@ -35,13 +35,32 @@ def resume(state, now):
     state['deadline'] = now + remaining if remaining is not None else None
 
 
+def balanced_deck(bank, rng):
+    # Interleave shuffled subject/difficulty groups; assignments persist in the
+    # event, and no question is used twice. Empty metadata is its own group.
+    groups = {}
+    for question in bank:
+        groups.setdefault((question.get('difficulty', ''), question.get('subject', '')), []).append(question)
+    for group in groups.values():
+        rng.shuffle(group)
+    result = []
+    while groups:
+        keys = list(groups)
+        rng.shuffle(keys)
+        for key in keys:
+            result.append(groups[key].pop())
+            if not groups[key]:
+                del groups[key]
+    return result
+
+
 def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds):
     require(len(teams) == 8, 'Exactly eight houses are required.')
     rng = secrets.SystemRandom()
     teams = list(teams)
     rng.shuffle(teams)
     require(len(bank) >= 7 * questions and len(ties) >= 7, 'Approve enough distinct questions for seven matches and at least seven tie-breakers.')
-    rng.shuffle(bank)
+    bank = balanced_deck(bank, rng)
     rng.shuffle(ties)
     return dict(phase='board', teams=teams, matches=[], match=0, pairs=[teams[i:i+2] for i in range(0, 8, 2)],
                 active=0, scores=[0, 0], used=[], selected=None, answer=None, question=None,
@@ -137,9 +156,10 @@ def quest_action(state, action, data, now):
         raise RuleError('Unknown match action.')
 
 
-def live_state(bank, seconds):
+def live_state(bank, seconds, accuracy_points=500, speed_points=500):
     return dict(phase='lobby', bank=bank, index=-1, question=None, seconds=seconds,
-                players={}, answers={}, history=[], deadline=None, paused=False)
+                players={}, answers={}, history=[], deadline=None, paused=False,
+                accuracy_points=accuracy_points, speed_points=speed_points)
 
 
 def live_answer(state, player, option, now):
@@ -151,7 +171,7 @@ def live_answer(state, player, option, now):
         return
     points = 0
     if option == state['question']['correct']:
-        points = 500 + round(500 * min(1, max(0, (state['deadline']-now)/state['seconds'])))
+        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now)/state['seconds'])))
     state['answers'][player] = dict(option=option, points=points)
 
 

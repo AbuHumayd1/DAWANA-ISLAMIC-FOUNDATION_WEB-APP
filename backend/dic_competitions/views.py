@@ -67,7 +67,7 @@ def issue(event, role, **kwargs):
 
 
 def snapshot(question):
-    return dict(id=question.pk, prompt=question.prompt, options=question.options, correct=question.correct)
+    return dict(id=question.pk, prompt=question.prompt, options=question.options, correct=question.correct, subject=question.subject, difficulty=question.difficulty)
 
 
 def questions(e, bank):
@@ -240,7 +240,8 @@ class EventsView(CompetitionOfficial):
             used = {q['id'] for old in Event.objects.filter(edition=e, kind='live') for q in old.state.get('bank', [])}
             bank = [q for q in questions(e, 'live') if q['id'] not in used]
             valid(len(bank) >= count, 'Approve more unused audience questions.')
-            state = engine.live_state(secrets.SystemRandom().sample(bank, count), number(d.get('seconds', 20), 5, 60))
+            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 20), 5, 60),
+                                      number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state['parent'] = str(parent.pk)
             for _ in range(20):
                 candidate = str(secrets.randbelow(900000) + 100000)

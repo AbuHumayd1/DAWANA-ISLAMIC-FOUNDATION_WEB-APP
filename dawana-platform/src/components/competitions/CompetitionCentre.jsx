@@ -63,6 +63,8 @@ function CreateEvent({ kind, roster, events, create }) {
   const [count,setCount]=useState(kind==='quest'?4:5)
   const [seconds,setSeconds]=useState(kind==='quest'?30:20)
   const [stealSeconds,setStealSeconds]=useState(15)
+  const [accuracyPoints,setAccuracyPoints]=useState(500)
+  const [speedPoints,setSpeedPoints]=useState(500)
   const [direct,setDirect]=useState(10)
   const [steal,setSteal]=useState(5)
   const [cats,setCats]=useState('')
@@ -77,7 +79,7 @@ function CreateEvent({ kind, roster, events, create }) {
     e.preventDefault()
     let data={kind,name,scheduled_at:date?date+':00+01:00':null}
     if(kind==='quest')data={...data,class_id:number(cls),reps,questions:number(count),direct_seconds:number(seconds),steal_seconds:number(stealSeconds),direct:number(direct),steal:number(steal)}
-    if(kind==='live')data={...data,parent,questions:number(count),seconds:number(seconds)}
+    if(kind==='live')data={...data,parent,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
     if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.split('\n').filter(Boolean).map(c=>{const [k,v]=c.split(':');return [k.trim(),number(v)]})),judges:number(judges),entries}
     create(data)
   }
@@ -88,7 +90,7 @@ function CreateEvent({ kind, roster, events, create }) {
         <h3>House representatives</h3><Fields>{roster.houses.map(h=><Field key={h.id} label={h.name}><select required value={reps[h.id]||''} onChange={e=>setReps(r=>({...r,[h.id]:e.target.value}))}><option value="">Select representative</option>{roster.campers.filter(c=>c.house===h.id&&c.academic_class===number(cls)).map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></Field>)}</Fields>
         <Fields>{[['Questions per match',count,setCount,2,30],['Direct seconds',seconds,setSeconds,5,120],['Steal seconds',stealSeconds,setStealSeconds,5,120],['Direct points',direct,setDirect,1,100],['Steal points',steal,setSteal,1,100]].map(([label,v,set,min,max])=><Field key={label} label={label}><input type="number" required min={min} max={max} value={v} onChange={e=>set(e.target.value)}/></Field>)}</Fields><p>Seven matches; only approved class questions and class-specific tie-breakers are drawn.</p></>}
       {kind==='live'&&<><Field label="Paused Quest tournament"><select required value={parent} onChange={e=>setParent(e.target.value)}><option value="">Choose main match</option>{events.filter(e=>e.kind==='quest'&&e.phase!=='finished').map(e=><option value={e.id} key={e.id}>{e.name}</option>)}</select></Field>
-        <Fields><Field label="Questions"><input type="number" min={1} max={20} value={count} onChange={e=>setCount(e.target.value)}/></Field><Field label="Seconds per question"><input type="number" min={5} max={60} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field></Fields></>}
+        <Fields><Field label="Questions"><input type="number" min={1} max={20} value={count} onChange={e=>setCount(e.target.value)}/></Field><Field label="Seconds per question"><input type="number" min={5} max={60} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field><Field label="Correct answer points"><input type="number" min={1} max={1000} value={accuracyPoints} onChange={e=>setAccuracyPoints(e.target.value)}/></Field><Field label="Maximum speed bonus"><input type="number" min={0} max={1000} value={speedPoints} onChange={e=>setSpeedPoints(e.target.value)}/></Field></Fields></>}
       {kind==='quran'&&<><Fields><Field label="Categories / memorisation portions (one per line)"><textarea required value={cats} onChange={e=>setCats(e.target.value)}/></Field>
         <Field label="Criteria and maximum marks (total 100)"><textarea required value={criteria} onChange={e=>setCriteria(e.target.value)}/></Field>
         <Field label="Required judges"><input type="number" min={1} max={10} value={judges} onChange={e=>setJudges(e.target.value)}/></Field></Fields>
