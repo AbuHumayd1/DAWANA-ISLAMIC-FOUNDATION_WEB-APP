@@ -52,3 +52,18 @@
 :root[data-theme="dark"] .cc-centre { color-scheme:dark; }
 :root[data-theme="dark"] .cc-centre .cc-tabs .cc-tab-active { border:1px solid #7cae97; }
 @media(max-width:480px) { .cc-centre .cc-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); } .cc-centre .cc-tabs button { min-height:44px; } }
+
+/* Keep management layouts within their parent, including narrow portal panes. */
+.cc-centre { min-width:0; grid-template-columns:minmax(0,1fr); }
+.cc-centre .cc-card,.cc-centre .cc-bank-list article { overflow-wrap:anywhere; }
+.cc-centre .cc-card .cc-private-key { background:var(--warning-bg);color:var(--warning-text); }
+.cc-centre .cc-tabs { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.cc-centre .cc-tabs button { min-width:0;overflow-wrap:anywhere; }
+.cc-centre .cc-link input,.cc-centre audio { max-width:100%;min-width:0; }
+.cc-centre .cc-control-grid,.cc-centre .cc-match-workspace { min-width:0; }
+.cc-centre .cc-card input[type=file] { max-width:100%;color:var(--text-main); }
+.cc-centre .cc-card .cc-primary:not(:disabled):hover { background:#1d5d44; }
+@media(max-width:720px) { .cc-centre .cc-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.cc-workspace-head{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap}.cc-workspace-head h2{font-size:1.35rem;font-weight:800;color:var(--heading);margin:0}.cc-workspace-head p{color:var(--text-muted);margin:.3rem 0}.cc-event-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:.8rem}.cc-event{display:flex;flex-direction:column;justify-content:space-between;gap:.65rem}.cc-event h3{margin:.5rem 0}.cc-event-status{display:inline-block;padding:.25rem .55rem;border-radius:6px;background:var(--panel-green);color:var(--heading);font-weight:700;text-transform:capitalize}.cc-event .cc-button{align-self:start}
+.cc-centre input[type=checkbox]{width:auto;min-height:0;accent-color:#174a38;margin-right:.4rem}
+.cc-repeat{border:1px solid var(--line);border-radius:9px;padding:.75rem;display:grid;gap:.6rem}.cc-repeat>.cc-button{justify-self:start}

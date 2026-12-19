@@ -277,8 +277,10 @@ def projection(state, kind, role, now, access=None):
         if role in ('host', 'judge'):
             result['current_id'] = state.get('current')
             result.update(entries=state['entries'], categories=state['categories'], criteria=state['criteria'], judges=state['judges'])
+            if role == 'judge':
+                result['entries'] = [{k:v for k,v in e.items() if k != 'prompt' or (state['phase'] == 'reciting' and e['id'] == state.get('current'))} for e in state['entries']]
             if role == 'host':
-                result.update(marks=state['marks'], results=quran_results(state))
+                result.update(marks=state['marks'], results=quran_results(state), judge_ids=state.get('judge_ids'), portions=state.get('portions', {}))
         if state['phase'] == 'finished':
             result['results'] = quran_results(state)
     return result

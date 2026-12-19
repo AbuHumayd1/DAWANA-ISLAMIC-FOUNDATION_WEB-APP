@@ -2,6 +2,7 @@
 import hashlib
 import secrets
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -75,7 +76,14 @@ def questions(e, bank):
 
 
 def valid_event_state(event, role, access=None):
-    result = engine.projection(event.state, event.kind, role, timezone.now().timestamp(), access)
+    if event.kind == 'quest' and event.state['phase'] == 'draft':
+        valid(role == 'host', 'Tournament is not available yet.')
+        state = event.state
+        primary, ties = quest_readiness(event.edition, state)
+        result = dict(phase='draft', teams=state['teams'], config=state['config'],
+                      readiness=dict(primary=len(primary), ties=len(ties), required=7*state['config']['questions']))
+    else:
+        result = engine.projection(event.state, event.kind, role, timezone.now().timestamp(), access)
     result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version)
     if event.kind == 'quest':
         result['class_label'] = event.state.get('class_label')
@@ -97,6 +105,59 @@ def transition(fn, *args):
         raise ValidationError({"detail":str(exc)}) from exc
 
 
+def assigned_judge(event, user):
+    return perm(user, 'judge_event') and ('judge_ids' not in event.state or user.pk in event.state['judge_ids'])
+
+
+def judge_ids(values, required):
+    valid(isinstance(values, list) and all(type(v) is int for v in values)
+          and required <= len(values) <= 30 and len(set(values)) == len(values), 'Select enough distinct authorised judges.')
+    eligible = {u.pk for u in get_user_model().objects.filter(pk__in=values, is_active=True, is_staff=True) if perm(u, 'judge_event')}
+    valid(eligible == set(values), 'Select active competition judges.')
+    return values
+
+
+def quest_teams(e, cls, reps):
+    houses = list(House.objects.filter(edition=e, status='active', purpose='participants').order_by('pk'))
+    valid(len(houses) == 8 and isinstance(reps, dict) and set(reps) <= {str(h.pk) for h in houses}, 'Select representatives from the eight official houses.')
+    paid = set(str(pk) for pk in paid_participants(e).values_list('pk', flat=True))
+    teams = []
+    for h in houses:
+        pid = reps.get(str(h.pk))
+        if pid:
+            pid = string(pid, 36)
+            valid(pid in paid, 'Select eligible registered campers.')
+            valid(AcademicAssignment.objects.filter(edition=e, academic_class=cls, participant_id=pid).exists()
+                  and HouseAllocation.objects.filter(edition=e, house=h, participant_id=pid, status='allocated').exists(),
+                  'Representative must belong to that house and class.')
+        teams.append(dict(id=h.pk, name=h.name, colour=h.badge_colour, representative=pid or None))
+    return teams
+
+
+def quest_readiness(e, state):
+    used = set()
+    for old in Event.objects.filter(edition=e, kind='quest'):
+        used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
+        for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
+            used.update(r['question'] for r in histories)
+    primary = [q for q in questions(e, state['class_label']) if q['id'] not in used]
+    ties = [q for q in questions(e, 'tie:' + state['class_label']) if q['id'] not in used]
+    return primary, ties
+
+
+def start_quest(e, state):
+    cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=state['class_id'])
+    teams = quest_teams(e, cls, {str(t['id']): t['representative'] for t in state['teams']})
+    valid(all(t['representative'] for t in teams), 'Select all eight house representatives before starting.')
+    primary, ties = quest_readiness(e, state)
+    try:
+        active = engine.quest_state(teams, primary, ties, **state['config'])
+    except engine.RuleError as exc:
+        raise ValidationError({'detail': str(exc)}) from exc
+    active.update(class_id=cls.pk, class_label=cls.name)
+    return active
+
+
 class CompetitionOfficial(OperationsBaseView):
     def initial(self, request, *args, **kwargs):
         enabled()
@@ -116,7 +177,8 @@ class RosterView(CompetitionOfficial):
         assigned = dict(AcademicAssignment.objects.filter(edition=e, academic_class__active=True).values_list('participant_id', 'academic_class_id'))
         campers = [dict(id=str(p['pk']), name=p['full_name'], academic_class=assigned.get(p['pk']),
                         house=allocations.get(p['pk'])) for p in paid]
-        return Response(dict(edition=e.pk, houses=houses, classes=classes, campers=campers))
+        judges = [dict(id=u.pk, name=u.get_full_name() or u.get_username()) for u in get_user_model().objects.filter(is_active=True, is_staff=True) if perm(u, 'judge_event')]
+        return Response(dict(edition=e.pk, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:dict(zip(('primary','ties'), map(len,quest_readiness(e,{'class_label':c['name']})))) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -125,7 +187,16 @@ class BankView(CompetitionOfficial):
             raise PermissionDenied('Question bank permission required.')
         e = edition(request)
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values_list('name', flat=True))
-        return Response(dict(classes=classes, rows=list(Question.objects.filter(edition=e).order_by('-pk').values(
+        requirements = {}
+        for name in classes:
+            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).first()
+            if event and event.state['phase'] != 'draft':
+                requirements[name] = dict(allocated=True, primary=len(event.state['bank']), required=7*event.state['round_size'], ties=len(event.state['ties']))
+            else:
+                primary, ties = quest_readiness(e, {'class_label': name})
+                requirements[name] = dict(allocated=False, primary=len(primary), ties=len(ties),
+                    required=7*event.state['config']['questions'] if event else None)
+        return Response(dict(classes=classes, readiness=requirements, rows=list(Question.objects.filter(edition=e).order_by('-pk').values(
             'id', 'bank', 'prompt', 'options', 'correct', 'reference', 'subject', 'difficulty', 'approved_by_id')[:2000])))
 
     @transaction.atomic
@@ -133,43 +204,54 @@ class BankView(CompetitionOfficial):
         e = edition(request)
         data = request.data
         valid(isinstance(data, dict), 'Send a JSON object.')
-        if data.get('action') == 'approve':
+        if data.get('action') in ('approve', 'approve_bulk'):
             require_perm(request.user, 'approve_bank')
-            q = get_object_or_404(Question.objects.select_for_update(), edition=e, pk=data.get('id'))
-            if q.approved_by_id is None:
-                q.approved_by = request.user
-                q.save(update_fields=['approved_by'])
-            return Response(dict(id=q.pk, approved=True))
+            ids = [data.get('id')] if data['action'] == 'approve' else data.get('ids')
+            valid(isinstance(ids, list) and 0 < len(ids) <= 200 and all(type(i) is int for i in ids)
+                  and len(set(ids)) == len(ids), 'Select 1–200 distinct questions.')
+            if data['action'] == 'approve_bulk':
+                valid(data.get('confirmed') is True, 'Confirm that all answers and references have been reviewed.')
+            selected = list(Question.objects.select_for_update().filter(edition=e, pk__in=ids))
+            valid(len(selected) == len(ids), 'One or more questions cannot be approved.')
+            for q in selected:
+                if q.approved_by_id is None:
+                    q.approved_by = request.user
+                    q.save(update_fields=['approved_by'])
+            return Response(dict(ids=ids, id=ids[0], approved=True))
         require_perm(request.user, 'manage_bank')
+        CampEdition.objects.select_for_update().get(pk=e.pk)
         rows = data.get('rows', [])
         valid(isinstance(rows, list) and 0 < len(rows) <= 200, 'Import 1–200 questions per batch.')
         ids = []
-        for row in rows:
-            valid(isinstance(row, dict), 'Invalid row.')
-            bank = string(row.get('bank'), 120)
-            if bank not in ('live', 'tie'):
-                valid(AcademicClass.objects.filter(edition=e, active=True, name=bank).exists() or
-                      (bank.startswith('tie:') and AcademicClass.objects.filter(edition=e, active=True, name=bank[4:]).exists()), 'Choose an approved class bank.')
-            options = row.get('options')
-            valid(isinstance(options, list) and len(options) == 4, 'Exactly four choices are required.')
-            options = [string(option, 600) for option in options]
-            valid(len(set(o.casefold() for o in options)) == 4, 'Choices must be distinct.')
-            values = dict(bank=bank, prompt=string(row.get('prompt'), 1000), options=options,
-                          correct=number(row.get('correct'), 0, 3), reference=string(row.get('reference'), 300),
-                          subject=string(row.get('subject', ''), 120, False),
-                          difficulty=string(row.get('difficulty', ''), 20, False))
-            duplicate = Question.objects.filter(edition=e, bank=bank, prompt__iexact=values['prompt'])
-            if row.get('id'):
-                duplicate = duplicate.exclude(pk=row['id'])
-            valid(not duplicate.exists(), 'This question already exists in the bank.')
-            if row.get('id'):
-                q = get_object_or_404(Question.objects.select_for_update(), edition=e, pk=row['id'], approved_by__isnull=True)
-                for key, value in values.items():
-                    setattr(q, key, value)
-                q.save()
-            else:
-                q = Question.objects.create(edition=e, created_by=request.user, **values)
-            ids.append(q.pk)
+        for index, row in enumerate(rows, 1):
+            try:
+                valid(isinstance(row, dict), 'Invalid row.')
+                bank = string(row.get('bank'), 120)
+                if bank not in ('live', 'tie'):
+                    valid(AcademicClass.objects.filter(edition=e, active=True, name=bank).exists() or
+                          (bank.startswith('tie:') and AcademicClass.objects.filter(edition=e, active=True, name=bank[4:]).exists()), 'Choose an approved class bank.')
+                options = row.get('options')
+                valid(isinstance(options, list) and len(options) == 4, 'Exactly four choices are required.')
+                options = [string(option, 600) for option in options]
+                valid(len(set(o.casefold() for o in options)) == 4, 'Choices must be distinct.')
+                values = dict(bank=bank, prompt=string(row.get('prompt'), 1000), options=options,
+                              correct=number(row.get('correct'), 0, 3), reference=string(row.get('reference'), 300),
+                              subject=string(row.get('subject', ''), 120, False),
+                              difficulty=string(row.get('difficulty', ''), 20, False))
+                duplicate = Question.objects.filter(edition=e, bank=bank, prompt__iexact=values['prompt'])
+                if row.get('id'):
+                    duplicate = duplicate.exclude(pk=row['id'])
+                valid(not duplicate.exists(), 'This question already exists in the bank.')
+                if row.get('id'):
+                    q = get_object_or_404(Question.objects.select_for_update(), edition=e, pk=row['id'], approved_by__isnull=True)
+                    for key, value in values.items():
+                        setattr(q, key, value)
+                    q.save()
+                else:
+                    q = Question.objects.create(edition=e, created_by=request.user, **values)
+                ids.append(q.pk)
+            except ValidationError as exc:
+                raise ValidationError({'detail': f'Row {index}: {exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail}'}) from exc
         return Response(dict(ids=ids), status=201)
 
 
@@ -180,7 +262,7 @@ class EventsView(CompetitionOfficial):
         e = edition(request)
         records = Event.objects.filter(edition=e).order_by('-created_at')
         if not perm(request.user, 'host_event'):
-            records = records.filter(kind='quran')
+            records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, phase=r.state['phase'],
                               scheduled_at=r.scheduled_at, class_label=r.state.get('class_label')) for r in records[:200]]))
 
@@ -206,35 +288,13 @@ class EventsView(CompetitionOfficial):
         if kind == 'quest':
             cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=d.get('class_id'))
             valid(not Event.objects.filter(edition=e, kind='quest', state__class_id=cls.pk).exists(), 'This class already has a tournament.')
-            reps = d.get('reps')
-            houses = list(House.objects.filter(edition=e, status='active', purpose='participants').order_by('pk'))
-            valid(len(houses) == 8 and isinstance(reps, dict) and set(reps) == {str(h.pk) for h in houses}, 'Select all eight house representatives.')
-            teams = []
-            paid = set(str(pk) for pk in paid_participants(e).values_list('pk', flat=True))
-            for h in houses:
-                pid = string(reps[str(h.pk)], 36)
-                valid(pid in paid, 'Select eligible registered campers.')
-                a = get_object_or_404(AcademicAssignment, edition=e, academic_class=cls, participant_id=pid)
-                valid(HouseAllocation.objects.filter(edition=e, house=h, participant_id=pid, status='allocated').exists(),
-                      'Representative must belong to that house and class.')
-                # Projectors show only house names, not camper identities.
-                teams.append(dict(id=h.pk, name=h.name, colour=h.badge_colour, representative=str(a.participant_id)))
-            # Never reuse questions already assigned to another event in this edition.
-            used = set()
-            for old in Event.objects.filter(edition=e, kind='quest'):
-                used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
-                for histories in old.state.get('match_history', []):
-                    used.update(r['question'] for r in histories)
-            primary = [q for q in questions(e, cls.name) if q['id'] not in used]
-            ties = [q for q in questions(e, 'tie:' + cls.name) if q['id'] not in used]
-            try:
-                state = engine.quest_state(teams, primary, ties, number(d.get('direct', 10), 1, 100),
-                    number(d.get('steal', 5), 1, 100), number(d.get('questions', 4), 2, 30),
-                    number(d.get('direct_seconds', 30), 5, 120), number(d.get('steal_seconds', 15), 5, 120))
-            except engine.RuleError as exc:
-                raise ValidationError({"detail":str(exc)}) from exc
-            state['class_id'] = cls.pk
-            state['class_label'] = cls.name
+            teams = quest_teams(e, cls, d.get('reps'))
+            config = dict(direct=number(d.get('direct', 10), 1, 100), steal=number(d.get('steal', 5), 1, 100),
+                questions=number(d.get('questions', 4), 2, 30), direct_seconds=number(d.get('direct_seconds', 30), 5, 120),
+                steal_seconds=number(d.get('steal_seconds', 15), 5, 120))
+            state = dict(phase='draft', teams=teams, config=config, class_id=cls.pk, class_label=cls.name)
+            if not d.get('draft', False):
+                state = start_quest(e, state)
         elif kind == 'live':
             parent = get_object_or_404(Event.objects.select_for_update(), edition=e, kind='quest', pk=d.get('parent'))
             valid(parent.state.get('paused'), 'Pause the main match first.')
@@ -270,8 +330,13 @@ class EventsView(CompetitionOfficial):
                 pid = entry.get('id')
                 valid(isinstance(pid, str) and pid in paid and entry.get('category') in cats and not any(x['id'] == pid for x in roster), 'Choose distinct eligible campers and categories.')
                 roster.append(dict(id=pid, name=paid[pid], category=entry['category'], prompt=string(entry.get('prompt'), 1000)))
+            required_judges = number(d.get('judges', 2), 1, 10)
+            portions = d.get('portions', {})
+            valid(isinstance(portions, dict) and set(portions) <= set(cats), 'Invalid memorisation portions.')
             state = dict(phase='ready', categories=cats, criteria=criteria, entries=roster, marks={}, current=None,
-                         judges=number(d.get('judges', 2), 1, 10), deadline=None)
+                         judges=required_judges, deadline=None, portions={k: string(v, 300, False) for k,v in portions.items()})
+            if 'judge_ids' in d:
+                state['judge_ids'] = judge_ids(d['judge_ids'], required_judges)
         else:
             raise ValidationError('Choose a competition.')
         event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled, created_by=request.user,
@@ -286,13 +351,14 @@ class EventView(CompetitionOfficial):
         role = 'host' if perm(request.user, 'host_event') else 'judge'
         if role == 'judge':
             require_perm(request.user, 'judge_event')
-            valid(event.kind == 'quran', 'Judging access is limited to Quran competition.')
+            if event.kind != 'quran' or not assigned_judge(event, request.user):
+                raise PermissionDenied('You are not assigned to this Quran competition.')
         result = valid_event_state(event, role)
         if role == 'host':
             result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
         if event.kind == 'quran':
             result['current_id'] = event.state.get('current')
-            result['can_judge'] = perm(request.user, 'judge_event')
+            result['can_judge'] = assigned_judge(event, request.user)
             result['my_marks'] = {key: marks.get(str(request.user.pk)) for key, marks in event.state['marks'].items()}
         return Response(result)
 
@@ -306,6 +372,8 @@ class EventView(CompetitionOfficial):
         now = timezone.now().timestamp()
         if a == 'judge':
             require_perm(request.user, 'judge_event')
+            if not assigned_judge(event, request.user):
+                raise PermissionDenied('You are not assigned to this Quran competition.')
             valid(event.kind == 'quran' and s['phase'] == 'reciting' and d.get('entry') == s['current'], 'No active recitation for this contestant.')
             values = d.get('marks')
             valid(isinstance(values, dict) and set(values) == set(s['criteria']), 'Mark every criterion.')
@@ -322,6 +390,7 @@ class EventView(CompetitionOfficial):
         require_perm(request.user, 'host_event')
         if a == 'issue':
             role = d.get('role')
+            valid(s['phase'] != 'draft', 'Start the tournament before issuing links.')
             if role == 'seat':
                 valid(event.kind == 'quest' and s['phase'] != 'finished', 'No active match.')
                 seat = number(d.get('seat'), 0, 1)
@@ -341,6 +410,16 @@ class EventView(CompetitionOfficial):
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
         if event.kind == 'quest':
+            if s['phase'] == 'draft':
+                cls = get_object_or_404(AcademicClass, edition=event.edition, active=True, pk=s['class_id'])
+                if a == 'save_reps':
+                    s['teams'] = quest_teams(event.edition, cls, d.get('reps'))
+                elif a == 'start_tournament':
+                    event.state = start_quest(event.edition, s)
+                else:
+                    raise ValidationError('Complete tournament setup before starting.')
+                persist(event, a, request.user)
+                return Response(valid_event_state(event, 'host'))
             if a == 'resume':
                 valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(event.pk)).exclude(state__phase='finished').exists(),
                       'Finish the audience game before resuming.')
@@ -369,7 +448,10 @@ class EventView(CompetitionOfficial):
             transition(engine.live_action, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
-            if a == 'call':
+            if a == 'assign_judges':
+                valid(s['phase'] == 'ready' and not s['marks'], 'Assign judges before recitations begin.')
+                s['judge_ids'] = judge_ids(d.get('judge_ids'), s['judges'])
+            elif a == 'call':
                 entry = next((x for x in s['entries'] if x['id'] == d.get('entry')), None)
                 valid(entry is not None, 'Choose a contestant.')
                 s.update(current=entry['id'], phase='reciting')
