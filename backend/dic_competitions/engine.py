@@ -219,6 +219,13 @@ def projection(state, kind, role, now, access=None):
         if role == 'seat':
             result['seat'] = access.seat
             result['seat_match'] = access.match
+            own_locked = state['phase'] in ('answer', 'steal_answer') and access.seat == active_seat(state)
+            own_attempt = next((attempt for attempt in state.get('attempt', []) if attempt['seat'] == access.seat), None) if state['question'] else None
+            result['submitted'] = own_locked or bool(own_attempt and own_attempt['option'] is not None)
+            if own_locked:
+                result['selected_answer'] = state['answer']
+            elif own_attempt:
+                result['selected_answer'] = own_attempt['option']
         if role == 'host':
             result['answer'] = state['answer']
             result['history'] = state['history']

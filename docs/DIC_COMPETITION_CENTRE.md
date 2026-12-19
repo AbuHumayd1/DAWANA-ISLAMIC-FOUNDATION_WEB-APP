@@ -28,7 +28,8 @@ The owner must verify role assignments before rehearsals.
   existing class names, `tie:<class name>`, or `live`. Each row contains:
   bank, prompt, A, B, C, D, correct letter, source/reference, subject, difficulty.
   Approved items are immutable and used as snapshots. No AI-authored or unverified
-  religious questions are silently published.
+  religious questions are silently published. The repository is public: do not commit
+  real event questions or answer keys to Git. Use the private question studio instead.
 - Create one eight-house tournament per class. Select one eligible, assigned
   camper for every active participant house. A shuffled single-elimination
   bracket (four quarterfinals, two semifinals, final) and numbered board persist.

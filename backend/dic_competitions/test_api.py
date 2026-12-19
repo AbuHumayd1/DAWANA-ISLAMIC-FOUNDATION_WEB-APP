@@ -77,7 +77,7 @@ class CompetitionAccessTests(TestCase):
         play = f'/api/v1/dic/competitions/play/{event.pk}/'
         event.refresh_from_db()
         self.client.force_login(self.host)
-        self.assertEqual(self.client.post(official, {'action':'start','version':event.version}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(official, {'action':'start','version':0,'phase':'lobby','index':-1}, format='json').status_code, 200)
         self.client.logout()
         self.client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
         self.assertEqual(self.client.post(play, {'action':'answer','index':0,'option':1}, format='json').status_code, 200)

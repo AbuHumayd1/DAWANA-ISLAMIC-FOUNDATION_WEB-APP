@@ -60,7 +60,7 @@ export function CompetitionPlay() {
         if(!stopped){
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
-          if(p&&((p.action==='select'&&next.selected===p.tile)||(p.action==='answer'&&next.submitted))){pending.current=null;store(pendingKey,'null')}
+          if(p&&((p.action==='select'&&next.selected===p.tile)||(p.action==='answer'&&next.submitted&&next.selected_answer===p.option&&(next.kind==='live'?next.index===p.index:next.match===p.match&&next.selected===p.tile)))){pending.current=null;store(pendingKey,'null')}
           if(pending.current)setError('A selection was saved on this device but not confirmed by the server. Retry only while this turn is open.')
           else setError('')
         }

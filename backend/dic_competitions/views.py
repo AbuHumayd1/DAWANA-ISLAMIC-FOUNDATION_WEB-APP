@@ -36,7 +36,7 @@ def require_perm(user, name):
 
 def valid(condition, message):
     if not condition:
-        raise ValidationError(message)
+        raise ValidationError({"detail": message})
 
 
 def string(value, limit, required=True):
@@ -92,7 +92,7 @@ def transition(fn, *args):
     try:
         fn(*args)
     except engine.RuleError as exc:
-        raise ValidationError(str(exc)) from exc
+        raise ValidationError({"detail":str(exc)}) from exc
 
 
 class CompetitionOfficial(OperationsBaseView):
@@ -230,7 +230,7 @@ class EventsView(CompetitionOfficial):
                     number(d.get('steal', 5), 1, 100), number(d.get('questions', 4), 2, 30),
                     number(d.get('direct_seconds', 30), 5, 120), number(d.get('steal_seconds', 15), 5, 120))
             except engine.RuleError as exc:
-                raise ValidationError(str(exc)) from exc
+                raise ValidationError({"detail":str(exc)}) from exc
             state['class_id'] = cls.pk
         elif kind == 'live':
             parent = get_object_or_404(Event.objects.select_for_update(), edition=e, kind='quest', pk=d.get('parent'))
@@ -330,7 +330,12 @@ class EventView(CompetitionOfficial):
                 raise ValidationError('Invalid access role.')
             Audit.objects.create(event=event, actor=request.user, action='issue_access', details={'role': role})
             return Response(dict(token=token))
-        valid(d.get('version') == event.version, 'State changed. Refresh before repeating this action.')
+        # Joining and answering increment the durable version without changing
+        # the active audience question. Phase/index is a safe host command
+        # precondition for Live, avoiding contention with concurrent joins.
+        live_precondition = (event.kind == 'live' and a in ('start', 'resolve')
+                             and d.get('phase') == s['phase'] and d.get('index') == s['index'])
+        valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
         if event.kind == 'quest':
             if a == 'resume':
                 valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(event.pk)).exclude(state__phase='finished').exists(),

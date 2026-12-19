@@ -26,3 +26,7 @@
 @keyframes cc-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}@keyframes cc-pulse{50%{filter:brightness(1.3)}}
 @media(max-width:720px){.cc-fields,.cc-columns,.cc-control-grid{grid-template-columns:1fr}.cc-scoreboard{gap:.35rem}.cc-team{padding:.6rem;gap:.4rem}.cc-team-mark{display:none}.cc-stage{padding:1rem;min-height:420px}.cc-stage-header{gap:.45rem}.cc-brand{gap:.5rem}.cc-connection{font-size:.57rem;padding:.45rem}.cc-option{min-height:70px}.cc-public .cc-options{grid-template-columns:1fr}.cc-lobby{grid-template-columns:1fr}.cc-qr-wrap{max-width:210px;margin:auto}.cc-stage-footer{font-size:.54rem;letter-spacing:.08em}.cc-link{grid-template-columns:1fr auto}.cc-link a{grid-column:1/-1}.cc-result{grid-template-columns:auto 1fr auto}.cc-result small{grid-column:2}.cc-public .cc-clock{min-width:80px}.cc-event-picker{align-items:stretch}.cc-event-picker .cc-field{width:100%}}
 @media(prefers-reduced-motion:reduce){.cc-stage *{animation:none!important;transition:none!important}}
+
+/* Projector answer choices are read-only, not visually muted. */
+.cc-stage .cc-option:disabled{opacity:1}
+.cc-stage .cc-tiles button:disabled:not(.cc-used){opacity:1}

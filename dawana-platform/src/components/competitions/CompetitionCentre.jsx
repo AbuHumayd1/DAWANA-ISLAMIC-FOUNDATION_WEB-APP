@@ -188,7 +188,7 @@ export default function CompetitionCentre({user}){
     return()=>{stopped=true;clearTimeout(timer);controller.abort()}
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}}
-  function action(action,extra={}){run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,...extra});if(next.id)setGame({...next,receivedAt:Date.now()});if(action==='judge')setGame(g=>({...g,my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));await load()})}
+  function action(action,extra={}){run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,...extra});if(next.id)setGame({...next,receivedAt:Date.now()});if(action==='judge')setGame(g=>({...g,my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));await load()})}
   function issue(role,seat){run(async()=>{const result=await postOfficial(eventPath(id),{action:'issue',role,seat});const label=role==='display'?'Projector':game.teams[seat].name;setLinks(l=>[...l.filter(x=>x.label!==label),{label,url:gameLink(id,result.token)}])})}
   function change(t){setTab(t);setId('');setError('')}
   return <div className="cc-centre">
