@@ -7,7 +7,7 @@ const number = v => Number(v)
 const Fields = ({children}) => <div className="cc-fields">{children}</div>
 function Field({label,children}) {return <label className="cc-field"><span>{label}</span>{children}</label>}
 function Btn({children,onClick,disabled=false,type='button',primary=false}) {return <button type={type} className={primary?'cc-primary':'cc-button'} onClick={onClick} disabled={disabled}>{children}</button>}
-function Card({title,children}) {return <section className="cc-card"><h2>{title}</h2>{children}</section>}
+function Card({title,children,className=''}) {return <section className={'cc-card '+className}><h2>{title}</h2>{children}</section>}
 
 function BankStudio({user, run}) {
   const [rows,setRows]=useState([])
@@ -123,7 +123,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive}){
   const [judgeEdit,setJudgeEdit]=useState(null)
   useEffect(()=>()=>{if(audio)URL.revokeObjectURL(audio)},[audio])
   const phase=game.phase
-  const click=(a,label,disabled=false)=> <Btn onClick={()=>action(a)} disabled={disabled}>{label}</Btn>
+  const click=(a,label,disabled=false)=> <Btn onClick={()=>action(a)} disabled={disabled} primary={['reveal_question','resolve','next','start_match','start','publish'].includes(a)}>{label}</Btn>
   const ended=game.deadline!=null && Date.now()/1000>=game.deadline
   return <div className="cc-control-grid">
     <Card title="Broadcast & access">
@@ -133,7 +133,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive}){
       {game.kind==='live'&&game.pin&&<a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Audience join link · PIN {game.pin}</a>}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
     </Card>
-    <Card title="Games master">
+    <Card title="Games master" className="cc-command-card">
       {game.kind==='quest'&&<>
         <p>{game.teams.map(t=>roster?.campers.find(c=>c.id===t.representative)?.name||t.name).join(' vs ')}</p>
         <div className="cc-actions">{phase!=='finished'&&(game.paused?click('resume','Resume main match'):click('pause','Pause main match'))}
@@ -147,7 +147,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive}){
           {phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}
         </div>
         {game.answer!=null&&<p>Selected answer: {'ABCD'[game.answer]}</p>}
-        {game.question&&<p>Private answer key: {'ABCD'[game.question.correct]}</p>}
+        {game.question&&<p className="cc-private-key">Private answer key: {'ABCD'[game.question.correct]} · {game.question.options[game.question.correct]}</p>}
         <details><summary>Audited score correction</summary><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
           <Field label="Corrected score"><input type="number" min={0} value={correction.score} onChange={e=>setCorrection(x=>({...x,score:number(e.target.value)}))}/></Field></Fields>
           <Field label="Reason"><input value={correction.reason} onChange={e=>setCorrection(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!correction.reason} onClick={()=>action('correct',correction)}>Record correction</Btn></details>
@@ -199,7 +199,7 @@ export default function CompetitionCentre({user}){
     {error&&<p className="cc-alert" role="alert">{error}</p>}{busy&&<p role="status">Saving…</p>}
     {tab==='bank'?<BankStudio user={user} run={run}/>:<>
       <div className="cc-actions cc-event-picker"><Field label="Competition"><select value={id} onChange={e=>setId(e.target.value)}><option value="">Choose competition</option>{events.filter(e=>e.kind===tab).map(e=><option key={e.id} value={e.id}>{e.name} · {e.phase}</option>)}</select></Field>{id&&<Btn onClick={()=>setId('')}>New competition</Btn>}</div>
-      {id&&game?<><CompetitionStage game={game} role="host"/>{host&&<HostControls game={game} action={action} issue={issue} links={links} roster={roster} run={run} onNewLive={()=>change('live')}/>}<MarkForm game={game} action={action}/></>:id?<p>Loading competition…</p>:host&&roster?<CreateEvent key={tab} kind={tab} roster={roster} events={events} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setId(next.id)})}/>:<p>Choose a competition to begin.</p>}
+      {id&&game?<><div className={host?'cc-match-workspace':''}><CompetitionStage game={game} role="host"/>{host&&<HostControls game={game} action={action} issue={issue} links={links} roster={roster} run={run} onNewLive={()=>change('live')}/>}</div><MarkForm game={game} action={action}/></>:id?<p>Loading competition…</p>:host&&roster?<CreateEvent key={tab} kind={tab} roster={roster} events={events} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setId(next.id)})}/>:<p>Choose a competition to begin.</p>}
     </>}
   </div>
 }
