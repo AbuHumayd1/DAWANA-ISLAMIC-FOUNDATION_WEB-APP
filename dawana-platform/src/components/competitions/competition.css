@@ -30,8 +30,3 @@
 /* Projector answer choices are read-only, not visually muted. */
 .cc-stage .cc-option:disabled{opacity:1}
 .cc-stage .cc-tiles button:disabled:not(.cc-used){opacity:1}
-
-.cc-rehearsal{background:#e8efe9;min-height:100dvh;padding:clamp(.6rem,1.6vw,1.5rem);display:grid;gap:1rem;color:#10251d}
-.cc-rehearsal-panel,.cc-rehearsal-control{background:#fff;border:1px solid #d8e4db;border-radius:15px;padding:1rem;display:grid;gap:.65rem}
-.cc-rehearsal-panel b{font-size:1.25rem;font-weight:800}.cc-rehearsal-panel p,.cc-rehearsal-control p{margin:.1rem 0;font-size:.78rem;color:#537260}.cc-rehearsal-control h2{font-size:1.1rem;font-weight:800;margin:0}
-.cc-rehearsal .cc-stage{min-height:clamp(500px,75vh,850px)}.cc-rehearsal .cc-primary{background:#164a35;color:#fff}

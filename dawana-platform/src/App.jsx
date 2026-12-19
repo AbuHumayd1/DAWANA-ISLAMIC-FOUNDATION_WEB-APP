@@ -18,14 +18,11 @@ import ParticipantPortal from './pages/ParticipantPortal'
 import CamperFeedback from './pages/CamperFeedback'
 import './App.css'
 
-const rehearsalBuild = typeof __DIC_COMPETITION_REHEARSAL__ !== 'undefined' && __DIC_COMPETITION_REHEARSAL__
-const rehearsalHost = import.meta.env.DEV || (typeof window !== 'undefined' && window.location.hostname.endsWith('.dawana-islamic-foundation-web-app.pages.dev'))
-const CompetitionRehearsal = rehearsalBuild && rehearsalHost ? lazy(() => import('./components/competitions/CompetitionRehearsal')) : null
 const CompetitionJoin = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionJoin})))
 const CompetitionPlay = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionPlay})))
 
 function App() {
-  return <BrowserRouter><Routes>{CompetitionRehearsal && <Route path="/dic/competition/rehearsal" element={<Suspense fallback={<p>Loading design rehearsal…</p>}><CompetitionRehearsal /></Suspense>} />}<Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Live…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
+  return <BrowserRouter><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Live…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
 }
 
 function PublicApplication() {

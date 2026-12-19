@@ -146,10 +146,14 @@ class PopulatedRecovery(TransactionTestCase):
                       patch('config.deployment_schema_guard.identity',return_value=self.expected)]
         for p in self.patches:p.start();self.addCleanup(p.stop)
         self.factory(connection).migrate([('dic','0041_phase_a_order_lifecycle')])
-        self.addCleanup(self.restore)
+        self.addCleanup(self.restore_current)
 
     def restore(self):
         self.factory(self.connection).migrate([recovery.TARGET])
+
+    def restore_current(self):
+        executor = self.factory(self.connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
     def run_recovery(self,mode='inspect',approval=None):
         from django.db import transaction
@@ -194,6 +198,9 @@ class PopulatedRecovery(TransactionTestCase):
             result=self.run_recovery('apply',self.approval(manifest))
             post.assert_not_called()
         self.assertEqual(result['status'],'COMMITTED_0042')
+        # The competition migration is an exact successor, not part of 0042 recovery.
+        self.assertNotIn(('dic_competitions', '0001_initial'),
+                         self.factory(self.connection).loader.applied_migrations)
         self.assertEqual(self.run_recovery('apply',self.approval(manifest))['status'],'ALREADY_APPLIED_NO_WRITES')
         self.assertEqual(self.run_recovery('verify')['status'],'VERIFIED_READ_ONLY')
         with self.connection.cursor() as cursor:
@@ -307,3 +314,4 @@ class PopulatedRecovery(TransactionTestCase):
         with patch.object(recovery,'inspect',side_effect=fail_after),self.assertRaises(recovery.Stop):
             self.run_recovery('apply',self.approval(manifest))
         self.assertEqual(self.run_recovery()['manifest']['state'],'missing')
+

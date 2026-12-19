@@ -77,6 +77,8 @@ def questions(e, bank):
 def valid_event_state(event, role, access=None):
     result = engine.projection(event.state, event.kind, role, timezone.now().timestamp(), access)
     result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version)
+    if event.kind == 'quest':
+        result['class_label'] = event.state.get('class_label')
     if event.kind == 'live' and role in ('host', 'display'):
         result['pin'] = event.pin
     return result
@@ -180,7 +182,7 @@ class EventsView(CompetitionOfficial):
         if not perm(request.user, 'host_event'):
             records = records.filter(kind='quran')
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, phase=r.state['phase'],
-                              scheduled_at=r.scheduled_at) for r in records[:200]]))
+                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label')) for r in records[:200]]))
 
     @transaction.atomic
     def post(self, request):
@@ -232,6 +234,7 @@ class EventsView(CompetitionOfficial):
             except engine.RuleError as exc:
                 raise ValidationError({"detail":str(exc)}) from exc
             state['class_id'] = cls.pk
+            state['class_label'] = cls.name
         elif kind == 'live':
             parent = get_object_or_404(Event.objects.select_for_update(), edition=e, kind='quest', pk=d.get('parent'))
             valid(parent.state.get('paused'), 'Pause the main match first.')

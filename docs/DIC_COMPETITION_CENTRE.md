@@ -59,8 +59,8 @@ The owner must verify role assignments before rehearsals.
 
 1. Run existing full frontend and PostgreSQL acceptance workflow (all editions'
    data stays separate) and confirm migration drift check.
-2. Verify frontend + isolated staging API using synthetic campers and actual
-   authorized roles. Exercise host, both seats and projector on distinct
+2. Verify the frontend and API in the existing test suite with synthetic campers
+   and authorized roles; use the normal PR workflow, not a separate hosted service. Exercise host, both seats and projector on distinct
    devices, disconnections, repeated answers, lost responses, timer expiration,
    tie-breaks and full bracket, then rehearse the audience game at expected
    attendance and network conditions. The default 300 cap is not a verified
@@ -68,5 +68,9 @@ The owner must verify role assignments before rehearsals.
 3. Confirm judges do not see each other's marks, projector does not expose
    answers/prompts, and corrections require a reason and special permission.
 4. Confirm the existing programme team approves actual questions, final judging
-   categories and points before enablement. No production data may be used in
-   an unisolated preview.
+   categories and points before enablement.
+5. After owner approval, follow the existing reviewed production migration and
+   deployment procedure; the additive competition migration remains subject to
+   the existing approval, backup, target identity and schema readiness checks.
+   Enable the competition flag and assign official permissions only after the
+   approved schema is deployed. No new infrastructure is needed.
