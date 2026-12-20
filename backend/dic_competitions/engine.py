@@ -66,12 +66,13 @@ def match_count(config):
     return 11 if config.get('preliminaries') else 7
 
 
-def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False):
+def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False):
     rounds = match_count(dict(preliminaries=preliminaries))
     require(len(teams) == 8, 'Exactly eight houses are required.')
     rng = secrets.SystemRandom()
     teams = list(teams)
-    rng.shuffle(teams)
+    if not fixed_pairings:
+        rng.shuffle(teams)
     require(len(bank) >= rounds * questions and len(ties) >= rounds, f'Approve enough distinct questions for {rounds} matches and at least {rounds} tie-breakers.')
     require(questions in (10, 20, 30), 'Choose 10, 20 or 30 questions for an exact 70/30 split.')
     camp_size = questions * 3 // 10
@@ -309,6 +310,8 @@ def projection(state, kind, role, now, access=None):
         if role == 'host':
             result['answer'] = state['answer']
             result['history'] = state['history']
+            result['pairings'] = [[{k: t[k] for k in ('id', 'name', 'colour')} for t in pair]
+                                  for pair in state['pairs']]
         if state['question']:
             question = state['question']
             result['question'] = dict(prompt=question['prompt'], options=question['options'])
