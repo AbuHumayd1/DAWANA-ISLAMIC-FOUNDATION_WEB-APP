@@ -40,6 +40,12 @@ signed-in campers once per session. Guests, rehearsals, unranked sessions and
 early-ended games stay off the camper leaderboard. These credits affect
 individual standings and leave house totals unchanged.
 
+The live default is 15 questions. Use a normal unranked game for committee
+practice and the opening ceremony. Leave the camper points box off. **Reset
+game** or **Play again** clears the scores and players, shuffles the same deck
+and issues a new PIN. The projector stays connected. Share the new PIN with
+players. Use a new ranked session when it should count toward camper points.
+
 Click **Open lobby**, launch the projector and let participants use the PIN
 and QR code. Classroom players join through **Camper Portal → My Day**.
 Check the names and count, then click **Start game**. One tap sends an answer.
