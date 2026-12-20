@@ -74,3 +74,4 @@
 .cc-centre .qr-operate{max-height:min(47dvh,440px)}
 .cc-match-workspace .cc-control-grid,.cc-match-workspace .cc-arena{min-width:0}
 .cc-centre .cc-bank-list small{display:block}
+.cc-match-workspace .cc-session-access { order:-2 }
