@@ -1,76 +1,108 @@
-# DIC '26 Competition Centre — feature review
+# DIC ’26 games master manual
 
-This feature is isolated from paid registration, house allocation, existing general
-house scoring, Paystack and camper identities. Its database migration only adds
-competition tables. It is disabled by default via `DIC_COMPETITIONS_ENABLED`.
-Do not enable or migrate this in production before the owner's explicit approval.
+## Set up the hall
 
-## Programme configuration (WAT)
+1. In Operations, open **Competition Centre**. Use **Schedule** to check start
+   times in WAT and **Results** to reopen completed official competitions.
+2. Plug in the projector. On Windows, press **Win + P**, then select **Extend**.
+   In a session, click **Launch projector** and move the new window to the
+   projector. Click the fullscreen icon in that window. Leave the private
+   controls on the laptop. Check **Projector connected** on the host screen.
+3. Try reading a projected question from the last row. Check Wi-Fi on two phones
+   and keep instrument-free audio muted during recitation.
 
-Use the latest programme timetable to schedule each event: provisional Quest
-competition slots are 24, 26, 27, 29 and 30 December (17:00–18:30); provisional
-Qur'an sessions are 24–30 December (21:00–22:00), with winners recognised on the
-31st. Confirm any changes with the Programmes Director; event creation allows a
-timezone-aware date within the edition rather than hardcoding a contested slot.
+## Rehearse with the committee and campers
 
-## Officer setup
+Open **Rehearsal** in Competition Centre and choose Classic Kahoot, Sprint
+Kahoot, DIC Quest or Qur’an Competition. The system saves these as separately
+labelled rehearsal sessions and uses synthetic participants or sample questions.
+Open the same rehearsal again to resume. Use the test PIN or test seat links only
+with your rehearsal volunteers.
 
-Use existing Operations identities. Grant only the required new permissions
-(`dic_competitions.host_event`, `judge_event`, `manage_bank`, `approve_bank`,
-`correct_event`) in addition to existing Operations access. No permissions are
-automatically granted to existing accounts. Host/judge/bank access is separated.
-The owner must verify role assignments before rehearsals.
+| Rehearsal | Exercise |
+| --- | --- |
+| Classic Kahoot | Join from two phones with different nicknames. Tap one answer each. Check that both are saved, reveal the leaderboard, then start the next question. |
+| Sprint Kahoot | Start once and watch the 12 ten-second questions advance. Refresh one phone mid-game. Wait on the suspense screen and then reveal third, second and first. Use three volunteers to exercise all three places. |
+| Quest | Use the games master and both house links. Choose a number, submit a wrong answer for the first house, then submit a correct answer for the stealing house. Watch for the answer reveal and score change. |
+| Qur’an | Save a practice selection of one, two or three ajzā’. Call Maryam, select a number and practise one self-correction followed by three judge interventions. The last intervention closes the question. Finish grading and publish only the sample result. |
 
-## Preparation
+## DIC Kahoot
 
-- In Competition Centre > Question studio, create or paste TSV drafts from a
-  spreadsheet. Review and explicitly approve each question. Banks use exact
-  existing class names, `tie:<class name>`, or `live`. Each row contains:
-  bank, prompt, A, B, C, D, correct letter, source/reference, subject, difficulty.
-  Approved items are immutable and used as snapshots. No AI-authored or unverified
-  religious questions are silently published. The repository is public: do not commit
-  real event questions or answer keys to Git. Use the private question studio instead.
-- Create one eight-house tournament per class. Select one eligible, assigned
-  camper for every active participant house. A shuffled single-elimination
-  bracket (four quarterfinals, two semifinals, final) and numbered board persist.
-  For 4 questions per match approve at least 28 main questions plus 7 class
-  tie-breakers; prepare additional tie-breakers. Defaults (30s, 15s, +10, +5)
-  are editable proposals, not rules ratified by the committee.
-- Contestant laptop links are issued per match and rotate when reissued.
-  Projector links are read-only bearer capabilities; rotate if disclosed.
-  Use separate browsers/tabs on the internet. The games master confirms the
-  requested number and starts the question and countdown; select an answer on
-  the contestant laptop, wait for confirmation, and permit a steal if wrong
-  or expired. Correct answers only become public on the reveal.
-- Pause Quest before creating DIC Live. Show its independent PIN/QR lobby and
-  start. Audience answers must reach the server before the deadline; points
-  are server calculated and separate from house scoring. Finish Live, return
-  to the Quest tournament, and resume. Nicknames only; 300-player provisional
-  cap is not a load-test guarantee.
-- For Qur'an, specify categories, private recitation prompts and criteria
-  totalling 100. Set required judge count, select individual eligible campers,
-  call each contestant, and have judges independently submit criteria. No
-  results appear on the projector until the host publishes after all required
-  marks. The host can apply authorised audited pre-publication corrections.
-- Optional Quest audio accepts a local host-selected vocals-only recording.
-  No music, recording, or autoplay is supplied. Keep Qur'an silent.
+Select **Classic** or **Sprint** and choose the session type. Standalone uses
+the approved open bank. Classroom uses the selected class bank and camper
+portal. Intermission uses the open bank and links to a paused official event.
+Confirm there are enough approved, unused questions in the selected bank.
 
-## Acceptance checklist before event use
+Click **Open lobby**, launch the projector and let participants use the PIN
+and QR code. Classroom players join through **Camper Portal → My Day**.
+Check the names and count, then click **Start game**. One tap sends an answer.
+Classic reveals answers when time expires or all lobby players have answered.
+Show the leaderboard before advancing. Sprint runs on one schedule with no
+per-question reveal. The default is 120 seconds of play. Speed points use the
+same server formula as Classic.
 
-1. Run existing full frontend and PostgreSQL acceptance workflow (all editions'
-   data stays separate) and confirm migration drift check.
-2. Verify the frontend and API in the existing test suite with synthetic campers
-   and authorized roles; use the normal PR workflow, not a separate hosted service. Exercise host, both seats and projector on distinct
-   devices, disconnections, repeated answers, lost responses, timer expiration,
-   tie-breaks and full bracket, then rehearse the audience game at expected
-   attendance and network conditions. The default 300 cap is not a verified
-   concurrency or latency claim.
-3. Confirm judges do not see each other's marks, projector does not expose
-   answers/prompts, and corrections require a reason and special permission.
-4. Confirm the existing programme team approves actual questions, final judging
-   categories and points before enablement.
-5. After owner approval, follow the existing reviewed production migration and
-   deployment procedure; the additive competition migration remains subject to
-   the existing approval, backup, target identity and schema readiness checks.
-   Enable the competition flag and assign official permissions only after the
-   approved schema is deployed. No new infrastructure is needed.
+Leave the final suspense screen up until ready. Reveal the available places
+from lowest to highest. A competition intermission can be resumed after the
+Kahoot session finishes.
+
+## DIC Quest
+
+Choose a class, select whether preliminaries are needed and save one eligible
+representative per house. The prepared boards use ten questions per match.
+The default direct timer is 30 seconds for 10 points. A miss or timeout
+opens a 15-second steal for five points. Verify any settings changes before
+starting the tournament.
+
+Choose a numbered tile. The prompt and timer start together in a new tournament.
+Tap the choice the house calls out, or let its representative tap on the secure
+seat device. A correct answer scores immediately. A wrong answer offers a steal.
+The correct answer appears after both opportunities have been resolved.
+Most turns advance automatically after the reveal. Use **Complete round** at
+the end of the board. If tied, use the reserve question. Display the match
+result and issue new seat links for the next match.
+
+## Qur’an Competition
+
+Open registration, select the lead judge first and choose any other judges.
+Campers select their memorised ajzā’ in their portal. Use **Schedule** beside
+a contestant if they have an assigned time. Calling the first contestant closes
+registration. Verify passage boundaries with the lead judge on the camp muṣḥaf.
+
+| Category | Assigned passages |
+| --- | --- |
+| One juz | Four questions, ten lines each |
+| Two ajzā’ | Six questions, fifteen lines each |
+| Three ajzā’ | Six questions, fifteen lines each |
+
+Call the contestant and ask them to choose an unused number. On the judge’s
+screen, follow the current word. **Self-correction** deducts one and **Judge
+correction** deducts two. The third judge correction costs two and closes the
+question. The count resets for each question. Use **Undo** before moving on
+if a correction was recorded accidentally. Each panel judge submits Tajweed
+out of 30, fluency out of 10 and voice out of 10. Memorisation is calculated out
+of 50. A host can mark a called contestant absent before their first question.
+
+The projector shows the current contestant, category and number for newly
+configured sessions. Verify category results privately and choose
+**Publish results** after all required scores are saved.
+
+## Question Studio
+
+Download the spreadsheet template. Set the bank for each question. For camp
+material rows, use a `[camp]` reference with the lesson and source. Preview
+and fix validation errors, then import drafts, review the answers and approve.
+The class readiness panel shows approved questions and tie-breakers. Each
+Quest match uses 70% general Islamic knowledge and 30% camp materials.
+An eight-house tournament typically needs 49 general, 21 camp and seven reserves
+per class, or 77 general, 33 camp and 11 reserves with preliminaries.
+
+## Recover during a session
+
+- **Projector disconnected.** Check the audience window and Wi-Fi. Click Launch
+  projector again if needed. The game continues from its stored state.
+- **Phone disconnected.** Reopen on the same browser or rejoin through the same
+  camper profile. Check the saved choice before retrying. Expired answers close
+  on the server. Sprint continues to follow the original timeline.
+- **Score dispute.** Pause if available. An authorized official can record an
+  exceptional correction and reason before completion or publication. Keep
+  administrative links and private marks on the host or judge screen.
