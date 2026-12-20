@@ -341,7 +341,7 @@ export default function CompetitionCentre({user}){
     return () => { channel.close(); clearTimeout(expiry); setProjectorOnline(false) }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
+  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='reset_open_play')setLinks(list=>list.filter(link=>link.label==='Projector'));if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
   function issue(role,seat){run(async()=>{const result=await postOfficial(eventPath(id),{action:'issue',role,seat});const label=role==='display'?'Projector':game.teams[seat].name;setLinks(l=>[...l.filter(x=>x.label!==label),{label,url:gameLink(id,result.token)}])})}
   function launchProjector() {
     const view = window.open('', 'dic-projector-' + id, 'popup,width=1280,height=720')
@@ -367,38 +367,51 @@ export default function CompetitionCentre({user}){
     })
   }
   function change(t){setInitialParent('');if(t==='quest'&&host)load().catch(e=>setError(e.message));setTab(t);setId('');setCreating(false);setError('')}
-  const sectionEvents = events.filter(event=>tab==='rehearsal'?event.rehearsal:
-    !event.rehearsal&&(tab==='results'?event.phase==='finished':event.scheduled_at))
+  const sectionEvents = events.filter(event=>!event.rehearsal&&
+    (tab==='results'?event.phase==='finished':event.scheduled_at))
     .sort((a,b)=>tab==='schedule'?a.scheduled_at.localeCompare(b.scheduled_at):0)
+  const names = {quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition'}
+  const playNow = () => run(async()=>{
+    const next = await postOfficial('/events/',{kind:tab,name:names[tab],open_play:true})
+    setId(next.id)
+  })
   return <div className="cc-centre">
     <header className="cc-centre-title"><div><span>DAWANA · DIC ’26</span><h1>Competition Centre</h1><p>Host, judge and manage live competitions.</p></div><img src="/dawana-official-logo.png" alt="Dawana"/></header>
-    {host&&!id&&tab==='rehearsal'&&<p><a href="/dic-practice.html" target="_blank" rel="noopener noreferrer">Open the original offline practice room</a></p>}
-    <nav className="cc-tabs">{[['quest','DIC Quest',host],['live','DIC Kahoot',host],['quran','Qur’an Competition',host||judge],['bank','Question Studio',canBank],['schedule','Schedule',host],['results','Results',host||judge],['rehearsal','Rehearsal',host]].filter(x=>x[2]).map(([t,l])=><button key={t} className={tab===t?'cc-tab-active':''} onClick={()=>change(t)}>{l}</button>)}</nav>
+    <nav className="cc-tabs">{[['quest',names.quest,host],['live',names.live,host],['quran',names.quran,host||judge],['bank','Question Studio',canBank],['schedule','Schedule',host],['results','Results',host||judge]].filter(x=>x[2]).map(([t,l])=><button key={t} className={tab===t?'cc-tab-active':''} onClick={()=>change(t)}>{l}</button>)}</nav>
     {error&&<p className="cc-alert" role="alert">{error}</p>}{busy&&<p role="status">Saving…</p>}
-    {tab==='bank'?<BankStudio user={user} run={run}/>:!id&&['schedule','results','rehearsal'].includes(tab)?<section className="cc-card">
-      <h2>{({schedule:'Competition schedule',results:'Published results',rehearsal:'Run a rehearsal'})[tab]}</h2>
-      {tab==='rehearsal'&&<div className="cc-actions">
-        {[['quest','DIC Quest'],['quran','Qur’an Competition']].map(([kind,label,format])=>
-          <Btn key={label} disabled={busy} onClick={()=>run(async()=>{
-            const next=await postOfficial('/events/',{kind,format,rehearsal:true,name:label+' rehearsal'})
-            setId(next.id)
-            await load()
-          })}>{label}</Btn>)}
-      </div>}
-      {!sectionEvents.length&&tab!=='rehearsal'&&<p>{tab==='results'?
+    {tab==='bank'?<BankStudio user={user} run={run}/>:!id&&['schedule','results'].includes(tab)?<section className="cc-card">
+      <h2>{tab==='schedule'?'Competition schedule':'Published results'}</h2>
+      {!sectionEvents.length&&<p>{tab==='results'?
         'No results have been published yet. Completed official competitions will appear here.':
         'No competitions are scheduled yet. Set a start time when preparing an official competition.'}</p>}
       {sectionEvents        .map(event=><div className="cc-summary" key={event.id}><strong>{event.name}</strong>
           <span>{event.scheduled_at?new Date(event.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):event.phase}</span>
           <Btn onClick={()=>{setTab(event.kind);setId(event.id)}}>{event.phase==='finished'?'View results':'Open session'}</Btn></div>)}
     </section>:<>
-      <div className="cc-workspace-head"><div><h2>{({quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition'})[tab]}</h2><p>{({quest:'70% general knowledge · 30% camp materials.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation, private judging and publication.'})[tab]}</p></div>{host&&!id&&['live','quran'].includes(tab)&&!(tab==='quran'&&events.some(e=>!e.rehearsal&&e.guided&&e.phase!=='finished'))&&<Btn primary onClick={()=>{setId('');setCreating(!creating)}}>{creating?'Cancel':tab==='quran'?'Set up registration':'New game'}</Btn>}{id&&<Btn onClick={()=>change(tab)}>Back to competitions</Btn>}</div>
+      <div className="cc-workspace-head">
+        <div>
+          <h2>{names[tab]}</h2>
+          <p>{game?.open_play?'Open play · Sample entries and separate results.':
+            ({quest:'70% general knowledge · 30% camp materials.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
+        </div>
+        <div className="cc-actions">
+          {host&&!id&&!creating&&(tab==='quest'||(tab==='quran'&&judge))&&
+            <Btn primary disabled={busy} onClick={playNow}>Play now</Btn>}
+          {host&&!id&&['live','quran'].includes(tab)&&
+            !(tab==='quran'&&events.some(e=>!e.rehearsal&&e.guided&&e.phase!=='finished'))&&
+            <Btn primary={tab==='live'} onClick={()=>{setId('');setCreating(!creating)}}>{creating?'Cancel':tab==='quran'?'Open official registration':'New game'}</Btn>}
+          {id&&game?.open_play&&host&&<Btn disabled={busy} onClick={()=>{
+            if(window.confirm('Start over and clear this game’s scores and progress?'))action('reset_open_play')
+          }}>Start over</Btn>}
+          {id&&<Btn onClick={()=>change(tab)}>Back to competitions</Btn>}
+        </div>
+      </div>
       {!id&&tab==='quest'&&host&&<>
         {canBank&&<Btn onClick={()=>change('bank')}>Upload or review questions</Btn>}
         {!roster?<p>Loading classes…</p>:!roster.classes.length?<p>No active camp classes found.</p>:
           <div className="cc-quest-classes">{roster.classes.map(item=><QuestClass key={item.id} item={item}
             counts={roster.readiness?.[item.name]} busy={busy} open={setId}
-            event={roster.quests?.[item.id]||events.find(e=>e.kind==='quest'&&e.class_label===item.name)}
+            event={roster.quests?.[item.id]||events.find(e=>!e.rehearsal&&e.kind==='quest'&&e.class_label===item.name)}
             create={data=>run(async()=>{const next=await postOfficial('/events/',data);setId(next.id);await load()})}/>)}</div>}
       </>}
       {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>setId(e.id)}>{e.phase==='finished'?'View results':['lobby','ready'].includes(e.phase)?'Open session':'Resume session'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Choose New game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
