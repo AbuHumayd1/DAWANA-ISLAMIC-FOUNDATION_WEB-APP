@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './recitation.css'
 
 export function OpenRegistration({roster,create,busy}){
@@ -67,7 +67,7 @@ export function RecitationDesk({game:g,host,action,busy}){
   const finished=scored===g.judges
   const send=(name,data={})=>action(name,{entry:id,...data})
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)
-  const lead=g.is_lead&&g.passage&&!scored
+  const lead=(!host||g.rehearsal)&&g.is_lead&&g.passage&&!g.my_marks?.[id]
   return <section className="cc-card qr-desk">
     {host&&g.rehearsal&&g.phase==='ready'&&<form onSubmit={event=>{
       event.preventDefault()
@@ -111,4 +111,17 @@ export function RecitationDesk({game:g,host,action,busy}){
     </>}
     <small>Ḥafṣ text and layout adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · CC BY 4.0</small>
   </section>
+}
+
+export function MarkForm({game,action,busy=false}) {
+  const entry=game.entries?.find(e=>e.id===game.current_id)
+  const [marks,setMarks]=useState({})
+  useEffect(()=>setMarks({}),[entry?.id])
+  if((game.guided&&(!game.ready_to_mark||game.paused))||!entry||game.phase!=='reciting'||!game.can_judge)return null
+  const existing=game.my_marks?.[entry.id]
+  return <section className="cc-card"><h2>Marks for {entry.name}</h2>{game.guided?<p>Check stops and starts, iẓhār, idghām, iqlāb, ikhfā’, articulation and qalqalah. Memorisation is calculated separately.</p>:<p>{entry.prompt}</p>}
+    {existing?<p>✓ Your marks are saved.</p>:<form onSubmit={e=>{e.preventDefault();action('judge',{entry:entry.id,marks:Object.fromEntries(Object.entries(marks).map(([key,value])=>[key,Number(value)]))})}}>
+      {Object.entries(game.criteria).map(([k,v])=><label className="cc-field" key={k}>{k} / {v}<input required type="number" min={0} max={v} value={marks[k]??''} onChange={e=>setMarks(m=>({...m,[k]:e.target.value}))}/></label>)}
+      <button type="submit" className="cc-primary" disabled={busy}>Save marks</button>
+    </form>}</section>
 }
