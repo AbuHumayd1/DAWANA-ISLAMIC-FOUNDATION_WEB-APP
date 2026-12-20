@@ -4,7 +4,7 @@ import secrets
 from django.conf import settings
 from django.contrib.auth import get_user_model, logout
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -77,6 +77,19 @@ def snapshot(question):
 
 def questions(e, bank):
     return [snapshot(q) for q in Question.objects.filter(edition=e, bank=bank, approved_by__isnull=False)]
+
+
+def reserved_kahoot_questions(edition):
+    states = Event.objects.filter(edition=edition, kind='live').values_list('state', flat=True)
+    return {question['id'] for state in states if not state.get('rehearsal')
+            for question in state.get('bank', [])}
+
+
+def kahoot_availability(edition):
+    available = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
+        Q(bank='live') | Q(bank__startswith='live:')
+    ).exclude(pk__in=reserved_kahoot_questions(edition))
+    return dict(available.values('bank').annotate(total=Count('pk')).values_list('bank', 'total'))
 
 
 def quest_counts(primary, ties):
@@ -267,7 +280,7 @@ class RosterView(CompetitionOfficial):
                 summary.update(matches=engine.match_count(state['config']), questions=draft_config(state)['questions'],
                                saved=sum(bool(team['representative']) for team in state['teams']))
             quests[state['class_id']] = summary
-        return Response(dict(edition=e.pk, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
+        return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e), quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -418,9 +431,11 @@ class EventsView(CompetitionOfficial):
             if mode == 'classroom':
                 cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d.get('class_id'),1,2**63-1))
             count = number(d.get('questions', 12 if format_name == 'sprint' else 5), 1, 20)
-            used = {q['id'] for old in Event.objects.filter(edition=e, kind='live') if not old.state.get('rehearsal') for q in old.state.get('bank', [])}
+            used = reserved_kahoot_questions(e)
             bank = [q for q in questions(e, 'live:' + cls.name if cls else 'live') if q['id'] not in used]
-            valid(len(bank) >= count, 'Approve more unused audience questions.')
+            label = f'{cls.name} Kahoot bank' if cls else 'Open Kahoot bank'
+            valid(len(bank) >= count,
+                  f'{label} has {len(bank)} approved questions available. This game needs {count}.')
             state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state.update(mode=mode, parent=str(parent.pk) if parent else None)
