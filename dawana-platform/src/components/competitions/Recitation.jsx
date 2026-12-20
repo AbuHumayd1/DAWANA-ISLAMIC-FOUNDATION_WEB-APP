@@ -4,6 +4,7 @@ import './recitation.css'
 export function OpenRegistration({roster,create,busy}){
   const [panel,setPanel]=useState([])
   const [name,setName]=useState('Qur’an Competition')
+  const [scheduled,setScheduled]=useState('')
   return <section className="cc-card">
     <h2>Open registration</h2>
     <p>Campers choose their ajzā’ in the Camper Portal. Registration closes when the first contestant is called.</p>
@@ -16,10 +17,11 @@ export function OpenRegistration({roster,create,busy}){
       {j.name}{panel[0]===j.id?' · Lead judge':''}</label>)}</div>
     <details><summary>Competition details</summary>
       <label className="cc-field">Name<input value={name} onChange={e=>setName(e.target.value)}/></label>
+      <label className="cc-field">Scheduled start (WAT)<input type="datetime-local" value={scheduled} onChange={e=>setScheduled(e.target.value)}/></label>
       <p>1 juz · 4 × 10 lines<br/>2 or 3 ajzā’ · 6 × 15 lines</p>
       <p>Memorisation 50 · Tajweed 30 · Fluency 10 · Voice 10</p>
     </details>
-    <button className="cc-primary" disabled={busy||!panel.length||!name.trim()} onClick={()=>create({kind:'quran',guided:true,name,judge_ids:panel})}>Open registration</button>
+    <button className="cc-primary" disabled={busy||!panel.length||!name.trim()} onClick={()=>create({kind:'quran',guided:true,private_projection:true,name,scheduled_at:scheduled ? scheduled+':00+01:00' : null,judge_ids:panel})}>Open registration</button>
   </section>
 }
 
@@ -42,7 +44,23 @@ export function Passage({game,follow}){
   </section>
 }
 
+function ContestantSchedule({ entry, action, busy }) {
+  return <details><summary>Schedule</summary>
+    <form onSubmit={event=>{
+      event.preventDefault()
+      const date = new FormData(event.currentTarget).get('slot')
+      action('schedule_contestant',{entry:entry.id,scheduled_at:date ? date+':00+01:00' : ''})
+    }}>
+      <label>Time (WAT) <input type="datetime-local" name="slot" defaultValue={
+        entry.scheduled_at ? new Date(Date.parse(entry.scheduled_at)+3600000).toISOString().slice(0,16) : ''
+      }/></label>
+      <button className="cc-button" disabled={busy}>Save time</button>
+    </form>
+  </details>
+}
+
 export function RecitationDesk({game:g,host,action,busy}){
+  const [practiceParts,setPracticeParts] = useState([30])
   if(!g.guided||g.paused||g.phase==='finished')return null
   const id=g.current_id
   const scored=g.scored?.[id]||0
@@ -51,6 +69,17 @@ export function RecitationDesk({game:g,host,action,busy}){
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)
   const lead=g.is_lead&&g.passage&&!scored
   return <section className="cc-card qr-desk">
+    {host&&g.rehearsal&&g.phase==='ready'&&<form onSubmit={event=>{
+      event.preventDefault()
+      action('rehearsal_register',{parts:practiceParts})
+    }}>
+      <h3>Practise camper registration</h3>
+      <div className="cc-actions">{[1,2,30].map(part=><label key={part}>
+        <input type="checkbox" checked={practiceParts.includes(part)}
+          onChange={event=>setPracticeParts(previous=>event.target.checked ? [...previous,part] : previous.filter(p=>p!==part))}/> Juz {part}
+      </label>)}</div>
+      <button className="cc-button" disabled={busy||!practiceParts.length}>Save sample registration</button>
+    </form>}
     {host&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
     {host&&(!id||finished)&&g.categories.map(category=>{
@@ -60,7 +89,7 @@ export function RecitationDesk({game:g,host,action,busy}){
         {entries.map(e=><div key={e.id} className="qr-row"><span>{e.name} · Juz {e.parts.join(', ')}</span>
           {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>{
             if(!g.registration||window.confirm('Close registration and call '+e.name+'?'))action('call',{entry:e.id})
-          }}>Call contestant</button>}</div>)}</details>
+          }}>Call contestant</button>}<ContestantSchedule key={e.scheduled_at||'unset'} entry={e} busy={busy} action={action}/></div>)}</details>
     })}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
