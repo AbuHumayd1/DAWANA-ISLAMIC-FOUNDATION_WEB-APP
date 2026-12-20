@@ -9,7 +9,7 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from dic.models import CampEdition
+from dic.models import AcademicClass, CampEdition, House
 from .models import Audit, Event, Question
 
 
@@ -114,32 +114,16 @@ class MultiplayerArenaTests(TransactionTestCase):
             self.command(game,'reveal_place')
             self.assertEqual([row['place'] for row in display.get(url).json()['podium']], places)
 
-    def test_open_play_resumes_and_restarts_both_games_outside_camp(self):
-        games = {}
-        for kind in ('quest', 'quran'):
-            payload = dict(kind=kind, name=kind, open_play=True)
-            opened = self.host.post(self.base+self.query, payload, format='json')
-            self.assertEqual(opened.status_code, 201, opened.data)
-            game = Event.objects.get(pk=opened.json()['id'])
-            self.assertTrue(game.state['rehearsal'])
-            self.assertTrue(opened.json()['open_play'])
-            games[kind] = game
-            existing = self.host.post(self.base+self.query, payload, format='json')
-            self.assertEqual(existing.status_code, 200, existing.data)
-            self.assertEqual(existing.json()['id'], str(game.pk))
-
-        quest = games['quest']
-        display = self.player(self.command(quest, 'issue', role='display')['token'])
-        seat = self.player(self.command(quest, 'issue', role='seat', seat=0)['token'])
-        play_url = f'/api/v1/dic/competitions/play/{quest.pk}/'
-        selected = seat.post(play_url, dict(action='select', tile=0, version=0), format='json')
-        self.assertEqual(selected.json()['phase'], 'question')
-        self.assertEqual(self.command(quest, 'submit', option=1)['scores'], [10, 0])
-        self.assertEqual(self.command(quest, 'reset_open_play')['scores'], [0, 0])
-        self.assertEqual(seat.get(play_url).status_code, 404)
-        self.assertEqual(display.get(play_url).json()['scores'], [0, 0])
-
-        quran = games['quran']
+    def test_open_play_resumes_and_restarts_quran_outside_camp(self):
+        payload = dict(kind='quran', name='Qur’an Competition', open_play=True)
+        opened = self.host.post(self.base+self.query, payload, format='json')
+        self.assertEqual(opened.status_code, 201, opened.data)
+        quran = Event.objects.get(pk=opened.json()['id'])
+        self.assertTrue(quran.state['rehearsal'])
+        self.assertTrue(opened.json()['open_play'])
+        existing = self.host.post(self.base+self.query, payload, format='json')
+        self.assertEqual(existing.status_code, 200, existing.data)
+        self.assertEqual(existing.json()['id'], str(quran.pk))
         old_id = quran.state['entries'][0]['id']
         self.command(quran, 'call', entry=old_id)
         self.command(quran, 'pick', entry=old_id, slot=0)
@@ -160,6 +144,75 @@ class MultiplayerArenaTests(TransactionTestCase):
         rejected = self.host.post(self.base+str(protected.pk)+'/'+self.query,
             dict(action='reset_open_play', version=protected.version), format='json')
         self.assertEqual(rejected.status_code, 400)
+
+    def test_automatic_class_quest_uses_real_houses_and_question_banks(self):
+        camp_class = AcademicClass.objects.create(edition=self.edition, name='Tahdheeb Upper')
+        houses = House.objects.bulk_create([
+            House(edition=self.edition, gender=gender, name=f'{gender} house {index}')
+            for gender in ('female', 'male') for index in range(4)
+        ])
+        official = get_user_model().objects.get(username='host-arena')
+        Question.objects.bulk_create([
+            Question(edition=self.edition, bank=bank, prompt=f'{bank} question {index+1}',
+                     options=['Right', 'Wrong', 'Wrong again', 'No answer'], correct=0,
+                     reference='[camp] Day 1 lesson' if bank==camp_class.name and index>=49 else 'General reference',
+                     created_by=official)
+            for bank, size in ((camp_class.name, 70), ('tie:'+camp_class.name, 7))
+            for index in range(size)
+        ])
+        payload = dict(kind='quest', name='DIC Quest', class_id=camp_class.pk)
+        open_game = self.host.post(self.base+self.query, {**payload, 'open_play': True}, format='json')
+        self.assertEqual(open_game.status_code, 201, open_game.data)
+        practice = Event.objects.get(pk=open_game.json()['id'])
+        self.assertTrue(practice.state['rehearsal'])
+        self.assertTrue(all('Tahdheeb Upper' in q['prompt'] for q in practice.state['bank']))
+        replay = self.host.post(self.base+self.query, {**payload, 'open_play': True}, format='json')
+        self.assertEqual(replay.json()['id'], str(practice.pk))
+        projector = self.player(self.command(practice, 'issue', role='display')['token'])
+        old_seat = self.player(self.command(practice, 'issue', role='seat', seat=0)['token'])
+        session_url = f'/api/v1/dic/competitions/play/{practice.pk}/'
+        self.command(practice, 'select', tile=0)
+        self.command(practice, 'submit', option=0)
+        self.assertEqual(self.command(practice, 'reset_open_play')['scores'], [0,0])
+        self.assertEqual(old_seat.get(session_url).status_code, 404)
+        self.assertEqual(projector.get(session_url).json()['scores'], [0,0])
+
+        blocked = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
+        self.assertEqual(blocked.status_code, 400)
+        Question.objects.filter(edition=self.edition).update(approved_by=official)
+        start = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
+        self.assertEqual(start.status_code, 201, start.data)
+        game = Event.objects.get(pk=start.json()['id'])
+        self.assertEqual([[team['id'] for team in pair] for pair in start.json()['pairings']],
+                         [[house.pk for house in houses[i:i+2]] for i in range(0,8,2)])
+        self.assertTrue(all(team['representative'] is None for team in game.state['teams']))
+        seat = self.player(self.command(game, 'issue', role='seat', seat=0)['token'])
+        display = self.player(self.command(game, 'issue', role='display')['token'])
+        play_url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        selected = seat.post(play_url, dict(action='select', tile=0, version=0), format='json').json()
+        self.assertEqual(selected['phase'], 'selection')
+        self.assertNotIn('question', display.get(play_url).json())
+        shown = self.command(game, 'reveal_question')
+        self.assertEqual(shown['phase'], 'question')
+        self.assertIsNotNone(shown['deadline'])
+        self.assertNotIn('correct', display.get(play_url).json()['question'])
+        self.assertEqual(self.command(game, 'submit', option=0)['scores'], [10, 0])
+        existing = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
+        self.assertEqual(existing.json()['id'], str(game.pk))
+        # Completing the remaining board advances the winner and leaves the next
+        # match waiting for the host rather than starting its timer immediately.
+        for slot in range(1, 10):
+            self.command(game, 'next')
+            self.command(game, 'select', tile=slot)
+            result = self.command(game, 'submit', option=0)
+        self.assertEqual(result['scores'], [50, 50])
+        self.command(game, 'next')
+        self.command(game, 'select', tile=10)
+        self.command(game, 'submit', option=0)
+        result = self.command(game, 'next')
+        self.assertEqual(result['phase'], 'between')
+        self.assertEqual(result['matches'][0]['winner']['id'], houses[0].pk)
+        self.assertEqual(result['matches'][0]['scores'], [60, 50])
 
     def test_quest_steal_and_quran_projector_privacy(self):
         game = self.create('quest')
