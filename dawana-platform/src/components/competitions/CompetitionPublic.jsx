@@ -87,6 +87,6 @@ export function CompetitionPlay() {
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
-    <CompetitionStage game={game} role={role} connected={connected&&!busy} onAction={action}/>
+    <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>
   </div>
 }

@@ -65,7 +65,7 @@ function Results({ rows, quran=false }) {
   </div>
 }
 
-export default function CompetitionStage({ game, role, onAction, connected=true }) {
+export default function CompetitionStage({ game, role, onAction, connected=true, submitting=false }) {
   const [selected, setSelected] = useState(null)
   const stageRef = useRef(null)
   const key = game ? [game.id, game.match, game.index, game.selected, game.active].join(':') : ''
@@ -73,9 +73,9 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
   if (!game) return <div className="cc-stage cc-loading"><img src="/dawana-official-logo.png" alt="Dawana"/><h1>Connecting to DIC…</h1></div>
   const seat = role === 'seat'
   const player = role === 'player'
-  const canAnswer = connected && !game.paused && ((seat && game.seat === game.active && game.seat_match === game.match && ['question','steal'].includes(game.phase)) ||
+  const canAnswer = connected && !submitting && !game.paused && ((seat && game.seat === game.active && game.seat_match === game.match && ['question','steal'].includes(game.phase)) ||
       (player && game.phase === 'question' && !game.submitted))
-  const canSelect = connected && seat && game.phase === 'board' && game.active===game.seat && !game.paused
+  const canSelect = connected && !submitting && seat && game.phase === 'board' && game.active===game.seat && !game.paused
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
   const status = game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'STEAL LOCKED',answer:'ANSWER LOCKED',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
@@ -110,7 +110,8 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
         <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.selected_answer ?? selected}/>
-        {game.submitted && <p className="cc-lock">✓ Answer saved</p>}
+        {game.submitted && <p className="cc-lock" role="status">✓ {game.kind==='live' ? 'Answer locked' : 'Answer saved'}</p>}
+        {game.kind==='live' && submitting && !game.submitted && <p className="cc-lock" role="status">Locking answer…</p>}
         {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
       </div>}
       {game.kind==='live' && game.leaderboard && <><h2>{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
