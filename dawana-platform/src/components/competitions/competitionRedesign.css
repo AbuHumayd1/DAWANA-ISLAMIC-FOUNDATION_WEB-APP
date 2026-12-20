@@ -26,10 +26,6 @@
 .cc-centre .cc-card{box-shadow:none;border-radius:12px}
 .cc-centre .cc-summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:.6rem 1rem;margin:.8rem 0}
 .cc-centre .cc-event small{text-transform:uppercase}
-.cc-mode-set{border:0;padding:0;margin:0 0 1rem}
-.cc-mode-set legend{font-weight:700;margin-bottom:.5rem}
-.cc-mode-set label{display:inline-flex;align-items:center;gap:.5rem;padding:.65rem .95rem;border:1px solid var(--dic-gold);border-radius:8px;margin:0 .5rem .5rem 0}
-.cc-mode-set label:has(:checked){background:var(--dic-emerald);color:var(--dic-ivory)}
 .cc-arena.cc-stage {
   --arena-serif:var(--dic-head);
   background:var(--dic-midnight);
@@ -78,18 +74,6 @@
 
 .cc-centre .cc-centre-title p { color:#deeee6 }
 .cc-centre .cc-centre-title img { background:#f7f8f5; border-radius:9px; padding:.25rem }
-.cc-centre .cc-mode-set { min-width:0 }
-.cc-centre .cc-mode-set label { min-width:7rem; margin-right:.4rem }
-.cc-centre .cc-mode-set input[type=radio] {
-  width:1.125rem;
-  height:1.125rem;
-  min-height:0;
-  padding:0;
-  margin:0;
-  flex:none;
-  accent-color:#b79b58;
-}
-.cc-centre .cc-mode-set span { white-space:nowrap }
 .cc-centre .cc-class-setup { margin:0 }
 .cc-centre .cc-class-setup > summary {
   display:flex;
@@ -113,21 +97,68 @@
   .cc-centre .cc-tabs button { padding:.42rem .2rem; font-size:.86rem }
 }
 
-.cc-centre .cc-mode-set label {
-  min-width:8rem;
-  justify-content:center;
-  min-height:44px;
-}
 .cc-centre .cc-command-card .cc-actions > p {
   flex-basis:100%;
   margin:.25rem 0 0;
   line-height:1.45;
 }
 .cc-centre .cc-bank-availability > p { margin:.35rem 0 }
-@media(max-width:480px) {
-  .cc-centre .cc-mode-set label { min-width:0; width:calc(50% - .3rem); margin-inline-end:0 }
-  .cc-centre .cc-mode-set label + label { margin-inline-start:.6rem }
-  .cc-centre .cc-mode-set legend { font-family:var(--dic-head); font-size:1.05rem }
-}
 .cc-centre .cc-kahoot-invite { margin-top:.65rem }
 .cc-centre .cc-kahoot-invite a { font-weight:700; text-underline-offset:.2em }
+
+.cc-centre .cc-kahoot-setup {
+  inline-size:min(100%,36rem);
+  padding:clamp(1rem,3vw,1.5rem);
+}
+.cc-kahoot-setup > h2 {
+  margin:0 0 1rem;
+  font-size:clamp(1.35rem,3vw,1.75rem);
+  line-height:1.15;
+}
+.cc-kahoot-setup form { gap:1rem }
+.cc-kahoot-setup .cc-mode-set { min-width:0; border:0; padding:0; margin:0 }
+.cc-kahoot-setup .cc-mode-set legend { margin-bottom:.45rem; padding:0; font-size:.85rem; font-weight:700 }
+.cc-format-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem }
+.cc-format-options label {
+  position:relative;
+  display:grid;
+  place-items:center;
+  min-height:44px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--panel-soft);
+  color:var(--text-main);
+  font-weight:700;
+  cursor:pointer;
+}
+.cc-centre .cc-format-options input[type=radio] {
+  position:absolute;
+  width:1px;
+  height:1px;
+  min-height:0;
+  margin:0;
+  padding:0;
+  clip-path:inset(50%);
+}
+.cc-format-options label:has(:checked) { background:var(--dic-emerald); border-color:var(--dic-gold); color:var(--dic-ivory) }
+.cc-format-options label:has(:focus-visible),.cc-kahoot-options summary:focus-visible { outline:2px solid var(--dic-gold); outline-offset:3px }
+.cc-kahoot-defaults p { margin:0; color:var(--text-muted) }
+.cc-kahoot-defaults p:first-child { color:var(--text-main) }
+.cc-kahoot-defaults strong { font-family:var(--dic-numbers); font-weight:700 }
+.cc-kahoot-defaults span { margin-inline:.15em }
+.cc-centre .cc-kahoot-options { border-block:1px solid var(--line); margin:0; padding:0 }
+.cc-kahoot-options summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-height:44px;
+  font-size:.88rem;
+}
+.cc-kahoot-options summary::-webkit-details-marker { display:none }
+.cc-kahoot-options summary::after { content:'+'; font-size:1.05rem }
+.cc-kahoot-options[open] summary::after { content:'−' }
+.cc-kahoot-option-fields { display:grid; gap:.85rem; padding:.25rem 0 1rem }
+.cc-ranked-option { display:flex; align-items:flex-start; gap:.5rem; font-size:.88rem; cursor:pointer }
+.cc-centre .cc-ranked-option input[type=checkbox] { width:1.125rem; height:1.125rem; flex:none; margin:.13rem 0 0 }
+.cc-ranked-option small { display:block; color:var(--text-muted); margin-top:.2rem; line-height:1.4 }
+.cc-kahoot-setup button[type=submit] { min-height:46px }
