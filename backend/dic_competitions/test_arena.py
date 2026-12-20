@@ -1,0 +1,134 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from time import perf_counter
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.db import close_old_connections, connections
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from dic.models import CampEdition
+from .models import Audit, Event, Question
+
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True)
+class MultiplayerArenaTests(TransactionTestCase):
+    def setUp(self):
+        self.edition = CampEdition.objects.create(
+            name='Practice-only test', year=2099,
+            camp_start_date=date(2099, 12, 23), camp_end_date=date(2099, 12, 31),
+        )
+        self.host = APIClient()
+        self.host.force_login(get_user_model().objects.create_superuser('host-arena', password='synthetic-only'))
+        self.base = '/api/v1/dic/operations/competitions/events/'
+        self.query = f'?edition={self.edition.pk}'
+
+    def create(self, kind='live', **fields):
+        response = self.host.post(self.base+self.query, dict(kind=kind, name='Practice', rehearsal=True, **fields), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        return Event.objects.get(pk=response.json()['id'])
+
+    def command(self, game, action, **fields):
+        game.refresh_from_db()
+        result = self.host.post(self.base+str(game.pk)+'/'+self.query,
+                                dict(action=action, version=game.version, **fields), format='json')
+        self.assertLess(result.status_code, 300, result.data)
+        return result.json()
+
+    def player(self, token):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        return client
+
+    def join(self, game, label):
+        result = APIClient().post('/api/v1/dic/competitions/join/', dict(pin=game.pin,name=label), format='json')
+        self.assertEqual(result.status_code, 201, result.data)
+        return result.json()['token']
+
+    def test_classic_concurrent_answers_and_reconnect(self):
+        game = self.create(format='classic')
+        tokens = [self.join(game, f'Volunteer {i}') for i in range(12)]
+        display = self.player(self.command(game,'issue',role='display')['token'])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        self.assertEqual(len(display.get(url).json()['nicknames']),12)
+        self.command(game,'start')
+        self.assertNotIn('correct', display.get(url).json()['question'])
+
+        def answer(token):
+            close_old_connections()
+            try:
+                start = perf_counter()
+                response = self.player(token).post(url, dict(action='answer',index=0,option=1), format='json')
+                return response.status_code, (perf_counter()-start)*1000
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            replies = list(pool.map(answer,tokens))
+        self.assertEqual([status for status,_ in replies],[200]*12)
+        elapsed = sorted(ms for _,ms in replies)
+        print(f'Classic 12 concurrent PostgreSQL API posts, median {elapsed[6]:.1f} ms, max {elapsed[-1]:.1f} ms')
+        result = display.get(url).json()
+        self.assertEqual(result['phase'],'reveal')
+        self.assertEqual(result['distribution'],[0,12,0,0])
+        reconnect = self.player(tokens[0])
+        self.assertTrue(reconnect.get(url).json()['feedback']['correct'])
+        self.assertEqual(answer(tokens[0])[0],200)
+        self.assertEqual(Audit.objects.filter(event=game,action='answer').count(),12)
+        self.assertEqual(reconnect.post(url,dict(action='answer',index=0,option=0),format='json').status_code,400)
+        self.assertEqual(self.command(game,'leaderboard')['phase'],'leaderboard')
+        self.assertEqual(self.command(game,'start')['index'],1)
+        self.assertFalse(Question.objects.exists())
+
+    def test_sprint_deadline_recovery_and_podium_privacy(self):
+        game = self.create(format='sprint')
+        players = [self.player(self.join(game,name)) for name in ('Alpha','Beta','Gamma')]
+        display = self.player(self.command(game,'issue',role='display')['token'])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        start = timezone.now()
+        with patch('dic_competitions.views.timezone.now',return_value=start):
+            state = self.command(game,'start')
+            self.assertEqual(state['deadline'],start.timestamp()+10)
+            for player in players:
+                self.assertEqual(player.post(url,dict(action='answer',index=0,option=1),format='json').status_code,200)
+            view = display.get(url).json()
+            self.assertEqual(view['index'],0)
+            self.assertNotIn('correct',view['question'])
+        from datetime import timedelta
+        with patch('dic_competitions.views.timezone.now',return_value=start+timedelta(seconds=11)):
+            late = players[0].post(url,dict(action='answer',index=0,option=2),format='json')
+            self.assertEqual(late.status_code,400)
+            view = display.get(url).json()
+            self.assertEqual(view['index'],1)
+            self.assertEqual(view['deadline'],start.timestamp()+20)
+        with patch('dic_competitions.views.timezone.now',return_value=start+timedelta(seconds=120)):
+            for client in (display,*players):
+                view = client.get(url).json()
+                self.assertEqual(view['phase'],'finale')
+                self.assertEqual(view['podium'],[])
+                self.assertNotIn('score',view.get('me',{}))
+                self.assertNotIn('leaderboard',view)
+        for places in ([3],[3,2],[3,2,1]):
+            self.command(game,'reveal_place')
+            self.assertEqual([row['place'] for row in display.get(url).json()['podium']], places)
+
+    def test_quest_steal_and_quran_projector_privacy(self):
+        game = self.create('quest')
+        display = self.player(self.command(game,'issue',role='display')['token'])
+        seat = self.player(self.command(game,'issue',role='seat',seat=0)['token'])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        self.assertEqual(seat.post(url,dict(action='select',tile=0,version=0),format='json').json()['phase'],'question')
+        self.assertEqual(seat.post(url,dict(action='answer',tile=0,match=0,option=0),format='json').json()['phase'],'steal')
+        self.assertNotIn('correct',display.get(url).json()['question'])
+        result = self.command(game,'submit',option=1)
+        self.assertEqual(result['scores'],[0,5])
+        self.assertEqual(display.get(url).json()['question']['correct'],1)
+        rec = self.create('quran')
+        projector = self.player(self.command(rec,'issue',role='display')['token'])
+        self.command(rec,'call',entry='practice')
+        self.command(rec,'pick',entry='practice',slot=0)
+        visible = projector.get(f'/api/v1/dic/competitions/play/{rec.pk}/').json()
+        self.assertEqual(visible['question_number'],1)
+        self.assertFalse({'passage','results','marks','entries'} & visible.keys())
