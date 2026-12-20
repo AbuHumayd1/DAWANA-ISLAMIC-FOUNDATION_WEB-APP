@@ -75,15 +75,16 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   if (!game) return <div className="cc-stage cc-loading"><img src="/dawana-official-logo.png" alt="Dawana"/><h1>Connecting to DIC…</h1></div>
   const seat = role === 'seat'
   const player = role === 'player'
+  const host = role === 'host' && game.kind === 'quest' && Boolean(onAction)
   const canAnswer = connected && !submitting && !game.paused && ((seat && game.seat === game.active && game.seat_match === game.match && ['question','steal'].includes(game.phase)) ||
-      (player && game.phase === 'question' && !game.submitted))
-  const canSelect = connected && !submitting && seat && game.phase === 'board' && game.active===game.seat && !game.paused
+      (player && game.phase === 'question' && !game.submitted) || (host && ['question','steal'].includes(game.phase)))
+  const canSelect = connected && !submitting && (host || seat && game.active===game.seat) && game.phase === 'board' && !game.paused
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
   const status = game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'STEAL LOCKED',answer:'ANSWER LOCKED',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
   const selectAnswer = option => {
     setSelected(option)
-    onAction?.({action:'answer',option,tile:game.selected,match:game.match,index:game.index})
+    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index})
   }
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
@@ -92,7 +93,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
     </header>
-    {game.kind==='quest' && <div className="cc-scoreboard">
+    {game.kind==='quest' && game.phase!=='between' && game.phase!=='finished' && <div className="cc-scoreboard">
       <HouseScore side="a" team={game.teams?.[0]} score={game.scores?.[0]} active={!game.paused && game.active===0}/>
       <span className="cc-versus"><span>VS</span><small>{knockout<0?'PRELIMINARY '+(game.match+1):knockout<4?'QUARTERFINAL '+(knockout+1):knockout<6?'SEMIFINAL '+(knockout-3):'FINAL'}</small></span>
       <HouseScore side="b" team={game.teams?.[1]} score={game.scores?.[1]} active={!game.paused && game.active===1}/>
@@ -105,8 +106,8 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
           className={(game.used.includes(i)?'cc-used ':'')+(game.selected===i?'cc-picked':'')} onClick={()=>onAction?.({action:'select',tile:i,version:game.version})}>{game.used.includes(i)?'✓':String(i+1).padStart(2,'0')}</button>)}</div>
         <p>{game.phase==='selection' ? 'Awaiting the games master’s confirmation.' : seat && !canSelect ? 'Waiting for the other house.' : game.teams?.[game.active]?.name+' selects a number.'}</p>
       </div>}
-      {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><h1>Next match</h1><p>{game.matches?.at(-1)?.winner?.name} wins · {game.matches?.at(-1)?.scores?.join(' – ')}</p></div>}
-      {game.kind==='quest' && game.phase==='finished' && <div className="cc-hero cc-winner"><span>✦</span><p>CLASS CHAMPION</p><h1>{game.winner?.name}</h1></div>}
+      {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><small>Match result</small><h1>{game.matches?.at(-1)?.winner?.name} advances</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p><p>Up next · {game.teams?.map(team=>team.name).join(' vs ')}</p></div>}
+      {game.kind==='quest' && game.phase==='finished' && <div className="cc-hero cc-winner"><span>✦</span><p>CLASS CHAMPION</p><h1>{game.winner?.name}</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p></div>}
       {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} joined</p>{game.nicknames?.length>0 && <div className="cc-lobby-names" aria-label="Joined players">{game.nicknames.map(name=><span key={name}>{name}</span>)}</div>}</div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
       {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
@@ -119,6 +120,12 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
         {player && game.feedback && <p className="cc-feedback">{game.feedback.correct ? 'Correct' : 'Incorrect'} · +{game.feedback.points} · Rank {game.feedback.rank} · Streak {game.feedback.streak}</p>}
         {game.distribution && <div className="cc-statistics" aria-label="Answer distribution">{game.distribution.map((count,i)=><span key={i}>{'ABCD'[i]} · {count}</span>)}</div>}
         {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
+      </div>}
+      {host&&!game.paused&&<div className="cc-stage-host-action">
+        {game.phase==='selection'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'reveal_question'})}>Show question and start timer</button>}
+        {game.phase==='reveal'&&(!game.instant||game.used.length===game.tiles)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
+        {game.phase==='between'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'start_match'})}>Start next match</button>}
+        {['answer','steal_answer'].includes(game.phase)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>Score submitted answer</button>}
       </div>}
       {game.kind==='live' && game.podium && <div className="cc-hero">
         <h1>{game.podium.length ? 'The podium' : 'Time is up'}</h1>
