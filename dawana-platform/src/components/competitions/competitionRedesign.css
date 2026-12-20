@@ -75,3 +75,40 @@
 .cc-match-workspace .cc-control-grid,.cc-match-workspace .cc-arena{min-width:0}
 .cc-centre .cc-bank-list small{display:block}
 .cc-match-workspace .cc-session-access { order:-2 }
+
+.cc-centre .cc-centre-title p { color:#deeee6 }
+.cc-centre .cc-centre-title img { background:#f7f8f5; border-radius:9px; padding:.25rem }
+.cc-centre .cc-mode-set { min-width:0 }
+.cc-centre .cc-mode-set label { min-width:7rem; margin-right:.4rem }
+.cc-centre .cc-mode-set input[type=radio] {
+  width:1.125rem;
+  height:1.125rem;
+  min-height:0;
+  padding:0;
+  margin:0;
+  flex:none;
+  accent-color:#b79b58;
+}
+.cc-centre .cc-mode-set span { white-space:nowrap }
+.cc-centre .cc-class-setup { margin:0 }
+.cc-centre .cc-class-setup > summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.5rem;
+  padding:.35rem 0;
+  min-height:44px;
+}
+.cc-class-setup > summary strong { font-family:var(--dic-head); font-size:1.08rem }
+.cc-class-setup > summary span { color:var(--text-muted); font-size:.83rem; text-align:right }
+.cc-class-setup > summary::before { content:'+'; order:3; margin-inline-start:.3rem }
+.cc-class-setup[open] > summary::before { content:'−' }
+.cc-class-setup > summary::-webkit-details-marker { display:none }
+.cc-bank-availability { margin:.75rem 0; padding:.5rem .75rem; border-inline-start:2px solid var(--dic-gold) }
+@media(max-width:720px) {
+  .cc-centre .cc-centre-title { padding:1rem; gap:.65rem }
+  .cc-centre .cc-centre-title h1 { font-size:clamp(1.45rem,6vw,2.15rem) }
+  .cc-centre .cc-centre-title img { width:48px; flex:none }
+  .cc-centre .cc-tabs { gap:.18rem }
+  .cc-centre .cc-tabs button { padding:.42rem .2rem; font-size:.86rem }
+}
