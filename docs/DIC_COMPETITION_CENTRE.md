@@ -11,19 +11,17 @@
 3. Try reading a projected question from the last row. Check Wi-Fi on two phones
    and keep instrument-free audio muted during recitation.
 
-## Rehearse with the committee and campers
+## Play any time
 
-Open **Rehearsal** in Competition Centre for DIC Quest or the Qur’an Competition. For Kahoot, open a normal unranked game. The system saves these as separately
-labelled rehearsal sessions and uses synthetic participants or sample questions.
-Open the same rehearsal again to resume. Use the test PIN or test seat links only
-with your rehearsal volunteers.
+In Competition Centre, open **DIC Quest** or **Qur’an Competition** and choose
+**Play now**. Each game uses sample questions or contestants and keeps results
+separate from official competition records. **Play now** resumes your existing
+game. **Start over** clears that game's scores and progress. Issue new house
+links after restarting Quest. An already connected projector stays connected.
 
-| Rehearsal | Exercise |
-| --- | --- |
-| Classic Kahoot | Join from two phones with different nicknames. Tap one answer each. Check that both are saved, reveal the leaderboard, then start the next question. |
-| Sprint Kahoot | Start once and watch the 12 ten-second questions advance. Refresh one phone mid-game. Wait on the suspense screen and then reveal third, second and first. Use three volunteers to exercise all three places. |
-| Quest | Use the games master and both house links. Choose a number, submit a wrong answer for the first house, then submit a correct answer for the stealing house. Watch for the answer reveal and score change. |
-| Qur’an | Save a practice selection of one, two or three ajzā’. Call Maryam, select a number and practise one self-correction followed by three judge interventions. The last intervention closes the question. Finish grading and publish only the sample result. |
+- **DIC Quest.** Pick a question, try an incorrect answer and a successful steal, then check the scores. Use the house links to try the contestant view.
+- **Qur’an Competition.** Choose the sample contestant’s ajzā’, call the contestant, follow the passage, record deductions and save marks. The host needs judging permission to play both roles.
+- **DIC Kahoot.** Open an unranked game and choose **Reset game** or **Play again** when you want a fresh lobby.
 
 ## DIC Kahoot
 
