@@ -36,9 +36,10 @@ export function CompetitionJoin() {
   </form></div>
 }
 
-export function CompetitionPlay() {
+export function CompetitionPlay({ projector = false }) {
   const { id }=useParams()
-  const [token]=useState(()=>window.location.hash.slice(1)||retrieve('dic-competition:'+id))
+  const tokenKey = (projector ? 'dic-projector:' : 'dic-competition:') + id
+  const [token]=useState(()=>window.location.hash.slice(1)||retrieve(tokenKey))
   const [game,setGame]=useState(null)
   const [connected,setConnected]=useState(false)
   const [error,setError]=useState('')
@@ -48,30 +49,45 @@ export function CompetitionPlay() {
   useEffect(()=>{try{pending.current=JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey])
   const inFlight=useRef(false)
   useEffect(()=>{
-    if(token){store('dic-competition:'+id,token); if(window.location.hash)history.replaceState(null,'',window.location.pathname)}
-  },[id,token])
+    if(token){store(tokenKey,token); if(window.location.hash)history.replaceState(null,'',window.location.pathname)}
+  },[tokenKey,token])
   useEffect(()=>{
     if(!token){setError('Open your contestant, projector or audience join link.');return}
     let stopped=false, timer
     const controller=new AbortController()
     async function poll(){
+      let interval = 1200
       try {
         const next=await publicGame('/play/'+id+'/',token,null,controller.signal)
+        if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
+        if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
+          interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
+        }
         if(!stopped){
+          if (projector && 'BroadcastChannel' in window) {
+            const channel = new BroadcastChannel('dic-projector:' + id)
+            channel.postMessage({ connected: true })
+            channel.close()
+          }
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
-          if(p&&((p.action==='select'&&next.selected===p.tile)||(p.action==='answer'&&next.submitted&&next.selected_answer===p.option&&(next.kind==='live'?next.index===p.index:next.match===p.match&&next.selected===p.tile)))){pending.current=null;store(pendingKey,'null')}
-          if(pending.current)setError('A selection was saved on this device but not confirmed by the server. Retry only while this turn is open.')
-          else setError('')
+          const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile)
+          const saved = sameTurn && next.submitted && next.selected_answer===p.option
+          const obsolete = p && (p.action==='select' ? next.phase!=='board' : !sameTurn || !['question','steal','answer','steal_answer'].includes(next.phase))
+          if (saved || obsolete) {
+            pending.current=null
+            store(pendingKey,'null')
+          }
+          if (!inFlight.current) setError(pending.current ? 'Connection recovered. Retry your answer while time remains.' : '')
         }
       }catch(e){if(!stopped){setConnected(false);setError(e.message)}}
-      if(!stopped)timer=setTimeout(poll,1500)
+      if(!stopped)timer=setTimeout(poll,interval)
     }
     poll()
     return ()=>{stopped=true;controller.abort();clearTimeout(timer)}
-  },[id,token,pendingKey])
+  },[id,token,pendingKey,projector])
   async function action(body){
-    if(inFlight.current)return
+    if(inFlight.current || projector)return
     inFlight.current=true
     setBusy(true);setError('')
     pending.current=body
@@ -87,6 +103,6 @@ export function CompetitionPlay() {
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
-    <CompetitionStage game={game} role={role} connected={connected&&!busy} onAction={action}/>
+    <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>
   </div>
 }
