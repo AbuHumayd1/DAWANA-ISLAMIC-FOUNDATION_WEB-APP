@@ -112,8 +112,17 @@ def reset_kahoot(event, actor):
         parent = get_object_or_404(Event.objects.select_for_update(), pk=state['parent'], edition=event.edition)
         valid(parent.state.get('paused') and parent.state['phase'] != 'finished',
               'The main competition has resumed. Start a new Kahoot.')
-    bank = state['bank'][:]
-    secrets.SystemRandom().shuffle(bank)
+    bank_size = len(state['bank'])
+    bank_key = 'live:' + state['class_label'] if state.get('mode') == 'classroom' else 'live'
+    pool = questions(event.edition, bank_key)
+    valid(len(pool) >= bank_size,
+          f'The selected Kahoot bank has {len(pool)} approved questions. This game needs {bank_size}.')
+    rng = secrets.SystemRandom()
+    previous = {question['id'] for question in state['bank']}
+    fresh_questions = engine.balanced_deck([q for q in pool if q['id'] not in previous], rng)
+    previous_questions = engine.balanced_deck([q for q in pool if q['id'] in previous], rng)
+    bank = (fresh_questions + previous_questions)[:bank_size]
+    rng.shuffle(bank)
     fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
                               state.get('speed_points', 500))
     for key in ('mode', 'parent', 'class_id', 'class_label', 'format'):
@@ -429,7 +438,8 @@ class EventsView(CompetitionOfficial):
         if d.get('scheduled_at'):
             valid(scheduled is not None and timezone.is_aware(scheduled), 'Provide a timezone-aware scheduled date.')
             local_date = timezone.localtime(scheduled, timezone.get_fixed_timezone(60)).date()
-            valid(e.camp_start_date <= local_date <= e.camp_end_date, 'Schedule within the camp edition.')
+            anytime = kind == 'live' and d.get('mode', 'intermission' if d.get('parent') else 'standalone') == 'standalone' and not d.get('counts_toward_leaderboard')
+            valid(anytime or e.camp_start_date <= local_date <= e.camp_end_date, 'Schedule within the camp edition.')
         pin = None
         format_name = d.get('format')
         valid(format_name in (None, 'classic', 'sprint'), 'Choose Classic or Sprint.')
