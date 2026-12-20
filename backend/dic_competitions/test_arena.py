@@ -114,6 +114,53 @@ class MultiplayerArenaTests(TransactionTestCase):
             self.command(game,'reveal_place')
             self.assertEqual([row['place'] for row in display.get(url).json()['podium']], places)
 
+    def test_open_play_resumes_and_restarts_both_games_outside_camp(self):
+        games = {}
+        for kind in ('quest', 'quran'):
+            payload = dict(kind=kind, name=kind, open_play=True)
+            opened = self.host.post(self.base+self.query, payload, format='json')
+            self.assertEqual(opened.status_code, 201, opened.data)
+            game = Event.objects.get(pk=opened.json()['id'])
+            self.assertTrue(game.state['rehearsal'])
+            self.assertTrue(opened.json()['open_play'])
+            games[kind] = game
+            existing = self.host.post(self.base+self.query, payload, format='json')
+            self.assertEqual(existing.status_code, 200, existing.data)
+            self.assertEqual(existing.json()['id'], str(game.pk))
+
+        quest = games['quest']
+        display = self.player(self.command(quest, 'issue', role='display')['token'])
+        seat = self.player(self.command(quest, 'issue', role='seat', seat=0)['token'])
+        play_url = f'/api/v1/dic/competitions/play/{quest.pk}/'
+        selected = seat.post(play_url, dict(action='select', tile=0, version=0), format='json')
+        self.assertEqual(selected.json()['phase'], 'question')
+        self.assertEqual(self.command(quest, 'submit', option=1)['scores'], [10, 0])
+        self.assertEqual(self.command(quest, 'reset_open_play')['scores'], [0, 0])
+        self.assertEqual(seat.get(play_url).status_code, 404)
+        self.assertEqual(display.get(play_url).json()['scores'], [0, 0])
+
+        quran = games['quran']
+        old_id = quran.state['entries'][0]['id']
+        self.command(quran, 'call', entry=old_id)
+        self.command(quran, 'pick', entry=old_id, slot=0)
+        self.command(quran, 'judge_correction', entry=old_id)
+        restarted = self.command(quran, 'reset_open_play')
+        self.assertEqual(restarted['phase'], 'ready')
+        new_id = restarted['entries'][0]['id']
+        self.assertNotEqual(old_id, new_id)
+        self.command(quran, 'rehearsal_register', parts=[1, 30])
+        self.command(quran, 'call', entry=new_id)
+        fresh = self.command(quran, 'pick', entry=new_id, slot=0)
+        self.assertEqual(fresh['interventions'], 0)
+        quran.refresh_from_db()
+        self.assertFalse(quran.state['marks'])
+        self.assertEqual(len(quran.state['entries']), 1)
+
+        protected = self.create('quest')
+        rejected = self.host.post(self.base+str(protected.pk)+'/'+self.query,
+            dict(action='reset_open_play', version=protected.version), format='json')
+        self.assertEqual(rejected.status_code, 400)
+
     def test_quest_steal_and_quran_projector_privacy(self):
         game = self.create('quest')
         display = self.player(self.command(game,'issue',role='display')['token'])
