@@ -85,9 +85,16 @@ class CompetitionAccessTests(TestCase):
 
     def test_reset_unranked_kahoot_rotates_pin_and_keeps_projector(self):
         from .engine import live_state
-        from .test_engine import q
+        from .models import Question
+        from .views import questions
         self.client.force_login(self.host)
-        state = live_state([q(i) for i in range(15)], 10)
+        for i in range(30):
+            Question.objects.create(edition=self.edition, bank='live', prompt=f'Question {i}',
+                options=['a', 'b', 'c', 'd'], correct=0, reference='test only',
+                created_by=self.host, approved_by=self.host)
+        pool = questions(self.edition, 'live')
+        previous_ids = {question['id'] for question in pool[:15]}
+        state = live_state(pool[:15], 10)
         state.update(format='sprint', mode='standalone', phase='finished',
                      players={'sample': dict(label='Old player', score=1200)}, history=[{}])
         game = Event.objects.create(edition=self.edition, kind='live', name='Opening ceremony',
@@ -104,6 +111,7 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(result.json()['phase'], 'lobby')
         self.assertEqual(result.json()['count'], 15)
         self.assertEqual(game.state['history'], [])
+        self.assertFalse(previous_ids & {question['id'] for question in game.state['bank']})
         url = f'/api/v1/dic/competitions/play/{game.pk}/'
         self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION='Bearer '+player_token).status_code, 404)
         self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION='Bearer '+projector_token).json()['pin'], game.pin)
