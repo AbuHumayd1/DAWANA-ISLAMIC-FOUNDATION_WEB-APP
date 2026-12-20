@@ -230,8 +230,20 @@ def judge_ids(values, required):
     return values
 
 
+def quest_houses(e):
+    return list(House.objects.filter(edition=e, status=House.Status.ACTIVE,
+                                     purpose=House.Purpose.PARTICIPANTS).order_by('gender', 'pk'))
+
+
+def automatic_quest_teams(houses):
+    valid(len(houses) == 8 and sum(h.gender == House.Gender.MALE for h in houses) == 4 and
+          sum(h.gender == House.Gender.FEMALE for h in houses) == 4,
+          'Quest needs four active boys’ houses and four active girls’ houses in this edition.')
+    return [dict(id=h.pk, name=h.name, colour=h.badge_colour, representative=None) for h in houses]
+
+
 def quest_teams(e, cls, reps):
-    houses = list(House.objects.filter(edition=e, status='active', purpose='participants').order_by('pk'))
+    houses = quest_houses(e)
     valid(len(houses) == 8 and isinstance(reps, dict) and set(reps) <= {str(h.pk) for h in houses}, 'Select representatives from the eight official houses.')
     paid = set(str(pk) for pk in paid_participants(e).values_list('pk', flat=True))
     teams = []
@@ -249,7 +261,7 @@ def quest_teams(e, cls, reps):
 
 def quest_readiness(e, state):
     used = set()
-    for old in Event.objects.filter(edition=e, kind='quest'):
+    for old in Event.objects.filter(edition=e, kind='quest').filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
         used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
         for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
             used.update(r['question'] for r in histories)
@@ -269,6 +281,24 @@ def start_quest(e, state):
         raise ValidationError({'detail': str(exc)}) from exc
     active.update(class_id=cls.pk, class_label=cls.name, instant=state.get('instant', False))
     return active
+
+
+def class_quest_state(e, cls, open_play=False):
+    teams = automatic_quest_teams(quest_houses(e))
+    if open_play:
+        # Loaded drafts are usable for a private run while the official bank is being reviewed.
+        primary = [snapshot(q) for q in Question.objects.filter(edition=e, bank=cls.name)]
+        ties = [snapshot(q) for q in Question.objects.filter(edition=e, bank='tie:' + cls.name)]
+    else:
+        primary, ties = quest_readiness(e, {'class_label': cls.name})
+    try:
+        state = engine.quest_state(teams, primary, ties, 10, 5, 10, 30, 15, fixed_pairings=True)
+    except engine.RuleError as exc:
+        raise ValidationError({'detail': str(exc)}) from exc
+    state.update(class_id=cls.pk, class_label=cls.name, instant=True, staged_selection=True)
+    if open_play:
+        state.update(open_play=True, rehearsal=True)
+    return state
 
 
 def quran_setup(e, d):
@@ -311,7 +341,7 @@ class RosterView(CompetitionOfficial):
     def get(self, request):
         require_perm(request.user, 'host_event')
         e = edition(request)
-        houses = list(House.objects.filter(edition=e, status='active', purpose='participants').values('id', 'name', 'badge_colour'))
+        houses = [dict(id=h.pk, name=h.name, badge_colour=h.badge_colour, gender=h.gender) for h in quest_houses(e)]
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values('id', 'name'))
         paid = list(paid_participants(e).values('pk', 'full_name'))
         allocations = dict(HouseAllocation.objects.filter(edition=e, status='allocated').values_list('participant_id', 'house_id'))
@@ -320,7 +350,7 @@ class RosterView(CompetitionOfficial):
                         house=allocations.get(p['pk'])) for p in paid]
         judges = [dict(id=u.pk, name=u.get_full_name() or u.get_username()) for u in get_user_model().objects.filter(is_active=True, is_staff=True) if perm(u, 'judge_event')]
         quests = {}
-        for event in Event.objects.filter(edition=e, kind='quest'):
+        for event in Event.objects.filter(edition=e, kind='quest').filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
             state = event.state
             if 'class_id' not in state:
                 continue
@@ -341,7 +371,7 @@ class BankView(CompetitionOfficial):
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values_list('name', flat=True))
         requirements = {}
         for name in classes:
-            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).first()
+            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
             if event and event.state['phase'] != 'draft':
                 requirements[name] = dict(allocated=True, primary=len(event.state['bank']), required=len(event.state['bank']), ties=len(event.state['ties']))
             else:
@@ -450,11 +480,18 @@ class EventsView(CompetitionOfficial):
             valid(kind in ('quest', 'quran') and scheduled is None, 'Open play starts without a schedule.')
             if kind == 'quran':
                 require_perm(request.user, 'judge_event')
-            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user,
-                                            state__open_play=True).first()
-            if existing is not None:
-                return Response(valid_event_state(existing, 'host'))
-            state = make_open_play_state(kind, request.user.pk)
+            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user, state__open_play=True)
+            if kind == 'quest':
+                cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d['class_id'], 1, 2**63-1))
+                existing = existing.filter(state__class_id=cls.pk).first()
+                if existing is not None:
+                    return Response(valid_event_state(existing, 'host'))
+                state = class_quest_state(e, cls, open_play=True)
+            else:
+                existing = existing.filter(state__class_id__isnull=True).first()
+                if existing is not None:
+                    return Response(valid_event_state(existing, 'host'))
+                state = make_open_play_state(kind, request.user.pk)
         elif d.get('rehearsal') is True:
             from .rehearsal import make_state
             valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
@@ -465,7 +502,21 @@ class EventsView(CompetitionOfficial):
                 state['private_projection'] = True
         elif kind == 'quest':
             cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=d.get('class_id'))
-            valid(not Event.objects.filter(edition=e, kind='quest', state__class_id=cls.pk).exists(), 'This class already has a tournament.')
+            existing = Event.objects.select_for_update().filter(edition=e, kind='quest',
+                state__class_id=cls.pk).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
+            if d.get('automatic') is True:
+                if existing is not None and existing.state['phase'] != 'draft':
+                    return Response(valid_event_state(existing, 'host'))
+                state = class_quest_state(e, cls)
+                if existing is not None:
+                    existing.state = state
+                    persist(existing, 'start_tournament', request.user)
+                    return Response(valid_event_state(existing, 'host'))
+                event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled,
+                                             created_by=request.user, state=state)
+                Audit.objects.create(event=event, actor=request.user, action='start_tournament')
+                return Response(valid_event_state(event, 'host'), status=201)
+            valid(existing is None, 'This class already has a tournament.')
             teams = quest_teams(e, cls, d.get('reps'))
             config = dict(direct=number(d.get('direct', 10), 1, 100), steal=number(d.get('steal', 5), 1, 100),
                 questions=number(d.get('questions', 10), 10, 30), direct_seconds=number(d.get('direct_seconds', 30), 5, 120),
@@ -632,8 +683,13 @@ class EventView(CompetitionOfficial):
                 raise PermissionDenied('Only the host who opened this game can restart it.')
             if event.kind == 'quran':
                 require_perm(request.user, 'judge_event')
+            if event.kind == 'quest':
+                valid(s.get('class_id'), 'Open Quest from its class page to use the camp questions.')
+                cls = get_object_or_404(AcademicClass, pk=s['class_id'], edition=event.edition, active=True)
+                event.state = class_quest_state(event.edition, cls, open_play=True)
+            else:
+                event.state = make_open_play_state(event.kind, request.user.pk)
             Access.objects.filter(event=event, role='seat').delete()
-            event.state = make_open_play_state(event.kind, request.user.pk)
             persist(event, a, request.user)
             return self.get(request, pk)
         if event.kind == 'quest':
@@ -908,7 +964,10 @@ class PlayView(PublicCompetition):
             if a == 'select':
                 valid(d.get('version') == event.version, 'The board changed; refresh and select again.')
                 valid(access.seat == engine.active_seat(s), 'It is not your selection turn.')
-                transition(engine.quest_action, s, 'select', d, now)
+                if s.get('staged_selection'):
+                    transition(engine.quest_select, s, d.get('tile'), access.seat)
+                else:
+                    transition(engine.quest_action, s, 'select', d, now)
             elif a == 'answer':
                 valid(d.get('tile') == s['selected'] and d.get('match') == s['match'], 'That question is no longer active.')
                 if s.get('instant'):
