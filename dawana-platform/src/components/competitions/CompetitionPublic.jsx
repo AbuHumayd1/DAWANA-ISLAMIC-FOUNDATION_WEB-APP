@@ -28,7 +28,7 @@ export function CompetitionJoin() {
     } catch(e) { setError(e.message) } finally { setBusy(false) }
   }
   return <div className="cc-join"><form onSubmit={submit}>
-    <img src="/dawana-official-logo.png" alt="Dawana"/><span className="cc-kicker">DARUL ISLAM CAMP 2026</span><h1>DIC Live</h1><p>Join the audience game.</p>
+    <img src="/dawana-official-logo.png" alt="Dawana"/><span className="cc-kicker">DARUL ISLAM CAMP 2026</span><h1>DIC Kahoot</h1><p>Join the audience game.</p>
     <label>Game PIN<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={e=>setPin(e.target.value)}/></label>
     <label>Nickname<input maxLength={40} required value={name} onChange={e=>setName(e.target.value)} autoComplete="off"/></label>
     <button className="cc-primary" disabled={busy}>{busy?'Connecting…':'Join game'}</button>

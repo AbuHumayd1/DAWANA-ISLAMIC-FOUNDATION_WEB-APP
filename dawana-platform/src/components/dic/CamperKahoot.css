@@ -1,0 +1,7 @@
+.cp-kahoot { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; justify-content:space-between; margin-block:1rem; padding:1rem; border-inline-start:4px solid #b79b58 }
+.cp-kahoot strong { font-size:1.15rem }
+.cp-kahoot p { margin:.25rem 0; font-size:.9rem }
+.cp-kahoot form { display:flex; gap:.5rem; flex:1 1 16rem; min-width:0; max-width:24rem }
+.cp-kahoot input { flex:1; min-width:0; font-size:16px; border:1px solid #8a9f93; border-radius:.75rem; padding:.7rem; color:inherit; background:transparent }
+.cp-kahoot button { border:0; border-radius:.75rem; background:#12583e; color:white; padding:.75rem 1rem; font-weight:700 }
+.cp-kahoot button:disabled { opacity:.65 }

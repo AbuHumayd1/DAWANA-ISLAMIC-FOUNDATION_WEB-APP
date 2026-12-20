@@ -138,7 +138,12 @@ class CompetitionAccessTests(TestCase):
         made = self.client.post(path, {'kind':'quest','name':'Draft Quest','class_id':cls.pk,'draft':True,'reps':{}}, format='json')
         self.assertEqual(made.status_code, 201, made.data)
         self.assertEqual(made.data['phase'], 'draft')
-        self.assertEqual(made.data['readiness']['required'], 28)
+        self.assertEqual(made.data['readiness']['required'], 70)
+        roster = self.client.get(path.replace('/events/', '/roster/')).json()
+        summary = roster['quests'][str(cls.pk)]
+        self.assertEqual(summary['id'], str(made.data['id']))
+        self.assertEqual((summary['saved'], summary['questions']), (0, 10))
+        self.assertNotIn('teams', summary)
         official = f'/api/v1/dic/operations/competitions/events/{made.data["id"]}/?edition={self.edition.pk}'
         self.assertEqual(self.client.post(official, {'action':'issue','role':'display'}, format='json').status_code, 400)
         self.assertEqual(self.client.post(official, {'action':'start_tournament','version':0}, format='json').status_code, 400)
@@ -193,3 +198,136 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(result.data['criteria'],modified['criteria'])
         self.assertEqual(self.client.post(official,{'action':'call','entry':str(camper.pk),'version':1},format='json').status_code,200)
         self.assertEqual(self.client.post(official,{**modified,'version':2},format='json').status_code,400)
+
+    def test_source_counts_are_class_specific_and_require_approval(self):
+        self.event.delete()  # Synthetic bracket reserves IDs 0 through 76.
+        from dic.models import AcademicClass
+        from .models import Question
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/bank/?edition={self.edition.pk}'
+        names = ['Taleem', 'Tahdheeb Lower', 'Tahdheeb Upper', 'Dawah']
+        for i, name in enumerate(names):
+            AcademicClass.objects.create(edition=self.edition, name=name)
+            for j in range(i+3):
+                Question.objects.create(edition=self.edition, bank=name, prompt=f'Q{j}',
+                    options=['A','B','C','D'], correct=0, created_by=self.host,
+                    approved_by=self.host if j else None,
+                    reference='General' if j==1 else '[camp] Lesson 1')
+        counts = self.client.get(path).data['readiness']
+        for i, name in enumerate(names):
+            self.assertEqual(counts[name]['general'], 1)
+            self.assertEqual(counts[name]['camp'], i+1)
+
+    def make_kahoot(self, bank='live', **fields):
+        from .models import Question
+        Question.objects.create(edition=self.edition, bank=bank, prompt='Review', options=['a','b','c','d'],
+                                correct=1, reference='test', approved_by=self.host, created_by=self.host)
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}'
+        response = self.client.post(path, dict(kind='live', name='Quiz', questions=1, **fields), format='json')
+        self.assertEqual(response.status_code,201,response.data)
+        return response.json()
+
+    def test_class_session_is_scoped_to_its_bank(self):
+        from dic.models import AcademicClass
+        cls = AcademicClass.objects.create(edition=self.edition,name='Upper')
+        game = self.make_kahoot(bank='live:Upper', mode='classroom',class_id=cls.pk)
+        self.assertEqual(game['class_label'],'Upper')
+        self.assertEqual(game['mode'],'classroom')
+
+    def test_standalone_does_not_interrupt_quest(self):
+        game = self.make_kahoot(mode='standalone')
+        self.assertIsNone(game['parent'])
+        self.event.refresh_from_db()
+        self.assertFalse(self.event.state['paused'])
+        self.assertEqual(self.event.version,0)
+
+    def test_quest_intermission_preserves_question_and_scores(self):
+        from django.utils import timezone
+        self.client.force_login(self.host)
+        def post(event, action, status=200, **data):
+            event.refresh_from_db()
+            path=f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+            response=self.client.post(path,dict(action=action,version=event.version,**data),format='json')
+            self.assertEqual(response.status_code,status,response.data)
+            return response.json()
+        post(self.event,'select',tile=0)
+        post(self.event,'reveal_question')
+        post(self.event,'pause')
+        session=self.make_kahoot(mode='intermission',parent=str(self.event.pk))
+        post(self.event,'resume',400)
+        remaining=self.event.state['remaining']
+        game=Event.objects.get(pk=session['id'])
+        player=APIClient()
+        joined=player.post('/api/v1/dic/competitions/join/',dict(pin=game.pin,name='Guest'),format='json')
+        player.credentials(HTTP_AUTHORIZATION='Bearer '+joined.json()['token'])
+        url=f'/api/v1/dic/competitions/play/{game.pk}/'
+        post(game,'start')
+        self.assertEqual(player.post(url,dict(action='answer',index=0,option=1),format='json').status_code,200)
+        view=player.get(url).json()
+        self.assertTrue(view['submitted'])
+        self.assertNotIn('correct',view['question'])
+        game.refresh_from_db()
+        game.state['deadline']=timezone.now().timestamp()-1
+        game.save(update_fields=['state'])
+        self.assertGreater(post(game,'resolve')['leaderboard'][0]['score'],0)
+        self.assertEqual(post(game,'start')['phase'],'finished')
+        post(self.event,'resume')
+        self.event.refresh_from_db()
+        state=self.event.state
+        self.assertEqual(state['selected'],0)
+        self.assertEqual(state['scores'],[0,0])
+        self.assertAlmostEqual(state['deadline']-timezone.now().timestamp(),remaining,delta=2)
+
+    def test_quran_break_locks_until_kahoot_ends(self):
+        event=Event.objects.create(edition=self.edition,kind='quran',name='Recitation',created_by=self.host,
+            state=dict(phase='ready',entries=[],categories=[],criteria={},marks={},judges=2))
+        self.client.force_login(self.host)
+        def post(obj,action):
+            obj.refresh_from_db()
+            path=f'/api/v1/dic/operations/competitions/events/{obj.pk}/?edition={self.edition.pk}'
+            return self.client.post(path,dict(action=action,version=obj.version),format='json')
+        self.assertEqual(post(event,'pause').status_code,200)
+        game=self.make_kahoot(mode='intermission',parent=str(event.pk))
+        self.assertEqual(post(event,'resume').status_code,400)
+        self.assertEqual(post(Event.objects.get(pk=game['id']),'end').status_code,200)
+        self.assertFalse(post(event,'resume').json()['paused'])
+
+
+from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
+
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
+class KahootPortalTests(PortalFixtures, TestCase):
+    def test_classroom_membership_and_rejoin(self):
+        from dic.models import AcademicClass, AcademicAssignment
+        from .engine import live_state
+        from .test_engine import q
+        cls = AcademicClass.objects.create(edition=self.edition,name='Synthetic Upper')
+        state = live_state([q(1)],20)
+        state.update(mode='classroom',class_id=cls.pk,class_label=cls.name)
+        event=Event.objects.create(edition=self.edition,kind='live',name='Kahoot',
+            created_by=self.id_manager,pin='892342',state=state)
+        guest=APIClient()
+        pin=event.pin
+        self.assertEqual(guest.post('/api/v1/dic/competitions/join/',dict(pin=pin,name='Guest'),format='json').status_code,400)
+        path='/api/v1/dic/participant/kahoot/'
+        body=dict(pin=pin,item_id=self.item.pk)
+        self.assertIn(guest.post(path,body,format='json').status_code,(401,403))
+        client,_=self.login()
+        def join():
+            return client.post(path,body,content_type='application/json',HTTP_X_CSRFTOKEN=self.csrf(client))
+        self.assertEqual(join().status_code,403)
+        person=self.item.participant
+        AcademicAssignment.objects.update_or_create(participant=person,edition=self.edition,defaults={'academic_class':cls})
+        first=join().json()
+        second=join().json()
+        self.assertNotEqual(first['token'],second['token'])
+        event.refresh_from_db()
+        self.assertEqual(len(event.state['players']),1)
+        url=f'/api/v1/dic/competitions/play/{event.pk}/'
+        guest.credentials(HTTP_AUTHORIZATION='Bearer '+second['token'])
+        response=guest.get(url)
+        self.assertEqual(response.json()['me']['label'],'Camper 001')
+        self.assertNotIn(str(person.pk),str(response.json()))
+        self.assertNotIn(person.full_name,str(response.json()))
