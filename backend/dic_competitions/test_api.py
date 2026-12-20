@@ -74,13 +74,46 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(counts(), {'live': 1, 'live:Upper': 1})
         classroom = self.client.post(base+'events/'+query,
             dict(kind='live', format='classic', mode='classroom', class_id=class_.pk,
-                 name='Class quiz', questions=1), format='json')
+                 name='Class quiz', questions=1, counts_toward_leaderboard=True), format='json')
         self.assertEqual(classroom.status_code, 201, classroom.data)
-        self.assertEqual(counts(), {'live': 1})
+        self.assertEqual(counts(), {'live': 1, 'live:Upper': 1})
+        self.assertEqual(self.client.get(base+'roster/'+query).json()['ranked_kahoot_availability'], {'live': 1})
         blocked = self.client.post(base+'events/'+query,
             dict(kind='live', format='classic', name='Open quiz', questions=5), format='json')
         self.assertEqual(blocked.status_code, 400)
         self.assertIn('has 1 approved questions available', str(blocked.data))
+
+    def test_reset_unranked_kahoot_rotates_pin_and_keeps_projector(self):
+        from .engine import live_state
+        from .test_engine import q
+        self.client.force_login(self.host)
+        state = live_state([q(i) for i in range(15)], 10)
+        state.update(format='sprint', mode='standalone', phase='finished',
+                     players={'sample': dict(label='Old player', score=1200)}, history=[{}])
+        game = Event.objects.create(edition=self.edition, kind='live', name='Opening ceremony',
+                                    created_by=self.host, pin='321321', state=state)
+        player_token, _ = issue(game, 'player', label='Old player')
+        projector_token, _ = issue(game, 'display')
+        official = f'/api/v1/dic/operations/competitions/events/{game.pk}/?edition={self.edition.pk}'
+        old_pin = game.pin
+        result = self.client.post(official, {'action':'reset','version':game.version}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        game.refresh_from_db()
+        self.assertNotEqual(game.pin, old_pin)
+        self.assertEqual(result.json()['players'], 0)
+        self.assertEqual(result.json()['phase'], 'lobby')
+        self.assertEqual(result.json()['count'], 15)
+        self.assertEqual(game.state['history'], [])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION='Bearer '+player_token).status_code, 404)
+        self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION='Bearer '+projector_token).json()['pin'], game.pin)
+        old_action = self.client.post(official, dict(action='start',version=0,phase='lobby',index=-1), format='json')
+        self.assertEqual(old_action.status_code, 400)
+        game.state['counts_toward_leaderboard'] = True
+        game.save(update_fields=['state'])
+        blocked = self.client.post(official, {'action':'reset','version':game.version}, format='json')
+        self.assertEqual(blocked.status_code, 400)
+        self.assertEqual(Audit.objects.filter(event=game, action='reset').count(), 1)
 
     def test_non_official_cannot_access_question_bank(self):
         staff = get_user_model().objects.create_user('ordinary-staff', password='test-only-password', is_staff=True)
