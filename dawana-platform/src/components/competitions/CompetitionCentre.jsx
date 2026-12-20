@@ -263,7 +263,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         {game.format&&phase==='reveal'&&game.index+1<game.count&&click('leaderboard','Show leaderboard')}
         {phase==='finale'&&nextPlace>0&&click('reveal_place',['Reveal champion','Reveal second place','Reveal third place'][nextPlace-1])}
         {!game.counts_toward_leaderboard&&!game.rehearsal&&<Btn disabled={busy||(phase==='lobby'&&!game.players)} onClick={()=>{
-          if (window.confirm('Start a fresh lobby? This clears this game’s scores and gives everyone a new PIN.')) action('reset')
+          if (window.confirm('Start a fresh lobby? This clears the scores, draws questions and gives everyone a new PIN.')) action('reset')
         }}>{phase==='finished'?'Play again':'Reset game'}</Btn>}
         {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{phase==='lobby'?(game.players?game.players+' joined':'Waiting for players to join with the PIN.'):((game.answered||0)+' / '+game.players+' answers saved')}{game.counts_toward_leaderboard ? ' · Ranked' : ''}</p></div>}
       {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
@@ -356,7 +356,7 @@ export default function CompetitionCentre({user}){
     {tab==='bank'?<BankStudio user={user} run={run}/>:!id&&['schedule','results','rehearsal'].includes(tab)?<section className="cc-card">
       <h2>{({schedule:'Competition schedule',results:'Published results',rehearsal:'Run a rehearsal'})[tab]}</h2>
       {tab==='rehearsal'&&<div className="cc-actions">
-        {[['live','Classic Kahoot','classic'],['live','Sprint Kahoot','sprint'],['quest','DIC Quest'],['quran','Qur’an Competition']].map(([kind,label,format])=>
+        {[['quest','DIC Quest'],['quran','Qur’an Competition']].map(([kind,label,format])=>
           <Btn key={label} disabled={busy} onClick={()=>run(async()=>{
             const next=await postOfficial('/events/',{kind,format,rehearsal:true,name:label+' rehearsal'})
             setId(next.id)
@@ -370,7 +370,7 @@ export default function CompetitionCentre({user}){
           <span>{event.scheduled_at?new Date(event.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):event.phase}</span>
           <Btn onClick={()=>{setTab(event.kind);setId(event.id)}}>{event.phase==='finished'?'View results':'Open session'}</Btn></div>)}
     </section>:<>
-      <div className="cc-workspace-head"><div><h2>{({quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition'})[tab]}</h2><p>{({quest:'70% general knowledge · 30% camp materials.',live:'Play anytime, during class or between competition rounds.',quran:'Individual recitation, private judging and publication.'})[tab]}</p></div>{host&&!id&&['live','quran'].includes(tab)&&!(tab==='quran'&&events.some(e=>!e.rehearsal&&e.guided&&e.phase!=='finished'))&&<Btn primary onClick={()=>{setId('');setCreating(!creating)}}>{creating?'Cancel creation':tab==='quran'?'Set up registration':'+ Create competition'}</Btn>}{id&&<Btn onClick={()=>change(tab)}>Back to competitions</Btn>}</div>
+      <div className="cc-workspace-head"><div><h2>{({quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition'})[tab]}</h2><p>{({quest:'70% general knowledge · 30% camp materials.',live:'Start a game anytime. Choose whether it counts toward camper points.',quran:'Individual recitation, private judging and publication.'})[tab]}</p></div>{host&&!id&&['live','quran'].includes(tab)&&!(tab==='quran'&&events.some(e=>!e.rehearsal&&e.guided&&e.phase!=='finished'))&&<Btn primary onClick={()=>{setId('');setCreating(!creating)}}>{creating?'Cancel creation':tab==='quran'?'Set up registration':'+ Create competition'}</Btn>}{id&&<Btn onClick={()=>change(tab)}>Back to competitions</Btn>}</div>
       {!id&&tab==='quest'&&host&&<>
         {canBank&&<Btn onClick={()=>change('bank')}>Upload or review questions</Btn>}
         {!roster?<p>Loading classes…</p>:!roster.classes.length?<p>No active camp classes found.</p>:
