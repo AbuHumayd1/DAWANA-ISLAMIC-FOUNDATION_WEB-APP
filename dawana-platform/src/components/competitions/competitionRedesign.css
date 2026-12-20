@@ -112,3 +112,22 @@
   .cc-centre .cc-tabs { gap:.18rem }
   .cc-centre .cc-tabs button { padding:.42rem .2rem; font-size:.86rem }
 }
+
+.cc-centre .cc-mode-set label {
+  min-width:8rem;
+  justify-content:center;
+  min-height:44px;
+}
+.cc-centre .cc-command-card .cc-actions > p {
+  flex-basis:100%;
+  margin:.25rem 0 0;
+  line-height:1.45;
+}
+.cc-centre .cc-bank-availability > p { margin:.35rem 0 }
+@media(max-width:480px) {
+  .cc-centre .cc-mode-set label { min-width:0; width:calc(50% - .3rem); margin-inline-end:0 }
+  .cc-centre .cc-mode-set label + label { margin-inline-start:.6rem }
+  .cc-centre .cc-mode-set legend { font-family:var(--dic-head); font-size:1.05rem }
+}
+.cc-centre .cc-kahoot-invite { margin-top:.65rem }
+.cc-centre .cc-kahoot-invite a { font-weight:700; text-underline-offset:.2em }
