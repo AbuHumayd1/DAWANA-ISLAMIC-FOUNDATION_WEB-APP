@@ -1,4 +1,4 @@
-import { OpenRegistration, RecitationDesk } from './Recitation'
+import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useState } from 'react'
 import CompetitionStage, { Options } from './CompetitionStage'
 import { eventPath, gameLink, getOfficial, joinLink, postOfficial } from './competitionApi'
@@ -115,6 +115,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame 
   const [parent,setParent]=useState(initialParent||'')
   const [mode,setMode]=useState(initialParent?'intermission':'standalone')
   const [classId,setClassId]=useState('')
+  const [ranked,setRanked] = useState(false)
   const [format,setFormat]=useState('classic')
   function chooseFormat(choice) {
     setFormat(choice)
@@ -139,7 +140,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame 
   const submit=e=>{
     e.preventDefault()
     let data={kind,name,scheduled_at:date?date+':00+01:00':null}
-    if(kind==='live')data={...data,format,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
+    if(kind==='live')data={...data,format,counts_toward_leaderboard:ranked,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
     if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.map(c=>[c.name.trim(),number(c.marks)])),portions:Object.fromEntries(cats.map(c=>[c.name.trim(),c.portion])),judge_ids:judgeIds,judges:number(judges),entries}
     create(data)
   }
@@ -152,6 +153,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame 
           <label><input type="radio" name="game-format" checked={format==='classic'} onChange={()=>chooseFormat('classic')}/> Classic</label>
           <label><input type="radio" name="game-format" checked={format==='sprint'} onChange={()=>chooseFormat('sprint')}/> Sprint</label>
         </fieldset>
+        <label className="cc-summary"><input type="checkbox" checked={ranked} onChange={event=>setRanked(event.target.checked)}/> Counts toward camper leaderboard (up to 10 points)</label>
         <Field label="Session type"><select value={mode} onChange={e=>setMode(e.target.value)}>
           <option value="standalone">Standalone · open to everyone</option>
           <option value="classroom">Classroom · one camp class</option>
@@ -191,18 +193,6 @@ function QuestDraft({game,roster,action}){
   return <div className="cc-columns"><Card title={game.class_label+" · House representatives"}><Fields>{game.teams.map(t=><Field key={t.id} label={t.name}><select value={reps[t.id]} onChange={e=>setReps(r=>({...r,[t.id]:e.target.value}))}><option value="">Not selected</option>{roster?.campers.filter(c=>c.house===t.id&&roster.classes.find(x=>x.id===c.academic_class)?.name===game.class_label).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>)}</Fields><div className="cc-actions"><Btn primary disabled={!changed} onClick={()=>action('save_reps',{reps})}>Save representatives</Btn></div></Card><Card title="Tournament readiness"><p>{saved}/8 representatives saved</p><p>{game.readiness.general}/{game.readiness.required*7/10} general · {game.readiness.camp}/{game.readiness.required*3/10} camp materials</p><p>{game.readiness.ties}/{game.readiness.matches||7} approved tie-breakers</p><p>{game.config.questions} questions per match · {game.config.direct} direct points · {game.config.steal} steal points</p><Btn primary disabled={!ready||changed} onClick={()=>{if(window.confirm('Start this tournament and lock the question allocation?'))action('start_tournament')}}>Confirm and start tournament</Btn></Card></div>
 }
 
-function MarkForm({game,action}) {
-  const entry=game.entries?.find(e=>e.id===game.current_id)
-  const [marks,setMarks]=useState({})
-  useEffect(()=>setMarks({}),[entry?.id])
-  if((game.guided&&(!game.ready_to_mark||game.paused))||!entry||game.phase!=='reciting'||!game.can_judge)return null
-  const existing=game.my_marks?.[entry.id]
-  return <Card title="Private judging"><h3>{entry.name}</h3>{game.guided?<p>Check stops and starts, iẓhār, idghām, iqlāb, ikhfā’, articulation and qalqalah. Memorisation is calculated separately.</p>:<p>{entry.prompt}</p>}
-    {existing?<p>✓ Your marks are saved.</p>:<form onSubmit={e=>{e.preventDefault();action('judge',{entry:entry.id,marks})}}>
-      {Object.entries(game.criteria).map(([k,v])=><Field key={k} label={k+' / '+v}><input required type="number" min={0} max={v} value={marks[k]??''} onChange={e=>setMarks(m=>({...m,[k]:number(e.target.value)}))}/></Field>)}
-      <Btn type="submit" primary>Submit private marks</Btn>
-    </form>}</Card>
-}
 function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjector,projectorOnline,busy}){
   const [audio,setAudio]=useState('')
   const [correction,setCorrection]=useState({seat:0,score:0,reason:''})
@@ -212,19 +202,28 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
   const phase=game.phase
   const click=(a,label,disabled=false)=> <Btn onClick={()=>action(a)} disabled={disabled||busy} primary={['reveal_question','resolve','next','start_match','start','publish'].includes(a)}>{label}</Btn>
   const ended=game.deadline!=null && game.server_time>=game.deadline
+  const judgeDeskUrl = '/dic/competition/judges/'+game.id
   const nextPlace = game.podium_size - (game.podium?.length || 0)
   return <div className="cc-control-grid">
-    <Card title="Broadcast & access">
+    <Card title="Session access" className="cc-session-access">
       <div className="cc-actions"><Btn primary onClick={launchProjector}>Launch projector</Btn>
       <span className="cc-projector-status" role="status">{projectorOnline ? 'Projector connected' : 'Projector disconnected'}</span>
-      {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}</div>
-      {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
+      {game.kind==='quran'&&<>
+        <a className="cc-button" href={judgeDeskUrl} target="_blank" rel="noreferrer">Open Judges’ Desk</a>
+        <Btn onClick={()=>run(()=>navigator.clipboard.writeText(new URL(judgeDeskUrl,window.location.origin).href))}>Copy judge link</Btn>
+      </>}
+      </div>
       {game.kind==='live'&&game.mode==='classroom'&&<p>Camper Portal · My Day · PIN {game.pin}</p>}
       {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Audience join link · PIN {game.pin}</a>}
+      <details><summary>More options</summary><div className="cc-actions">
+      {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}
+      {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
+      </div></details>
     </Card>
     <Card title="Games master" className="cc-command-card">
       {game.kind==='quest'&&<>
+        <p><strong>{game.scores?.join(' – ')}</strong> · {game.teams?.[game.active]?.name} to {phase==='steal'?'steal':'play'}</p>
         <p>{game.teams.map(t=>roster?.campers.find(c=>c.id===t.representative)?.name||t.name).join(' vs ')}</p>
         <div className="cc-actions">{phase!=='finished'&&(game.paused?click('resume','Resume main match'):click('pause','Pause main match'))}
           {game.paused&&!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}
@@ -234,11 +233,11 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
           {!game.paused&&['question','steal'].includes(phase)&&<>{click('resolve','Close expired opportunity',!ended)}<Options game={game} select={i=>action('submit',{option:i})} disabled={busy} selected={null}/></>}
           {!game.paused&&phase==='reveal'&&(!game.instant||game.used.length===game.tiles)&&click('next',game.instant?'Complete round':'Continue')}
           {!game.paused&&phase==='between'&&click('start_match','Start next match')}
-          {phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}
+
         </div>
         {game.answer!=null&&<p>Selected answer: {'ABCD'[game.answer]}</p>}
         {game.question&&<p className="cc-private-key">Private answer key: {'ABCD'[game.question.correct]} · {game.question.options[game.question.correct]}</p>}
-        <details><summary>Audited score correction</summary><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
+        <details><summary>More match options</summary>{phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}<h3>Audited score correction</h3><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
           <Field label="Corrected score"><input type="number" min={0} value={correction.score} onChange={e=>setCorrection(x=>({...x,score:number(e.target.value)}))}/></Field></Fields>
           <Field label="Reason"><input value={correction.reason} onChange={e=>setCorrection(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!correction.reason} onClick={()=>action('correct',correction)}>Record correction</Btn></details>
       </>}
@@ -246,7 +245,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         {phase==='question'&&game.format!=='sprint'&&(game.paused?click('resume','Resume timer'):<>{click('pause','Pause timer',ended)}{click('resolve','Reveal results',!ended)}</>)}
         {game.format&&phase==='reveal'&&game.index+1<game.count&&click('leaderboard','Show leaderboard')}
         {phase==='finale'&&nextPlace>0&&click('reveal_place',['Reveal champion','Reveal second place','Reveal third place'][nextPlace-1])}
-        {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{game.answered||0} / {game.players} answers saved</p></div>}
+        {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{game.answered||0} / {game.players} answers saved{game.counts_toward_leaderboard ? " · Ranked" : ""}</p></div>}
       {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
       {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=ids??game.judge_ids??[];return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||assigned.length<game.judges} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn></details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
         {phase!=='finished'&&<details><summary>Audited judging correction</summary>{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><p key={entry+judge}>{game.entries.find(e=>e.id===entry)?.name} · Judge {judge} <Btn onClick={()=>setJudgeEdit({entry,judge,marks:values,reason:''})}>Correct</Btn></p>))}
@@ -359,7 +358,7 @@ export default function CompetitionCentre({user}){
       {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>setId(e.id)}>{e.phase==='finished'?'View results':['lobby','ready'].includes(e.phase)?'Open session':'Resume session'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title="No competitions yet"><p>{host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
       {id&&game?.kind==='live'&&game.phase==='finished'&&game.parent&&<Btn primary onClick={()=>{change(events.find(e=>e.id===game.parent)?.kind||'quest');setId(game.parent)}}>Return to paused competition</Btn>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
-      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<QuestDraft key={game.id} game={game} roster={roster} action={action}/>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace':''}>{host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind!=='quran'&&<CompetitionStage game={game} role="host"/>}</div><MarkForm game={game} action={action}/></>:id?<p>Loading competition…</p>:host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);setId(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setCreating(false);setId(next.id)})}/>:null}
+      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<QuestDraft key={game.id} game={game} roster={roster} action={action}/>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace':''}>{host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind!=='quran'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?<p>Loading competition…</p>:host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);setId(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setCreating(false);setId(next.id)})}/>:null}
     </>}
   </div>
 }
