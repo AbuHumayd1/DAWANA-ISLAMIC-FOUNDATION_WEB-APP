@@ -1,0 +1,8 @@
+.cp-quran{margin:1rem 0;padding:1rem;border-inline-start:4px solid #b79b58}
+.cp-quran button{font:inherit;color:inherit;background:transparent;border:1px solid #81988d;border-radius:.7rem;min-height:44px;cursor:pointer}
+.cp-quran .cp-q-toggle{display:flex;align-items:center;width:100%;font-weight:750;text-align:left;justify-content:space-between;gap:.5rem;border:0}
+.cp-q-toggle span,.cp-q-buttons button:first-child:not(:only-child),.cp-q-buttons button:only-child,.cp-juz button[aria-pressed=true]{background:#11563e;color:white;padding:.65rem;border-radius:.7rem}
+.cp-juz{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:.4rem;max-width:34rem}
+.cp-quran button:disabled{opacity:.45;cursor:default}
+.cp-q-buttons{display:flex;flex-wrap:wrap;gap:.5rem}
+.cp-q-buttons button{padding:.65rem}

@@ -1,6 +1,7 @@
 """Pure server-side transitions. A caller must lock the Event row before mutation."""
 from copy import deepcopy
 import secrets
+import re
 
 
 class RuleError(ValueError):
@@ -54,15 +55,45 @@ def balanced_deck(bank, rng):
     return result
 
 
-def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds):
+def lesson_day(reference):
+    if not reference.strip().lower().startswith('[camp] '):
+        return 0
+    match = re.search(r'\bday\s+0?([1-7])\b', reference, re.I)
+    return int(match[1]) if match else 0
+
+
+def match_count(config):
+    return 11 if config.get('preliminaries') else 7
+
+
+def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False):
+    rounds = match_count(dict(preliminaries=preliminaries))
     require(len(teams) == 8, 'Exactly eight houses are required.')
     rng = secrets.SystemRandom()
     teams = list(teams)
     rng.shuffle(teams)
-    require(len(bank) >= 7 * questions and len(ties) >= 7, 'Approve enough distinct questions for seven matches and at least seven tie-breakers.')
-    bank = balanced_deck(bank, rng)
+    require(len(bank) >= rounds * questions and len(ties) >= rounds, f'Approve enough distinct questions for {rounds} matches and at least {rounds} tie-breakers.')
+    require(questions in (10, 20, 30), 'Choose 10, 20 or 30 questions for an exact 70/30 split.')
+    camp_size = questions * 3 // 10
+    general_size = questions - camp_size
+    camp = balanced_deck([q for q in bank if q.get('camp')], rng)
+    general = balanced_deck([q for q in bank if not q.get('camp')], rng)
+    require(len(camp) >= rounds * camp_size and len(general) >= rounds * general_size,
+            f'Approve {rounds * general_size} general and {rounds * camp_size} camp material questions for this class.')
+    # Preserve the randomised subject mix within each lesson. Sample the
+    # whole course for shorter brackets, including its closing lessons.
+    if all(item.get('lesson_day') for item in camp):
+        camp.sort(key=lambda item: item['lesson_day'])
+        needed = rounds * camp_size
+        camp = [camp[i * (len(camp)-1) // (needed-1)] for i in range(needed)]
+    bank = []
+    for match in range(rounds):
+        board = (general[match*general_size:(match+1)*general_size]
+                 + camp[match*camp_size:(match+1)*camp_size])
+        rng.shuffle(board)
+        bank.extend(board)
     rng.shuffle(ties)
-    return dict(phase='board', teams=teams, matches=[], match=0, pairs=[teams[i:i+2] for i in range(0, 8, 2)],
+    return dict(phase='board', preliminaries=preliminaries, teams=teams, matches=[], match=0, pairs=[teams[i:i+2] for i in range(0, 8, 2)],
                 active=0, scores=[0, 0], used=[], selected=None, answer=None, question=None,
                 bank=bank, ties=ties, board=bank[:questions], round_size=questions, direct=direct, steal=steal,
                 direct_seconds=direct_seconds, steal_seconds=steal_seconds, deadline=None, paused=False, history=[], match_history=[])
@@ -139,14 +170,20 @@ def quest_action(state, action, data, now):
             state['matches'].append(dict(teams=state['pairs'][state['match']], scores=list(state['scores']), winner=winner))
             state['match_history'].append(deepcopy(state['history']))
             n = len(state['matches'])
-            if n == 7:
+            offset = 4 if state.get('preliminaries') else 0
+            if n == offset + 7:
                 state.update(phase='finished', winner=winner)
             else:
-                if n == 4:
-                    w = [m['winner'] for m in state['matches']]
+                if offset and n == 4:
+                    # Cross-pair opposite halves so a rematch can only occur in the final.
+                    wins = [m['winner'] for m in state['matches']]
+                    losses = [next(t for t in m['teams'] if t != m['winner']) for m in state['matches']]
+                    state['pairs'].extend([[wins[i], losses[(i+2)%4]] for i in range(4)])
+                if n == offset + 4:
+                    w = [m['winner'] for m in state['matches'][offset:]]
                     state['pairs'].extend([w[:2], w[2:4]])
-                if n == 6:
-                    state['pairs'].append([m['winner'] for m in state['matches'][4:6]])
+                if n == offset + 6:
+                    state['pairs'].append([m['winner'] for m in state['matches'][offset+4:offset+6]])
                 state.update(match=n, phase='between', scores=[0, 0], used=[], active=0, history=[],
                              board=state['bank'][n * state['round_size']:(n+1)*state['round_size']])
     elif action == 'start_match':
@@ -165,7 +202,7 @@ def live_state(bank, seconds, accuracy_points=500, speed_points=500):
 def live_answer(state, player, option, now):
     integer(option, 0, 3)
     require(player in state['players'], 'Join the game first.')
-    require(state['phase'] == 'question' and now <= state['deadline'] and not state['paused'], 'Answers are closed.')
+    require(state['phase'] == 'question' and not state['paused'] and now <= state['deadline'], 'Answers are closed.')
     if player in state['answers']:
         require(state['answers'][player]['option'] == option, 'Your answer is already locked.')
         return
@@ -176,6 +213,19 @@ def live_answer(state, player, option, now):
 
 
 def live_action(state, action, now):
+    if action == 'end':
+        require(state['phase'] in ('lobby', 'reveal'), 'Resolve the active question first.')
+        state.update(phase='finished', deadline=None, paused=False, question=None)
+        return
+    if action in ('pause', 'resume'):
+        require(state['phase'] == 'question', 'Pause during an active question.')
+        if action == 'pause':
+            require(not state['paused'] and now < state['deadline'], 'Timer already stopped.')
+            pause(state, now)
+        else:
+            resume(state, now)
+        return
+    require(not state['paused'], 'Resume the timer first.')
     if action == 'start':
         require(state['phase'] in ('lobby', 'reveal'), 'Finish this question first.')
         state['index'] += 1
@@ -204,7 +254,12 @@ def quran_results(state):
         marks = state['marks'].get(entry['id'], {})
         if len(marks) >= state['judges']:
             scores = [sum(mark.values()) for mark in marks.values()]
-            rows.append(dict(id=entry['id'], name=entry['name'], category=entry['category'], score=round(sum(scores)/len(scores), 2)))
+            total = sum(scores)/len(scores)
+            if state.get('guided'):
+                from .recitation import memory_units
+                count = len(state['decks'][entry['id']])
+                total = (memory_units(state,entry['id'])*len(scores)+sum(scores)*count)/(count*len(scores))
+            rows.append(dict(id=entry['id'], name=entry['name'], category=entry['category'], score=round(total, 2)))
     rows.sort(key=lambda r: (r['category'], -r['score'], r['name']))
     category = None
     position = rank = 0
@@ -225,7 +280,7 @@ def projection(state, kind, role, now, access=None):
     result = dict(phase=state['phase'], paused=state.get('paused', False), deadline=state.get('deadline'),
                   server_time=now, remaining=state.get('remaining'))
     if kind == 'quest':
-        result.update(teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
+        result.update(preliminaries=state.get('preliminaries', False), teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
                       active=active_seat(state), tiles=len(state['board']), used=state['used'], selected=state['selected'],
                       tie_breaker=len(state['board']) > state['round_size'] and len(state['used']) >= state['round_size'],
                       matches=state['matches'], winner=state.get('winner'), submitted=state['phase'] in ('answer', 'steal_answer'))

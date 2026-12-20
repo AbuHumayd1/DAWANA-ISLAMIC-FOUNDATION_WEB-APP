@@ -1,3 +1,4 @@
+import { Passage } from './Recitation'
 import { useEffect, useRef, useState } from 'react'
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 import { joinLink } from './competitionApi'
@@ -19,7 +20,7 @@ export function QR({ value }) {
       if (matrix.get(x,y)) ctx.fillRect(x,y,1,1)
     }
   }, [value])
-  return <canvas ref={canvas} className="cc-qr" aria-label="Scan to join DIC Live" />
+  return <canvas ref={canvas} className="cc-qr" aria-label="Scan to join DIC Kahoot" />
 }
 
 export function Clock({ game }) {
@@ -59,7 +60,7 @@ export function Options({ game, select, disabled, selected }) {
 
 function Results({ rows, quran=false }) {
   return <div className="cc-results">
-    {rows?.map((row,i) => <div key={row.id || row.label} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}</strong>{quran && <small>{row.category}</small>}<span>{row.score}</span></div>)}
+    {rows?.map((row,i) => <div key={row.id || row.label || row.category+'-'+i} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}</strong>{quran && <small>{row.category}</small>}<span>{row.score}</span></div>)}
     {!rows?.length && <p>No scores yet.</p>}
   </div>
 }
@@ -76,6 +77,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
       (player && game.phase === 'question' && !game.submitted))
   const canSelect = connected && seat && game.phase === 'board' && game.active===game.seat && !game.paused
   const question = game.question
+  const knockout = game.match - (game.preliminaries ? 4 : 0)
   const status = game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'STEAL LOCKED',answer:'ANSWER LOCKED',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
   const selectAnswer = option => {
     setSelected(option)
@@ -83,14 +85,14 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
   }
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
-      <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC LIVE':'QUR’AN COMPETITION'}</b></div></div>
+      <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC KAHOOT':'QUR’AN COMPETITION'}</b></div></div>
       <span className="cc-arena-event">{game.class_label || game.name}</span>
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
     </header>
     {game.kind==='quest' && <div className="cc-scoreboard">
       <HouseScore side="a" team={game.teams?.[0]} score={game.scores?.[0]} active={!game.paused && game.active===0}/>
-      <span className="cc-versus"><span>VS</span><small>{game.match<4?'QUARTERFINAL':game.match<6?'SEMIFINAL':'FINAL'} {game.match<4 ? game.match+1 : game.match<6 ? game.match-3 : ''}</small></span>
+      <span className="cc-versus"><span>VS</span><small>{knockout<0?'PRELIMINARY '+(game.match+1):knockout<4?'QUARTERFINAL '+(knockout+1):knockout<6?'SEMIFINAL '+(knockout-3):'FINAL'}</small></span>
       <HouseScore side="b" team={game.teams?.[1]} score={game.scores?.[1]} active={!game.paused && game.active===1}/>
     </div>}
     <main className="cc-stage-main">
@@ -103,7 +105,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
       </div>}
       {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><h1>Next match</h1><p>Get ready for the next two houses.</p></div>}
       {game.kind==='quest' && game.phase==='finished' && <div className="cc-hero cc-winner"><span>✦</span><p>CLASS CHAMPION</p><h1>{game.winner?.name}</h1></div>}
-      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : 'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} connected</p></div>{game.pin && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
+      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} connected</p></div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
       {question && <div className="cc-question" key={key+'-'+game.phase}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
@@ -112,9 +114,9 @@ export default function CompetitionStage({ game, role, onAction, connected=true 
         {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
       </div>}
       {game.kind==='live' && game.leaderboard && <><h2>{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
-      {game.kind==='quran' && (game.phase==='finished' ? <Results rows={game.results} quran/> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
+      {game.kind==='quran' && (game.guided&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p>{game.closed&&game.errors?.length>0&&<p lang="ar" dir="rtl" className="qr-summary">{[...new Set(game.errors)].map(i=>game.passage.lines.flat()[i]).join(' • ')}</p>}<div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage?<Passage game={game}/>:game.phase==='finished' ? <Results rows={game.results} quran/> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
       {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}
     </main>
-    <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? 'Audience player' : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
+    <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? game.me?.label+' · '+game.me?.score+' pts' : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
   </section>
 }

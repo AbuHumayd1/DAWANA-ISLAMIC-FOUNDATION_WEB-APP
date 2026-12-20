@@ -10,7 +10,7 @@ def q(i):
 
 def tournament():
     teams = [dict(id=i, name=f'House {i}', colour='', representative='private') for i in range(8)]
-    return quest_state(teams, [q(i) for i in range(14)], [q(i) for i in range(14, 21)], 10, 5, 2, 30, 15)
+    return quest_state(teams, [dict(q(i), camp=i<21) for i in range(70)], [q(i) for i in range(70, 77)], 10, 5, 10, 30, 15)
 
 
 class CompetitionRulesTests(unittest.TestCase):
@@ -55,20 +55,62 @@ class CompetitionRulesTests(unittest.TestCase):
         with self.assertRaises(RuleError):
             quest_submit(s, 1, 1, 110)
 
+    def test_lesson_order_for_both_brackets(self):
+        from .engine import lesson_day
+        self.assertEqual(lesson_day('[camp] Textbook Day 07 p. 22'), 7)
+        self.assertEqual(lesson_day('Report Day 2'), 0)
+        self.assertEqual(lesson_day('[camp] Day 14'), 0)
+        for prelim in (False, True):
+            pool = [dict(q(i), camp=i<33, lesson_day=1+i//5) for i in range(110)]
+            state = quest_state(list(range(8)), pool, list(range(11)), 10, 5, 10, 30, 15, prelim)
+            days = [sorted(q['lesson_day'] for q in state['bank'][i:i+10] if q['camp'])
+                    for i in range(0, len(state['bank']), 10)]
+            self.assertTrue(all(len(group)==3 for group in days))
+            self.assertTrue(all(a[-1]<=b[0] for a,b in zip(days,days[1:])))
+            self.assertEqual((days[0][0],days[-1][-1]), (1,7))
+
+    def test_source_balance_and_shortages(self):
+        for size in (10, 20, 30):
+            for count in (size*21//10-1, size*21//10, size*21//10+1):
+                pool = [dict(q(i), camp=i<count) for i in range(7*size)]
+                args = (list(range(8)), pool, list(range(7)), 10, 5, size, 30, 15)
+                if count != size*21//10:
+                    with self.assertRaises(RuleError):
+                        quest_state(*args)
+                    continue
+                bank = quest_state(*args)['bank']
+                self.assertEqual(len({item['id'] for item in bank}), 7*size)
+                for start in range(0, len(bank), size):
+                    self.assertEqual(sum(item['camp'] for item in bank[start:start+size]), size*3//10)
+
     def test_tournament_bracket_and_tiebreak(self):
-        s = tournament()
-        for match in range(7):
+        self.play_bracket(tournament(), 7)
+
+    def test_preliminaries_seed_every_house_once_and_keep_the_mix(self):
+        bank = [dict(q(i), camp=i<33) for i in range(110)]
+        s = quest_state([dict(id=i) for i in range(8)], bank, [q(i) for i in range(110,121)],
+                        10, 5, 10, 30, 15, preliminaries=True)
+        self.play_bracket(s, 11)
+        self.assertEqual(sorted(t['id'] for pair in s['pairs'][4:8] for t in pair), list(range(8)))
+        for i, pair in enumerate(s['pairs'][4:8]):
+            self.assertEqual(pair[0], s['matches'][i]['winner'])
+            self.assertNotIn(pair[1], s['pairs'][i])
+        self.assertEqual(len({r['question'] for h in s['match_history'] for r in h}),121)
+
+    def play_bracket(self, s, count):
+        for match in range(count):
             if match:
                 quest_action(s, 'start_match', {}, 100)
-            for tile in range(2):
+            self.assertEqual(sum(q['camp'] for q in s['board']), 3)
+            for tile in range(10):
                 quest_select(s, tile, s['active'])
                 quest_action(s, 'reveal_question', {}, 100)
                 quest_submit(s, 1, s['active'], 110)
                 quest_action(s, 'resolve', {}, 110)
                 quest_action(s, 'next', {}, 110)
             self.assertEqual(s['phase'], 'board')
-            self.assertEqual(len(s['board']), 3)
-            quest_select(s, 2, s['active'])
+            self.assertEqual(len(s['board']), 11)
+            quest_select(s, 10, s['active'])
             quest_action(s, 'reveal_question', {}, 100)
             quest_submit(s, 1, s['active'], 110)
             quest_action(s, 'resolve', {}, 110)
@@ -105,3 +147,20 @@ class CompetitionRulesTests(unittest.TestCase):
         self.assertNotIn('entries', out)
         s['marks']['1']['2'] = {'memory':80}
         self.assertEqual(quran_results(s)[0]['score'], 85)
+
+    def test_kahoot_pause_preserves_timer_and_blocks_answers(self):
+        s = live_state([q(1)], 20)
+        s['players']['1'] = dict(label='Player', score=0)
+        live_action(s,'start',100)
+        live_action(s,'pause',105)
+        with self.assertRaises(RuleError):
+            live_answer(s,'1',1,110)
+        with self.assertRaises(RuleError):
+            live_action(s,'resolve',140)
+        live_action(s,'resume',160)
+        self.assertEqual(s['deadline'],175)
+        live_answer(s,'1',1,160)
+        live_action(s,'resolve',175)
+        self.assertEqual(s['players']['1']['score'],875)
+        live_action(s,'end',176)
+        self.assertEqual(s['phase'],'finished')
