@@ -13,8 +13,7 @@
 
 ## Rehearse with the committee and campers
 
-Open **Rehearsal** in Competition Centre and choose Classic Kahoot, Sprint
-Kahoot, DIC Quest or Qur’an Competition. The system saves these as separately
+Open **Rehearsal** in Competition Centre for DIC Quest or the Qur’an Competition. For Kahoot, open a normal unranked game. The system saves these as separately
 labelled rehearsal sessions and uses synthetic participants or sample questions.
 Open the same rehearsal again to resume. Use the test PIN or test seat links only
 with your rehearsal volunteers.
@@ -42,8 +41,7 @@ individual standings and leave house totals unchanged.
 
 The live default is 15 questions. Use a normal unranked game for committee
 practice and the opening ceremony. Leave the camper points box off. **Reset
-game** or **Play again** clears the scores and players, shuffles the same deck
-and issues a new PIN. The projector stays connected. Share the new PIN with
+game** or **Play again** clears the scores and players, draws from the approved bank and issues a new PIN. It prioritizes questions outside the previous round. The projector stays connected. Share the new PIN with
 players. Use a new ranked session when it should count toward camper points.
 
 Click **Open lobby**, launch the projector and let participants use the PIN
