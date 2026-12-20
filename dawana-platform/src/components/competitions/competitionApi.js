@@ -15,9 +15,27 @@ export async function publicGame(suffix, token, body, signal) {
   return readApiResponse(response)
 }
 export const eventPath = id => '/events/' + id + '/'
-export function gameLink(id, token) {
-  return new URL('/dic/competition/play/' + id + '#' + token, window.location.origin).href
+export function gameLink(id, token, projector = false) {
+  return new URL('/dic/competition/' + (projector ? 'projector/' : 'play/') + id + '#' + token, window.location.origin).href
 }
 export function joinLink(pin) {
   return new URL('/dic/competition/join?pin=' + encodeURIComponent(pin), window.location.origin).href
+}
+
+let judgeCsrf
+export async function judgeRequest(suffix, body, signal) {
+  const endpoint = root + '/dic/competitions/judges/'
+  const options = {credentials:'include', cache:'no-store', signal}
+  if (body && !judgeCsrf) {
+    const response = await fetch(endpoint+'csrf/', options)
+    judgeCsrf = (await readApiResponse(response)).csrfToken
+  }
+  const response = await fetch(endpoint+suffix, {
+    ...options,
+    ...(body && {method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':judgeCsrf},
+      body:JSON.stringify(body)}),
+  })
+  if (suffix.endsWith('login/') || suffix==='logout/' || response.status===403) judgeCsrf = null
+  if (response.status===204) return null
+  return readApiResponse(response)
 }

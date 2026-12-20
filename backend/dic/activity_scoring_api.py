@@ -1,4 +1,6 @@
 """Existing Operations/session and booking authentication, with scoped projections."""
+from decimal import Decimal
+
 from django.db import connection, transaction
 from django.db.models import Count, Sum
 from rest_framework import serializers
@@ -101,13 +103,30 @@ def camper_scores(item, page):
         return result
     own = ActivityAward.objects.filter(edition=edition, participant_id=pid, kind='individual')
     result['total'] = own.filter(ledger_entry__reversal__isnull=True).aggregate(total=Sum('ledger_entry__points'))['total'] or 0
-    result['count'] = own.count()
-    for award in own.select_related('house', 'ledger_entry__reversal').order_by('-activity_date', '-pk')[(page-1)*25:page*25]:
+    kahoot_totals, kahoot_history = {}, []
+    from dic_competitions.models import Event
+    if Event._meta.db_table in tables:
+        ranked = Event.objects.filter(edition=edition, kind='live', state__camper_points__isnull=False)
+        for event in ranked.only('id','name','state'):
+            snapshot = event.state['camper_points']
+            for camper, points in snapshot['awards'].items():
+                kahoot_totals[camper] = kahoot_totals.get(camper, 0) + Decimal(points)
+            points = snapshot['awards'].get(str(pid))
+            if points is not None:
+                kahoot_history.append(dict(id=f'kahoot-{event.pk}', activity=event.name,
+                    date=snapshot['date'], points=points, reversed=False, house='DIC Kahoot'))
+    result['total'] += kahoot_totals.get(str(pid), 0)
+    result['count'] = own.count() + len(kahoot_history)
+    end = page * 25
+    for award in own.select_related('house', 'ledger_entry__reversal').order_by('-activity_date', '-pk')[:end]:
         reversed_entry = getattr(award.ledger_entry, 'reversal', None)
         result['history'].append(dict(id=award.pk, activity=award.ledger_entry.activity,
             date=award.activity_date, slot=award.slot, house=award.house.name,
             points=award.ledger_entry.points, reversed=bool(reversed_entry),
             net=0 if reversed_entry else award.ledger_entry.points))
+    result['history'].extend(kahoot_history)
+    result['history'].sort(key=lambda row: str(row['date']), reverse=True)
+    result['history'] = result['history'][(page-1)*25:end]
     current = list(HouseAllocation.objects.filter(edition=edition, participant_id=pid,
         status='allocated').select_related('house')[:2])
     if (len(current) != 1 or current[0].house.edition_id != edition.pk
@@ -128,7 +147,7 @@ def camper_scores(item, page):
             continue
         names = member.participant.full_name.split()
         label = names[0] + (f' {names[-1][0]}.' if len(names) > 1 else '') if names else 'Camper'
-        people.append(dict(name=label, points=totals.get(member.participant_id, 0),
+        people.append(dict(name=label, points=totals.get(member.participant_id, 0) + kahoot_totals.get(str(member.participant_id), 0),
             own=member.participant_id == pid, _key=str(member.participant_id)))
     result['house_leaderboard'] = ranked_people(people)
     return result
