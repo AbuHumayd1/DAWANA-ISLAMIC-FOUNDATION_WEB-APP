@@ -11,9 +11,26 @@
 .qr-passage button{cursor:pointer;min-height:44px}
 .qr-operate [lang=ar]{font-size:clamp(24px,2.1vw,36px)}
 .qr-operate{max-height:47vh;overflow:auto}
-.qr-sticky{position:sticky;bottom:.5rem;z-index:2;padding:1rem;background:#103e30;color:#fff;border-radius:.9rem}
+.qr-sticky{padding:1rem;background:#103e30;color:#fff;border-radius:.9rem}
 .qr-sticky .cc-button,.qr-sticky .cc-primary{background:white;color:#103e30}
 .qr-sticky .cc-primary{background:#f7df8c}
 .qr-desk summary{font-weight:700;cursor:pointer}
 @media(max-width:600px){.qr-sticky{padding:.55rem}.qr-sticky .cc-actions{display:grid;grid-template-columns:1fr 1fr;gap:.35rem}.qr-sticky .cc-actions button{padding:.5rem;font-size:.85rem}}
 .qr-summary[lang=ar]{font:2rem/1.7 DicHafs,serif;color:#ffd37b}
+
+.qr-sticky > strong { display:block; font-size:1.15rem }
+.qr-sticky > span { display:block; margin:.2rem 0 .65rem; color:#e1eee7; font-size:.9rem }
+.qr-sticky .cc-actions > button { min-height:44px; }
+.qr-sticky .qr-judge-correction { border-color:#f7df8c; }
+@media(max-width:600px){
+  .qr-sticky .cc-primary { grid-column:1/-1; }
+}
+
+.qr-judging-workspace { display:grid; gap:.75rem; align-items:start }
+.qr-judging-passage { min-width:0 }
+.qr-judging-passage p { margin:0 0 .4rem }
+@media(min-width:900px){
+  .qr-judging-workspace:has(.qr-judging-passage) { grid-template-columns:minmax(0,1fr) minmax(14.5rem,18rem) }
+  .qr-judging-workspace .qr-judging-passage { order:-1 }
+  .qr-judging-workspace .qr-sticky .cc-actions { display:grid; grid-template-columns:1fr }
+}

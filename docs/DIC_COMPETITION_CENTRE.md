@@ -14,8 +14,7 @@
 ## Play any time
 
 In Competition Centre, open **DIC Quest** or **Qur’an Competition** and choose
-**Play now**. Each game uses sample questions or contestants and keeps results
-separate from official competition records. **Play now** resumes your existing
+**Play now**. Quest uses the loaded class bank and the real house draw. Qur’an Competition supplies a sample contestant. Both keep open-play results separate from official records. **Play now** resumes your existing
 game. **Start over** clears that game's scores and progress. Issue new house
 links after restarting Quest. An already connected projector stays connected.
 
@@ -56,19 +55,23 @@ Kahoot session finishes.
 
 ## DIC Quest
 
-Choose a class, select whether preliminaries are needed and save one eligible
-representative per house. The prepared boards use ten questions per match.
-The default direct timer is 30 seconds for 10 points. A miss or timeout
-opens a 15-second steal for five points. Verify any settings changes before
-starting the tournament.
+Open the DIC Quest page and choose Ta’lim, Tahdheeb Lower, Tahdheeb Upper or
+Da’wah. Leave Da’wah unopened if it does not take part. The four boys’ houses
+and four girls’ houses form four same-gender quarter-final pairs. The winners
+advance to two semi-finals and one final. House names come from the edition’s
+active participant houses. There is no registration or representative form.
 
-Choose a numbered tile. The prompt and timer start together in a new tournament.
-Tap the choice the house calls out, or let its representative tap on the secure
-seat device. A correct answer scores immediately. A wrong answer offers a steal.
-The correct answer appears after both opportunities have been resolved.
-Most turns advance automatically after the reveal. Use **Complete round** at
-the end of the board. If tied, use the reserve question. Display the match
-result and issue new seat links for the next match.
+**Play now** uses the loaded class questions and keeps its scores separate.
+**Start tournament** uses approved questions from that class. Each match uses
+ten questions. The 30-second direct question is worth 10 points and the
+15-second steal is worth five.
+
+Launch the projector. Have the active house call a number and select it on the
+host board, or share its optional contestant link. When a contestant picks on
+their device, use **Show question and start timer**. The house can answer on
+its own device or say the answer and have the host tap it. Scoring, steals and
+turn changes are automatic. At the end of the board, show the match result or
+open a tie-breaker. Use **Start next match** when both houses are ready.
 
 ## Qur’an Competition
 
@@ -110,7 +113,7 @@ and fix validation errors, then import drafts, review the answers and approve.
 The class readiness panel shows approved questions and tie-breakers. Each
 Quest match uses 70% general Islamic knowledge and 30% camp materials.
 An eight-house tournament typically needs 49 general, 21 camp and seven reserves
-per class, or 77 general, 33 camp and 11 reserves with preliminaries.
+per class.
 
 ## Recover during a session
 

@@ -95,18 +95,20 @@ export function RecitationDesk({game:g,host,action,busy}){
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
         <button className="cc-primary" key={slot} disabled={busy||g.used.includes(slot)} onClick={()=>send('pick',{slot})}>{slot+1}</button>)}</div></>}
       {pick&&!g.used.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
-      {lead&&<>
-        {!g.closed&&<><p>Tap the word being recited. Record a correction only after confirming it.</p>
-          <Passage key={g.slot} game={g} follow={i=>{if(!busy)send('follow',{cursor:i})}}/></>}
-        <div className="qr-sticky"><strong>{g.interventions}/3 judge corrections · {g.question_marks} marks left</strong>
+      {lead&&<div className="qr-judging-workspace">
+        <div className="qr-sticky"><strong>Question {g.slot+1} of {g.count}</strong><span>{g.interventions}/3 corrections · {g.question_marks} marks left</span>
           <div className="cc-actions">{!g.closed&&<>
             <button className="cc-button" disabled={busy} onClick={()=>send('self_correction')}>Self-correction (−1)</button>
-            <button className="cc-button" disabled={busy} onClick={()=>send('judge_correction')}>Judge correction (−2)</button>
+            <button className="cc-button qr-judge-correction" disabled={busy} onClick={()=>send('judge_correction')}>Judge correction (−2)</button>
           </>}
           <button className="cc-button" disabled={busy||!g.can_undo} onClick={()=>send('undo')}>Undo</button>
           {!g.closed&&<button className="cc-primary" disabled={busy} onClick={()=>send('complete_question')}>Complete question</button>}</div>
         </div>
-      </>}
+        {!g.closed&&<div className="qr-judging-passage">
+          <p>Tap the word being recited.</p>
+          <Passage key={g.slot} game={g} follow={i=>{if(!busy)send('follow',{cursor:i})}}/>
+        </div>}
+      </div>}
       {g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!lead&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The lead judge is following the recitation.'}</p>}
     </>}
     <small>Ḥafṣ text and layout adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · CC BY 4.0</small>
