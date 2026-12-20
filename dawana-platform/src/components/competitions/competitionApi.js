@@ -21,3 +21,21 @@ export function gameLink(id, token, projector = false) {
 export function joinLink(pin) {
   return new URL('/dic/competition/join?pin=' + encodeURIComponent(pin), window.location.origin).href
 }
+
+let judgeCsrf
+export async function judgeRequest(suffix, body, signal) {
+  const endpoint = root + '/dic/competitions/judges/'
+  const options = {credentials:'include', cache:'no-store', signal}
+  if (body && !judgeCsrf) {
+    const response = await fetch(endpoint+'csrf/', options)
+    judgeCsrf = (await readApiResponse(response)).csrfToken
+  }
+  const response = await fetch(endpoint+suffix, {
+    ...options,
+    ...(body && {method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':judgeCsrf},
+      body:JSON.stringify(body)}),
+  })
+  if (suffix.endsWith('login/') || suffix==='logout/' || response.status===403) judgeCsrf = null
+  if (response.status===204) return null
+  return readApiResponse(response)
+}
