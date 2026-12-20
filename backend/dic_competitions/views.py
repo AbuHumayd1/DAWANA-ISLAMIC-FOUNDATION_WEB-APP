@@ -23,6 +23,7 @@ from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition
 from .camper_points import freeze_kahoot_points
 from . import engine, recitation
 from .models import Access, Audit, Event, Question
+from .rehearsal import make_open_play_state
 
 
 def enabled():
@@ -164,6 +165,8 @@ def valid_event_state(event, role, access=None):
         if role == 'display' and 'results' in result:
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
     result['rehearsal'] = event.state.get('rehearsal', False)
+    if role == 'host':
+        result['open_play'] = event.state.get('open_play', False)
     if event.kind == 'quran' and role == 'display' and event.state.get('private_projection'):
         if event.state.get('guided') and 'slot' in result:
             result['question_number'] = result['slot'] + 1
@@ -443,7 +446,16 @@ class EventsView(CompetitionOfficial):
         pin = None
         format_name = d.get('format')
         valid(format_name in (None, 'classic', 'sprint'), 'Choose Classic or Sprint.')
-        if d.get('rehearsal') is True:
+        if d.get('open_play') is True:
+            valid(kind in ('quest', 'quran') and scheduled is None, 'Open play starts without a schedule.')
+            if kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user,
+                                            state__open_play=True).first()
+            if existing is not None:
+                return Response(valid_event_state(existing, 'host'))
+            state = make_open_play_state(kind, request.user.pk)
+        elif d.get('rehearsal') is True:
             from .rehearsal import make_state
             valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
             if kind == 'quran':
@@ -562,7 +574,7 @@ class EventView(CompetitionOfficial):
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'resume'), 'Resume the competition first.')
+            valid(a in ('issue', 'resume', 'reset_open_play'), 'Resume the competition first.')
         if s.get('guided') and a in recitation.LEAD_ACTIONS:
             if not assigned_judge(event, request.user) or request.user.pk != s['judge_ids'][0]:
                 raise PermissionDenied('Only the lead judge controls the recitation.')
@@ -614,6 +626,16 @@ class EventView(CompetitionOfficial):
                              and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'reset_open_play':
+            valid(event.kind in ('quest', 'quran') and s.get('open_play'), 'Only open play can be restarted.')
+            if event.created_by_id != request.user.pk:
+                raise PermissionDenied('Only the host who opened this game can restart it.')
+            if event.kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            Access.objects.filter(event=event, role='seat').delete()
+            event.state = make_open_play_state(event.kind, request.user.pk)
+            persist(event, a, request.user)
+            return self.get(request, pk)
         if event.kind == 'quest':
             if s['phase'] == 'draft':
                 cls = get_object_or_404(AcademicClass, edition=event.edition, active=True, pk=s['class_id'])
@@ -697,7 +719,7 @@ class EventView(CompetitionOfficial):
             elif a == 'rehearsal_register' and s.get('rehearsal') and s.get('guided'):
                 valid(s['phase'] == 'ready', 'Register before calling the practice contestant.')
                 s['registration'] = True
-                transition(recitation.register, s, 'practice', 'Maryam (sample)', d.get('parts'))
+                transition(recitation.register, s, s['entries'][0]['id'], 'Maryam (sample)', d.get('parts'))
                 s['registration'] = False
             elif a == 'schedule_contestant' and s.get('guided'):
                 target = next((entry for entry in s['entries'] if entry['id'] == d.get('entry')), None)
