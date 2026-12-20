@@ -4,6 +4,7 @@ import secrets
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -98,12 +99,19 @@ def valid_event_state(event, role, access=None):
                       readiness=dict(**quest_counts(primary, ties), matches=engine.match_count(state['config']), required=engine.match_count(state['config'])*draft_config(state)['questions']))
     else:
         result = engine.projection(event.state, event.kind, role, timezone.now().timestamp(), access)
-    result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version)
+    result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version, role=role)
     if event.state.get('guided'):
         result.update(recitation.project(event.state, role))
         if role == 'display' and 'results' in result:
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
+    result['rehearsal'] = event.state.get('rehearsal', False)
+    if event.kind == 'quran' and role == 'display' and event.state.get('private_projection'):
+        if event.state.get('guided') and 'slot' in result:
+            result['question_number'] = result['slot'] + 1
+        for key in ('passage', 'errors', 'cursor', 'slot'):
+            result.pop(key, None)
     if event.kind == 'quest':
+        result['instant'] = event.state.get('instant', False)
         result['class_label'] = event.state.get('class_label')
     if event.kind == 'live':
         result.update(mode=event.state.get('mode', 'intermission'), class_label=event.state.get('class_label'))
@@ -118,6 +126,23 @@ def persist(event, action, actor=None, details=None):
     event.version += 1
     event.save(update_fields=['state', 'version'])
     Audit.objects.create(event=event, actor=actor, action=action, details=details or {})
+
+
+def refresh_deadline(event):
+    state = event.state
+    timed = ((event.kind == 'live' and state.get('format') and state['phase'] == 'question')
+             or (event.kind == 'quest' and state.get('instant') and state['phase'] in ('question', 'steal')))
+    deadline = state.get('deadline') if timed else None
+    if (event.kind == 'quest' and state.get('instant') and state['phase'] == 'reveal'
+            and len(state['used']) < len(state['board'])):
+        deadline = state.get('reveal_until')
+    if deadline is None or state.get('paused') or timezone.now().timestamp() < deadline:
+        return event
+    with transaction.atomic():
+        locked = Event.objects.select_for_update().get(pk=event.pk)
+        if engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp()):
+            persist(locked, 'deadline')
+        return locked
 
 
 def transition(fn, *args):
@@ -176,7 +201,7 @@ def start_quest(e, state):
         active = engine.quest_state(teams, primary, ties, **draft_config(state))
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
-    active.update(class_id=cls.pk, class_label=cls.name)
+    active.update(class_id=cls.pk, class_label=cls.name, instant=state.get('instant', False))
     return active
 
 
@@ -330,7 +355,7 @@ class EventsView(CompetitionOfficial):
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, guided=r.state.get('guided',False), phase=r.state['phase'],
-                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False)) for r in records[:200]]))
+                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False), rehearsal=r.state.get('rehearsal',False)) for r in records[:200]]))
 
     @transaction.atomic
     def post(self, request):
@@ -351,7 +376,17 @@ class EventsView(CompetitionOfficial):
             local_date = timezone.localtime(scheduled, timezone.get_fixed_timezone(60)).date()
             valid(e.camp_start_date <= local_date <= e.camp_end_date, 'Schedule within the camp edition.')
         pin = None
-        if kind == 'quest':
+        format_name = d.get('format')
+        valid(format_name in (None, 'classic', 'sprint'), 'Choose Classic or Sprint.')
+        if d.get('rehearsal') is True:
+            from .rehearsal import make_state
+            valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
+            if kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            state = make_state(kind, request.user.pk, format_name or 'classic')
+            if kind == 'quran':
+                state['private_projection'] = True
+        elif kind == 'quest':
             cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=d.get('class_id'))
             valid(not Event.objects.filter(edition=e, kind='quest', state__class_id=cls.pk).exists(), 'This class already has a tournament.')
             teams = quest_teams(e, cls, d.get('reps'))
@@ -361,7 +396,7 @@ class EventsView(CompetitionOfficial):
             valid(type(d.get('preliminaries', False)) is bool, 'Choose whether to include preliminaries.')
             config['preliminaries'] = d.get('preliminaries', False)
             valid(config['questions'] % 10 == 0, 'Choose 10, 20 or 30 questions per match.')
-            state = dict(phase='draft', teams=teams, config=config, class_id=cls.pk, class_label=cls.name)
+            state = dict(phase='draft', teams=teams, config=config, class_id=cls.pk, class_label=cls.name, instant=d.get('instant') is True)
             if not d.get('draft', False):
                 state = start_quest(e, state)
         elif kind == 'live':
@@ -373,35 +408,41 @@ class EventsView(CompetitionOfficial):
             if mode == 'intermission':
                 valid(bool(d.get('parent')), 'Choose a paused competition.')
                 parent = get_object_or_404(Event.objects.select_for_update(), edition=e, kind__in=['quest','quran'], pk=d['parent'])
+                valid(not parent.state.get('rehearsal'), 'Use an official paused competition for an intermission.')
                 valid(parent.state.get('paused') and parent.state['phase'] != 'finished', 'Pause the competition first.')
                 valid(not Event.objects.filter(edition=e, kind='live', state__parent=str(parent.pk)).exclude(state__phase='finished').exists(), 'An intermission is already open.')
             if mode == 'classroom':
                 cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d.get('class_id'),1,2**63-1))
-            count = number(d.get('questions', 5), 1, 20)
-            used = {q['id'] for old in Event.objects.filter(edition=e, kind='live') for q in old.state.get('bank', [])}
+            count = number(d.get('questions', 12 if format_name == 'sprint' else 5), 1, 20)
+            used = {q['id'] for old in Event.objects.filter(edition=e, kind='live') if not old.state.get('rehearsal') for q in old.state.get('bank', [])}
             bank = [q for q in questions(e, 'live:' + cls.name if cls else 'live') if q['id'] not in used]
             valid(len(bank) >= count, 'Approve more unused audience questions.')
-            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 20), 5, 60),
+            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state.update(mode=mode, parent=str(parent.pk) if parent else None)
             if cls:
                 state.update(class_id=cls.pk, class_label=cls.name)
+            if format_name:
+                state['format'] = format_name
+        elif kind == 'quran' and d.get('guided') is True:
+            valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
+                  .filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').exists(),
+                  'Open the existing Qur’an competition.')
+            panel = judge_ids(d.get('judge_ids'), 1)
+            valid(len(panel)<=10, 'Choose up to ten judges.')
+            state = recitation.setup(panel)
+            state['private_projection'] = d.get('private_projection') is True
+        elif kind == 'quran':
+            state = quran_setup(e, d)
+        else:
+            raise ValidationError('Choose a competition.')
+        if kind == 'live':
             for _ in range(20):
                 candidate = str(secrets.randbelow(900000) + 100000)
                 if not Event.objects.filter(pin=candidate).exists():
                     pin = candidate
                     break
             valid(pin is not None, 'Try creating the game again.')
-        elif kind == 'quran' and d.get('guided') is True:
-            valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True).exclude(state__phase='finished').exists(),
-                  'Open the existing Qur’an competition.')
-            panel = judge_ids(d.get('judge_ids'), 1)
-            valid(len(panel)<=10, 'Choose up to ten judges.')
-            state = recitation.setup(panel)
-        elif kind == 'quran':
-            state = quran_setup(e, d)
-        else:
-            raise ValidationError('Choose a competition.')
         event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled, created_by=request.user,
                                      pin=pin, state=state)
         Audit.objects.create(event=event, actor=request.user, action='create')
@@ -416,6 +457,7 @@ class EventView(CompetitionOfficial):
             require_perm(request.user, 'judge_event')
             if event.kind != 'quran' or not assigned_judge(event, request.user):
                 raise PermissionDenied('You are not assigned to this Quran competition.')
+        event = refresh_deadline(event)
         result = valid_event_state(event, role)
         if role == 'host':
             result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
@@ -483,7 +525,7 @@ class EventView(CompetitionOfficial):
         # Joining and answering increment the durable version without changing
         # the active audience question. Phase/index is a safe host command
         # precondition for Live, avoiding contention with concurrent joins.
-        live_precondition = (event.kind == 'live' and a in ('start', 'resolve')
+        live_precondition = (event.kind == 'live' and a in ('start', 'resolve', 'leaderboard', 'pause', 'resume')
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
         if event.kind == 'quest':
@@ -522,7 +564,7 @@ class EventView(CompetitionOfficial):
                 return Response(valid_event_state(event, 'host'))
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':
-            transition(engine.live_action, s, a, now)
+            transition(engine.live_command, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
             if s.get('guided') and a in ('call','pick','absent','restore'):
@@ -563,13 +605,32 @@ class EventView(CompetitionOfficial):
                 s['marks'][entry][judge] = {k: number(v, 0, s['criteria'][k]) for k, v in values.items()}
                 persist(event, a, request.user, {'reason': reason, 'before': before, 'after': s['marks'][entry][judge], 'entry': entry, 'judge': judge})
                 return Response(valid_event_state(event, 'host'))
+            elif a == 'rehearsal_register' and s.get('rehearsal') and s.get('guided'):
+                valid(s['phase'] == 'ready', 'Register before calling the practice contestant.')
+                s['registration'] = True
+                transition(recitation.register, s, 'practice', 'Maryam (sample)', d.get('parts'))
+                s['registration'] = False
+            elif a == 'schedule_contestant' and s.get('guided'):
+                target = next((entry for entry in s['entries'] if entry['id'] == d.get('entry')), None)
+                valid(target is not None, 'Choose a registered contestant.')
+                raw = string(d.get('scheduled_at'), 40, False)
+                try:
+                    date = parse_datetime(raw) if raw else None
+                except ValueError as exc:
+                    raise ValidationError('Enter a valid date and time.') from exc
+                if raw:
+                    valid(date and timezone.is_aware(date), 'Include a timezone.')
+                    day = timezone.localtime(date, timezone.get_fixed_timezone(60)).date()
+                    valid(event.edition.camp_start_date <= day <= event.edition.camp_end_date,
+                          'Schedule within the camp dates.')
+                target['scheduled_at'] = date.isoformat() if date else None
             elif a == 'publish':
                 required = len(s['entries']) - len(s.get('absent', []))
                 valid(required > 0 and len(engine.quran_results(s)) == required, 'All required marks must be saved before publication.')
                 s.update(phase='finished', current=None)
             else:
                 raise ValidationError('Unknown Quran competition action.')
-        persist(event, a, request.user, {'entry': d['entry']} if a in ('absent','restore') else None)
+        persist(event, a, request.user, {'entry': d['entry']} if a in ('absent','restore','schedule_contestant') else None)
         if event.state.get('guided'):
             return self.get(request, pk)
         return Response(valid_event_state(event, 'host'))
@@ -620,7 +681,7 @@ class CamperQuranView(PortalView):
         raw = request.query_params.get('item_id', '')
         valid(raw.isascii() and raw.isdigit() and len(raw)<=18, 'Choose a camper.')
         item = portal_item(request, int(raw))
-        event = Event.objects.filter(edition=item.order.edition, kind='quran', state__guided=True).exclude(state__phase='finished').first()
+        event = Event.objects.filter(edition=item.order.edition, kind='quran', state__guided=True).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').first()
         if not event:
             return Response(dict(open=False, parts=[]))
         entry = next((x for x in event.state['entries'] if x['id']==str(item.participant_id)), {})
@@ -635,6 +696,7 @@ class CamperQuranView(PortalView):
         pid = str(item.participant_id)
         event = get_object_or_404(Event.objects.select_for_update(),edition=item.order.edition,kind='quran',
                                   state__guided=True, state__registration=True, pk=d.get('event'))
+        valid(not event.state.get('rehearsal'), 'Use the practice roster for rehearsal.')
         valid(paid_participants(item.order.edition, [item.participant_id]).filter(pk=pid).exists(),
               'A confirmed camper registration is required.')
         s = event.state
@@ -695,7 +757,7 @@ class PlayView(PublicCompetition):
         access = self.get_access(request, event)
         if access.role == 'seat' and access.match != event.state['match']:
             raise NotFound('This contestant link has expired.')
-        return Response(valid_event_state(event, access.role, access))
+        return Response(valid_event_state(refresh_deadline(event), access.role, access))
 
     @transaction.atomic
     def post(self, request, pk):
@@ -710,18 +772,29 @@ class PlayView(PublicCompetition):
             valid(access.match == s['match'], 'This contestant link has expired.')
             if a == 'select':
                 valid(d.get('version') == event.version, 'The board changed; refresh and select again.')
-                transition(engine.quest_select, s, d.get('tile'), access.seat)
+                valid(access.seat == engine.active_seat(s), 'It is not your selection turn.')
+                transition(engine.quest_action, s, 'select', d, now)
             elif a == 'answer':
                 valid(d.get('tile') == s['selected'] and d.get('match') == s['match'], 'That question is no longer active.')
+                if s.get('instant'):
+                    saved = next((attempt for attempt in s['attempt'] if attempt['seat'] == access.seat), None)
+                    if saved and saved['option'] == d.get('option'):
+                        return Response(valid_event_state(event, 'seat', access))
                 # Response loss can safely be retried for the same locked answer.
                 if s['phase'] in ('answer', 'steal_answer') and engine.active_seat(s) == access.seat and s['answer'] == d.get('option'):
                     return Response(valid_event_state(event, 'seat', access))
-                transition(engine.quest_submit, s, d.get('option'), access.seat, now)
+                valid(access.seat == engine.active_seat(s), 'It is not your answer turn.')
+                transition(engine.quest_action, s, 'submit', d, now)
             else:
                 raise ValidationError('Invalid contestant action.')
         elif access.role == 'player' and event.kind == 'live' and a == 'answer':
             valid(d.get('index') == s['index'], 'That question is no longer active.')
-            transition(engine.live_answer, s, str(access.pk), d.get('option'), now)
+            player = str(access.pk)
+            existing = s['answers'].get(player)
+            if existing and existing['option'] == d.get('option'):
+                return Response(valid_event_state(event, access.role, access))
+            transition(engine.live_answer, s, player, d.get('option'), now)
+            engine.advance_arena(s, 'live', now)
         else:
             raise PermissionDenied('This link cannot change the game.')
         persist(event, a, details={'access': access.pk})
