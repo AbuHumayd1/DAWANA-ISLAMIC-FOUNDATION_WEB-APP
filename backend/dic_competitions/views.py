@@ -2,7 +2,7 @@
 import hashlib
 import secrets
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user_model, logout
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
@@ -19,7 +19,8 @@ from dic.participant_api import PortalView
 from dic.feedback_services import portal_item
 from dic.allocation import paid_participants
 from dic.models import AcademicAssignment, AcademicClass, CampEdition, House, HouseAllocation
-from dic.operations_api import OperationsBaseView, _edition_from_request
+from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition_from_request
+from .camper_points import freeze_kahoot_points
 from . import engine, recitation
 from .models import Access, Audit, Event, Question
 
@@ -117,12 +118,15 @@ def valid_event_state(event, role, access=None):
         result.update(mode=event.state.get('mode', 'intermission'), class_label=event.state.get('class_label'))
         if role == 'host':
             result['parent'] = event.state.get('parent')
+            result['counts_toward_leaderboard'] = event.state.get('counts_toward_leaderboard', False)
     if event.kind == 'live' and role in ('host', 'display'):
         result['pin'] = event.pin
     return result
 
 
 def persist(event, action, actor=None, details=None):
+    if event.kind == 'live':
+        freeze_kahoot_points(event.state, timezone.localdate())
     event.version += 1
     event.save(update_fields=['state', 'version'])
     Audit.objects.create(event=event, actor=actor, action=action, details=details or {})
@@ -424,6 +428,10 @@ class EventsView(CompetitionOfficial):
                 state.update(class_id=cls.pk, class_label=cls.name)
             if format_name:
                 state['format'] = format_name
+            ranked = d.get('counts_toward_leaderboard', False)
+            valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
+                  'Select Classic or Sprint for ranked play.')
+            state['counts_toward_leaderboard'] = ranked
         elif kind == 'quran' and d.get('guided') is True:
             valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
                   .filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').exists(),
@@ -450,9 +458,20 @@ class EventsView(CompetitionOfficial):
 
 
 class EventView(CompetitionOfficial):
+    judge_only = False
+
+    def get_event(self, request, pk, lock=False):
+        records = Event.objects.select_for_update() if lock else Event.objects.all()
+        if self.judge_only:
+            event = get_object_or_404(records, pk=pk, kind='quran')
+            if request.user.pk not in event.state.get('judge_ids', []) or not assigned_judge(event, request.user):
+                raise Http404
+            return event
+        return get_object_or_404(records, pk=pk, edition=edition(request))
+
     def get(self, request, pk):
-        event = get_object_or_404(Event, pk=pk, edition=edition(request))
-        role = 'host' if perm(request.user, 'host_event') else 'judge'
+        event = self.get_event(request, pk)
+        role = 'host' if not self.judge_only and perm(request.user, 'host_event') else 'judge'
         if role == 'judge':
             require_perm(request.user, 'judge_event')
             if event.kind != 'quran' or not assigned_judge(event, request.user):
@@ -466,14 +485,22 @@ class EventView(CompetitionOfficial):
             result['can_judge'] = assigned_judge(event, request.user)
             result['is_lead'] = result['can_judge'] and request.user.pk == result.get('lead_id')
             result['my_marks'] = {key: marks.get(str(request.user.pk)) for key, marks in event.state['marks'].items()}
+        if self.judge_only:
+            result['entries'] = [entry for entry in result['entries'] if entry['id'] == result['current_id']]
+            result['my_marks'] = {key: value for key, value in result['my_marks'].items()
+                                  if key == result['current_id']}
+            for key in ('results', 'scored', 'registration', 'lead_id'):
+                result.pop(key, None)
         return Response(result)
 
     @transaction.atomic
     def post(self, request, pk):
-        event = get_object_or_404(Event.objects.select_for_update(), pk=pk, edition=edition(request))
+        event = self.get_event(request, pk, lock=True)
         d = request.data
         valid(isinstance(d, dict), 'Send a JSON object.')
         a = d.get('action')
+        if self.judge_only and a not in (*recitation.LEAD_ACTIONS, 'judge'):
+            raise PermissionDenied('This desk accepts judging actions only.')
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
@@ -634,6 +661,30 @@ class EventView(CompetitionOfficial):
         if event.state.get('guided'):
             return self.get(request, pk)
         return Response(valid_event_state(event, 'host'))
+
+
+class JudgeDesk(EventView):
+    permission_classes = (IsAuthenticated,)
+    judge_only = True
+
+
+class JudgeLogin(OperationsLoginView):
+    def allows_account(self, user):
+        enabled()
+        event = Event.objects.filter(pk=self.kwargs['pk'], kind='quran').first()
+        return bool(user.is_staff and event and user.pk in event.state.get('judge_ids', [])
+                    and assigned_judge(event, user))
+
+    def account_response(self, user):
+        return {'signed_in': True}
+
+
+class JudgeLogout(CompetitionOfficial):
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request):
+        logout(request)
+        return Response(status=204)
 
 
 class JoinThrottle(AnonRateThrottle):
