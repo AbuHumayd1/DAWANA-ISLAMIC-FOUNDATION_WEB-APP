@@ -73,14 +73,14 @@ export function RecitationDesk({game:g,host,action,busy}){
       event.preventDefault()
       action('rehearsal_register',{parts:practiceParts})
     }}>
-      <h3>Practise camper registration</h3>
+      <h3>Sample contestant’s memorised ajzā’</h3>
       <div className="cc-actions">{[1,2,30].map(part=><label key={part}>
         <input type="checkbox" checked={practiceParts.includes(part)}
           onChange={event=>setPracticeParts(previous=>event.target.checked ? [...previous,part] : previous.filter(p=>p!==part))}/> Juz {part}
       </label>)}</div>
-      <button className="cc-button" disabled={busy||!practiceParts.length}>Save sample registration</button>
+      <button className="cc-button" disabled={busy||!practiceParts.length}>Update selection</button>
     </form>}
-    {host&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
+    {host&&!g.rehearsal&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
     {host&&(!id||finished)&&g.categories.map(category=>{
       const entries=g.entries.filter(e=>e.category===category)
@@ -89,7 +89,7 @@ export function RecitationDesk({game:g,host,action,busy}){
         {entries.map(e=><div key={e.id} className="qr-row"><span>{e.name} · Juz {e.parts.join(', ')}</span>
           {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>{
             if(!g.registration||window.confirm('Close registration and call '+e.name+'?'))action('call',{entry:e.id})
-          }}>Call contestant</button>}<ContestantSchedule key={e.scheduled_at||'unset'} entry={e} busy={busy} action={action}/></div>)}</details>
+          }}>Call contestant</button>}{!g.rehearsal&&<ContestantSchedule key={e.scheduled_at||'unset'} entry={e} busy={busy} action={action}/>}</div>)}</details>
     })}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
