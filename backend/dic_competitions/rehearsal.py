@@ -1,4 +1,6 @@
 """Synthetic fixtures for rehearsing through the same authorized game endpoints."""
+from uuid import uuid4
+
 from . import engine, recitation
 
 
@@ -11,7 +13,7 @@ def sample_bank(count):
     ]
 
 
-def make_state(kind, official, format_name):
+def make_state(kind, official, format_name, *, sample_id='practice'):
     if kind == 'live':
         sprint = format_name == 'sprint'
         state = engine.live_state(sample_bank(12 if sprint else 5), 10 if sprint else 20)
@@ -25,7 +27,16 @@ def make_state(kind, official, format_name):
         state.update(instant=True, class_label='Practice class')
     else:
         state = recitation.setup([official])
-        recitation.register(state, 'practice', 'Maryam (sample)', [30])
+        recitation.register(state, sample_id, 'Maryam (sample)', [30])
         state['registration'] = False
     state['rehearsal'] = True
+    return state
+
+
+def make_open_play_state(kind, official):
+    state = make_state(kind, official, 'classic', sample_id=str(uuid4()) if kind == 'quran' else 'practice')
+    state['open_play'] = True
+    if kind == 'quran':
+        # A delayed marks submission from a previous run must not match the new contestant.
+        state['private_projection'] = True
     return state
