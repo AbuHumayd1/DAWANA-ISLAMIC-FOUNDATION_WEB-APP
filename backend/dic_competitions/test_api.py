@@ -127,3 +127,69 @@ class CompetitionAccessTests(TestCase):
         public = self.client.get(display).json()
         self.assertEqual(public['results'][0]['score'],90)
         self.assertNotIn('marks',public)
+
+    def test_draft_tournament_blocks_start_and_public_links(self):
+        from dic.models import AcademicClass, House
+        cls = AcademicClass.objects.create(edition=self.edition, name='Synthetic class')
+        for i in range(8):
+            House.objects.create(edition=self.edition, name=f'House {i}', gender='male')
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}'
+        made = self.client.post(path, {'kind':'quest','name':'Draft Quest','class_id':cls.pk,'draft':True,'reps':{}}, format='json')
+        self.assertEqual(made.status_code, 201, made.data)
+        self.assertEqual(made.data['phase'], 'draft')
+        self.assertEqual(made.data['readiness']['required'], 28)
+        official = f'/api/v1/dic/operations/competitions/events/{made.data["id"]}/?edition={self.edition.pk}'
+        self.assertEqual(self.client.post(official, {'action':'issue','role':'display'}, format='json').status_code, 400)
+        self.assertEqual(self.client.post(official, {'action':'start_tournament','version':0}, format='json').status_code, 400)
+        self.assertEqual(self.client.get(official).data['phase'], 'draft')
+
+    def test_bulk_approval_is_atomic_and_requires_confirmation(self):
+        from .models import Question
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/bank/?edition={self.edition.pk}'
+        rows = [dict(bank='live', prompt=f'Synthetic question {i}', options=['A','B','C','D'], correct=0, reference='test only') for i in range(2)]
+        response = self.client.post(path, {'rows':rows}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        ids = response.data['ids']
+        self.assertFalse(Question.objects.filter(pk__in=ids, approved_by__isnull=False).exists())
+        self.assertEqual(self.client.post(path, {'action':'approve_bulk','ids':ids}, format='json').status_code, 400)
+        self.assertEqual(self.client.post(path, {'action':'approve_bulk','ids':ids+[99999999],'confirmed':True}, format='json').status_code, 400)
+        self.assertFalse(Question.objects.filter(pk__in=ids, approved_by__isnull=False).exists())
+        self.assertEqual(self.client.post(path, {'action':'approve_bulk','ids':ids,'confirmed':True}, format='json').status_code, 200)
+        self.assertEqual(Question.objects.filter(pk__in=ids, approved_by=self.host).count(),2)
+
+    def test_unassigned_judge_cannot_read_or_mark(self):
+        from django.contrib.auth.models import Permission
+        judge = get_user_model().objects.create_user(username='unassigned-judge', is_staff=True)
+        judge.user_permissions.add(Permission.objects.get(content_type__app_label='dic_competitions', codename='judge_event'),
+            Permission.objects.get(content_type__app_label='dic', codename='can_view_dic_operations'))
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Private Quran',
+            created_by=self.host, state={'phase':'reciting','categories':['A'],'criteria':{'memory':100},
+            'entries':[{'id':'synthetic','name':'Contestant','category':'A','prompt':'secret'}],
+            'marks':{},'current':'synthetic','judges':1,'judge_ids':[self.host.pk],'deadline':None})
+        official = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        self.client.force_login(judge)
+        self.assertEqual(self.client.get(official).status_code,403)
+        self.assertEqual(self.client.post(official, {'action':'judge','entry':'synthetic','marks':{'memory':100}}, format='json').status_code,403)
+        listing = self.client.get(f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}')
+        self.assertEqual(listing.data['events'],[])
+
+    def test_quran_setup_edit_is_validated_and_locked_when_reciting(self):
+        from dic.test_allocation import AllocationFixtures
+        camper = AllocationFixtures().make_participant(self.edition, name='Synthetic eligible contestant')
+        data = dict(kind='quran', name='Quran configuration', categories=['A'], portions={'A':'Synthetic portion'},
+                    criteria={'Memory':100}, judges=1, judge_ids=[self.host.pk],
+                    entries=[dict(id=str(camper.pk), category='A', prompt='Synthetic prompt')])
+        self.client.force_login(self.host)
+        path = f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}'
+        created = self.client.post(path, data, format='json')
+        self.assertEqual(created.status_code,201,created.data)
+        official = f'/api/v1/dic/operations/competitions/events/{created.data["id"]}/?edition={self.edition.pk}'
+        self.assertEqual(self.client.post(official, {**data,'criteria':{'Memory':90},'action':'update_setup','version':0}, format='json').status_code,400)
+        modified = {**data,'criteria':{'Memory':80,'Fluency':20},'action':'update_setup','version':0}
+        result = self.client.post(official,modified,format='json')
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(result.data['criteria'],modified['criteria'])
+        self.assertEqual(self.client.post(official,{'action':'call','entry':str(camper.pk),'version':1},format='json').status_code,200)
+        self.assertEqual(self.client.post(official,{**modified,'version':2},format='json').status_code,400)
