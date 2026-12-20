@@ -53,6 +53,35 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(Audit.objects.filter(event=self.event, action='answer').count(), 1)
         self.assertNotIn('correct', self.client.get(self.url).json()['question'])
 
+    def test_kahoot_readiness_uses_approved_unreserved_questions(self):
+        from .models import Question
+        from dic.models import AcademicClass
+        self.client.force_login(self.host)
+        class_ = AcademicClass.objects.create(edition=self.edition, name='Upper')
+        for bank, label, approved in [('live', 'open', True), ('live', 'draft', False),
+                                       ('live:Upper', 'class', True)]:
+            Question.objects.create(edition=self.edition, bank=bank, prompt=label,
+                options=['a', 'b', 'c', 'd'], correct=0, reference='test only',
+                created_by=self.host, approved_by=self.host if approved else None)
+        base = '/api/v1/dic/operations/competitions/'
+        query = f'?edition={self.edition.pk}'
+        def counts():
+            return self.client.get(base+'roster/'+query).json()['kahoot_availability']
+        self.assertEqual(counts(), {'live': 1, 'live:Upper': 1})
+        rehearsal = self.client.post(base+'events/'+query,
+            dict(kind='live', format='classic', rehearsal=True, name='Rehearsal'), format='json')
+        self.assertEqual(rehearsal.status_code, 201)
+        self.assertEqual(counts(), {'live': 1, 'live:Upper': 1})
+        classroom = self.client.post(base+'events/'+query,
+            dict(kind='live', format='classic', mode='classroom', class_id=class_.pk,
+                 name='Class quiz', questions=1), format='json')
+        self.assertEqual(classroom.status_code, 201, classroom.data)
+        self.assertEqual(counts(), {'live': 1})
+        blocked = self.client.post(base+'events/'+query,
+            dict(kind='live', format='classic', name='Open quiz', questions=5), format='json')
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn('has 1 approved questions available', str(blocked.data))
+
     def test_non_official_cannot_access_question_bank(self):
         staff = get_user_model().objects.create_user('ordinary-staff', password='test-only-password', is_staff=True)
         self.client.force_login(staff)
