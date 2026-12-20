@@ -124,10 +124,9 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const [format,setFormat]=useState('classic')
   function chooseFormat(choice) {
     setFormat(choice)
-    setCount(choice==='sprint' ? 12 : 5)
     setSeconds(choice==='sprint' ? 10 : 20)
   }
-  const [count,setCount]=useState(5)
+  const [count,setCount]=useState(15)
   const [seconds,setSeconds]=useState(20)
   const [accuracyPoints,setAccuracyPoints]=useState(500)
   const [speedPoints,setSpeedPoints]=useState(500)
@@ -144,7 +143,8 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const quranValid=categories.length===cats.length&&new Set(categories).size===categories.length&&criteria.every(c=>c.name.trim()&&number(c.marks)>0)&&new Set(criteria.map(c=>c.name.trim())).size===criteria.length&&total===100&&entries.every(e=>categories.includes(e.category))&&entries.length>0&&judgeIds.length>=number(judges)
   const selectedClass = roster.classes.find(item=>String(item.id)===String(classId))
   const bankKey = mode==='classroom' ? selectedClass && 'live:'+selectedClass.name : 'live'
-  const available = bankKey && roster.kahoot_availability ? (roster.kahoot_availability[bankKey] ?? 0) : null
+  const availability = ranked ? roster.ranked_kahoot_availability : roster.kahoot_availability
+  const available = bankKey && availability ? (availability[bankKey] ?? 0) : null
   const shortOnQuestions = kind==='live' && available!==null && available!==undefined && available<Number(count)
   const submit=e=>{
     e.preventDefault()
@@ -228,7 +228,10 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
       </>}
       </div>
       {game.kind==='live'&&game.mode==='classroom'&&<p>Camper Portal · My Day · PIN {game.pin}</p>}
-      {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Audience join link · PIN {game.pin}</a>}
+      {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<div className="cc-actions cc-kahoot-invite">
+        <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
+        <Btn onClick={()=>run(()=>navigator.clipboard.writeText(joinLink(game.pin)))}>Copy invite link</Btn>
+      </div>}
       <details><summary>More options</summary><div className="cc-actions">
       {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}
       {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
@@ -259,6 +262,9 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         {phase==='question'&&game.format!=='sprint'&&(game.paused?click('resume','Resume timer'):<>{click('pause','Pause timer',ended)}{click('resolve','Reveal results',!ended)}</>)}
         {game.format&&phase==='reveal'&&game.index+1<game.count&&click('leaderboard','Show leaderboard')}
         {phase==='finale'&&nextPlace>0&&click('reveal_place',['Reveal champion','Reveal second place','Reveal third place'][nextPlace-1])}
+        {!game.counts_toward_leaderboard&&!game.rehearsal&&<Btn disabled={busy||(phase==='lobby'&&!game.players)} onClick={()=>{
+          if (window.confirm('Start a fresh lobby? This clears this game’s scores and gives everyone a new PIN.')) action('reset')
+        }}>{phase==='finished'?'Play again':'Reset game'}</Btn>}
         {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{phase==='lobby'?(game.players?game.players+' joined':'Waiting for players to join with the PIN.'):((game.answered||0)+' / '+game.players+' answers saved')}{game.counts_toward_leaderboard ? ' · Ranked' : ''}</p></div>}
       {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
       {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=ids??game.judge_ids??[];return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||assigned.length<game.judges} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn></details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
@@ -313,7 +319,7 @@ export default function CompetitionCentre({user}){
     return () => { channel.close(); clearTimeout(expiry); setProjectorOnline(false) }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end'].includes(action))await load()})}
+  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
   function issue(role,seat){run(async()=>{const result=await postOfficial(eventPath(id),{action:'issue',role,seat});const label=role==='display'?'Projector':game.teams[seat].name;setLinks(l=>[...l.filter(x=>x.label!==label),{label,url:gameLink(id,result.token)}])})}
   function launchProjector() {
     const view = window.open('', 'dic-projector-' + id, 'popup,width=1280,height=720')
