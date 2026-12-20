@@ -80,16 +80,52 @@ def questions(e, bank):
 
 
 def reserved_kahoot_questions(edition):
-    states = Event.objects.filter(edition=edition, kind='live').values_list('state', flat=True)
+    states = Event.objects.filter(edition=edition, kind='live',
+                                  state__counts_toward_leaderboard=True).values_list('state', flat=True)
     return {question['id'] for state in states if not state.get('rehearsal')
             for question in state.get('bank', [])}
 
 
-def kahoot_availability(edition):
+def kahoot_availability(edition, ranked=False):
     available = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
         Q(bank='live') | Q(bank__startswith='live:')
-    ).exclude(pk__in=reserved_kahoot_questions(edition))
+    )
+    if ranked:
+        available = available.exclude(pk__in=reserved_kahoot_questions(edition))
     return dict(available.values('bank').annotate(total=Count('pk')).values_list('bank', 'total'))
+
+
+def new_game_pin():
+    for _ in range(20):
+        candidate = str(secrets.randbelow(900000) + 100000)
+        if not Event.objects.filter(pin=candidate).exists():
+            return candidate
+    raise ValidationError('Try again to generate a PIN.')
+
+
+def reset_kahoot(event, actor):
+    state = event.state
+    valid(not state.get('counts_toward_leaderboard') and 'camper_points' not in state,
+          'Ranked games cannot be reset.')
+    valid(not state.get('rehearsal'), 'Use a normal Kahoot session to play again.')
+    if state.get('parent'):
+        parent = get_object_or_404(Event.objects.select_for_update(), pk=state['parent'], edition=event.edition)
+        valid(parent.state.get('paused') and parent.state['phase'] != 'finished',
+              'The main competition has resumed. Start a new Kahoot.')
+    bank = state['bank'][:]
+    secrets.SystemRandom().shuffle(bank)
+    fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
+                              state.get('speed_points', 500))
+    for key in ('mode', 'parent', 'class_id', 'class_label', 'format'):
+        if key in state:
+            fresh[key] = state[key]
+    fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1)
+    event.pin = new_game_pin()
+    event.save(update_fields=['pin'])
+    # Projector access survives the reset. Players must join the new lobby.
+    Access.objects.filter(event=event, role='player').delete()
+    event.state = fresh
+    persist(event, 'reset', actor, {'previous_phase': state['phase'], 'players': len(state['players'])})
 
 
 def quest_counts(primary, ties):
@@ -132,6 +168,7 @@ def valid_event_state(event, role, access=None):
         if role == 'host':
             result['parent'] = event.state.get('parent')
             result['counts_toward_leaderboard'] = event.state.get('counts_toward_leaderboard', False)
+            result['generation'] = event.state.get('generation', 0)
     if event.kind == 'live' and role in ('host', 'display'):
         result['pin'] = event.pin
     return result
@@ -280,7 +317,8 @@ class RosterView(CompetitionOfficial):
                 summary.update(matches=engine.match_count(state['config']), questions=draft_config(state)['questions'],
                                saved=sum(bool(team['representative']) for team in state['teams']))
             quests[state['class_id']] = summary
-        return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e), quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
+        return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e),
+                             ranked_kahoot_availability=kahoot_availability(e, ranked=True), quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -430,8 +468,11 @@ class EventsView(CompetitionOfficial):
                 valid(not Event.objects.filter(edition=e, kind='live', state__parent=str(parent.pk)).exclude(state__phase='finished').exists(), 'An intermission is already open.')
             if mode == 'classroom':
                 cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d.get('class_id'),1,2**63-1))
-            count = number(d.get('questions', 12 if format_name == 'sprint' else 5), 1, 20)
-            used = reserved_kahoot_questions(e)
+            ranked = d.get('counts_toward_leaderboard', False)
+            valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
+                  'Select Classic or Sprint for ranked play.')
+            count = number(d.get('questions', 15), 1, 20)
+            used = reserved_kahoot_questions(e) if ranked else set()
             bank = [q for q in questions(e, 'live:' + cls.name if cls else 'live') if q['id'] not in used]
             label = f'{cls.name} Kahoot bank' if cls else 'Open Kahoot bank'
             valid(len(bank) >= count,
@@ -443,9 +484,6 @@ class EventsView(CompetitionOfficial):
                 state.update(class_id=cls.pk, class_label=cls.name)
             if format_name:
                 state['format'] = format_name
-            ranked = d.get('counts_toward_leaderboard', False)
-            valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
-                  'Select Classic or Sprint for ranked play.')
             state['counts_toward_leaderboard'] = ranked
         elif kind == 'quran' and d.get('guided') is True:
             valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
@@ -460,12 +498,7 @@ class EventsView(CompetitionOfficial):
         else:
             raise ValidationError('Choose a competition.')
         if kind == 'live':
-            for _ in range(20):
-                candidate = str(secrets.randbelow(900000) + 100000)
-                if not Event.objects.filter(pin=candidate).exists():
-                    pin = candidate
-                    break
-            valid(pin is not None, 'Try creating the game again.')
+            pin = new_game_pin()
         event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled, created_by=request.user,
                                      pin=pin, state=state)
         Audit.objects.create(event=event, actor=request.user, action='create')
@@ -568,6 +601,7 @@ class EventView(CompetitionOfficial):
         # the active audience question. Phase/index is a safe host command
         # precondition for Live, avoiding contention with concurrent joins.
         live_precondition = (event.kind == 'live' and a in ('start', 'resolve', 'leaderboard', 'pause', 'resume')
+                             and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
         if event.kind == 'quest':
@@ -606,6 +640,9 @@ class EventView(CompetitionOfficial):
                 return Response(valid_event_state(event, 'host'))
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':
+            if a == 'reset':
+                reset_kahoot(event, request.user)
+                return Response(valid_event_state(event, 'host'))
             transition(engine.live_command, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
