@@ -33,6 +33,13 @@ the approved open bank. Classroom uses the selected class bank and camper
 portal. Intermission uses the open bank and links to a paused official event.
 Confirm there are enough approved, unused questions in the selected bank.
 
+Turn on **Counts toward camper leaderboard** for a ranked session. Once a full
+game is completed and its podium is revealed, the server adds up to 10 camper
+points based on the fraction of the session’s maximum score earned. This credits
+signed-in campers once per session. Guests, rehearsals, unranked sessions and
+early-ended games stay off the camper leaderboard. These credits affect
+individual standings and leave house totals unchanged.
+
 Click **Open lobby**, launch the projector and let participants use the PIN
 and QR code. Classroom players join through **Camper Portal → My Day**.
 Check the names and count, then click **Start game**. One tap sends an answer.
@@ -64,6 +71,13 @@ result and issue new seat links for the next match.
 ## Qur’an Competition
 
 Open registration, select the lead judge first and choose any other judges.
+Use **Copy judge link** to share the Judges’ Desk with the panel. Each judge
+uses an individual active staff login with the competition Judge permission
+and a seat on the assigned panel. The Judge permission by itself grants access
+only to the assigned desk. Keep the Operations permission with the games
+master and staff who need it. The lead judge handles corrections, and each
+judge saves their own marks.
+
 Campers select their memorised ajzā’ in their portal. Use **Schedule** beside
 a contestant if they have an assigned time. Calling the first contestant closes
 registration. Verify passage boundaries with the lead judge on the camp muṣḥaf.
