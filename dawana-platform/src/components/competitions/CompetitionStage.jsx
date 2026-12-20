@@ -88,7 +88,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
       <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC KAHOOT':'QUR’AN COMPETITION'}</b></div></div>
-      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-rehearsal-label">REHEARSAL</span> : game.class_label || game.name}</span>
+      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : game.class_label || game.name}</span>
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
     </header>
