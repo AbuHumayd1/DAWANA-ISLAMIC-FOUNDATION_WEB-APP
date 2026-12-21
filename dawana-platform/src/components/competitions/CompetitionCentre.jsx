@@ -302,6 +302,12 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
           if (window.confirm('Start a fresh lobby? This clears the scores, draws questions and gives everyone a new PIN.')) action('reset')
         }}>{phase==='finished'?'Play again':'Reset game'}</Btn>}
         {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{phase==='lobby'?(game.players?game.players+' joined':'Waiting for players to join with the PIN.'):((game.answered||0)+' / '+game.players+' answers saved')}{game.counts_toward_leaderboard ? ' · Ranked' : ''}</p></div>}
+      {game.question_scoring&&game.passage&&Array.isArray(game.judge_submissions)&&<details>
+        <summary>Judge submission status</summary>
+        <ul>{(game.judge_ids||[]).map((id,index)=><li key={id}>
+          {roster?.judges.find(judge=>String(judge.id)===String(id))?.name || 'Judge '+(index+1)}: {game.judge_submissions.some(submitted=>String(submitted)===String(id))?'Submitted':'Waiting'}
+        </li>)}</ul>
+      </details>}
       {game.kind==='quran'&&game.guided&&!game.rehearsal&&phase==='ready'&&<>
         {!game.question_scoring&&[3,4].includes(game.judge_ids?.length)&&click('enable_live_hifz','Enable live Hifz')}
         {game.question_scoring&&<details><summary>Manage registered contestants</summary>
