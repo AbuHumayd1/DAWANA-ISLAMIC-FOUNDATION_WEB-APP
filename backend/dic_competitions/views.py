@@ -261,8 +261,12 @@ def quest_teams(e, cls, reps):
 
 def quest_readiness(e, state):
     used = set()
-    for old in Event.objects.filter(edition=e, kind='quest').filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
-        used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
+    for old in Event.objects.filter(edition=e, kind='quest', state__class_label=state['class_label']).filter(
+            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
+        if old.state.get('ended_early'):
+            used.update(old.state['board'][index]['id'] for index in old.state['used'])
+        else:
+            used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
         for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
             used.update(r['question'] for r in histories)
     primary = [q for q in questions(e, state['class_label']) if q['id'] not in used]
@@ -283,6 +287,9 @@ def start_quest(e, state):
     return active
 
 
+AUTOMATIC_QUEST_QUESTIONS = 20
+
+
 def class_quest_state(e, cls, open_play=False):
     teams = automatic_quest_teams(quest_houses(e))
     if open_play:
@@ -292,12 +299,13 @@ def class_quest_state(e, cls, open_play=False):
     else:
         primary, ties = quest_readiness(e, {'class_label': cls.name})
     try:
-        state = engine.quest_state(teams, primary, ties, 10, 5, 10, 30, 15, fixed_pairings=True)
+        state = engine.quest_state(teams, primary, ties, 10, 5, AUTOMATIC_QUEST_QUESTIONS,
+                                   30, 15, fixed_pairings=True, single_match=open_play)
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
     state.update(class_id=cls.pk, class_label=cls.name, instant=True, staged_selection=True)
     if open_play:
-        state.update(open_play=True, rehearsal=True)
+        state.update(open_play=True, rehearsal=True, single_match=True)
     return state
 
 
@@ -350,17 +358,17 @@ class RosterView(CompetitionOfficial):
                         house=allocations.get(p['pk'])) for p in paid]
         judges = [dict(id=u.pk, name=u.get_full_name() or u.get_username()) for u in get_user_model().objects.filter(is_active=True, is_staff=True) if perm(u, 'judge_event')]
         quests = {}
-        for event in Event.objects.filter(edition=e, kind='quest').filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
+        for event in Event.objects.filter(edition=e, kind='quest').filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
             state = event.state
             if 'class_id' not in state:
                 continue
-            summary = dict(id=str(event.pk), phase=state['phase'], scheduled_at=event.scheduled_at)
+            summary = dict(id=str(event.pk), phase=state['phase'], paused=state.get('paused',False), scheduled_at=event.scheduled_at)
             if state['phase'] == 'draft':
                 summary.update(matches=engine.match_count(state['config']), questions=draft_config(state)['questions'],
                                saved=sum(bool(team['representative']) for team in state['teams']))
             quests[state['class_id']] = summary
         return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e),
-                             ranked_kahoot_availability=kahoot_availability(e, ranked=True), quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
+                             ranked_kahoot_availability=kahoot_availability(e, ranked=True), quest_questions=AUTOMATIC_QUEST_QUESTIONS, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -371,14 +379,14 @@ class BankView(CompetitionOfficial):
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values_list('name', flat=True))
         requirements = {}
         for name in classes:
-            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
+            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
             if event and event.state['phase'] != 'draft':
                 requirements[name] = dict(allocated=True, primary=len(event.state['bank']), required=len(event.state['bank']), ties=len(event.state['ties']))
             else:
                 primary, ties = quest_readiness(e, {'class_label': name})
                 requirements[name] = dict(allocated=False, **quest_counts(primary, ties),
                     matches=engine.match_count(event.state['config']) if event else 7,
-                    required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 70)
+                    required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 7*AUTOMATIC_QUEST_QUESTIONS)
         return Response(dict(classes=classes, readiness=requirements, rows=list(Question.objects.filter(edition=e).order_by('-pk').values(
             'id', 'bank', 'prompt', 'options', 'correct', 'reference', 'subject', 'difficulty', 'approved_by_id')[:2000])))
 
@@ -452,7 +460,7 @@ class EventsView(CompetitionOfficial):
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, guided=r.state.get('guided',False), phase=r.state['phase'],
-                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False), rehearsal=r.state.get('rehearsal',False)) for r in records[:200]]))
+                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False), ended_early=r.state.get('ended_early',False), rehearsal=r.state.get('rehearsal',False)) for r in records[:200]]))
 
     @transaction.atomic
     def post(self, request):
@@ -480,7 +488,7 @@ class EventsView(CompetitionOfficial):
             valid(kind in ('quest', 'quran') and scheduled is None, 'Open play starts without a schedule.')
             if kind == 'quran':
                 require_perm(request.user, 'judge_event')
-            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user, state__open_play=True)
+            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user, state__open_play=True).exclude(state__phase='finished')
             if kind == 'quest':
                 cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d['class_id'], 1, 2**63-1))
                 existing = existing.filter(state__class_id=cls.pk).first()
@@ -503,7 +511,7 @@ class EventsView(CompetitionOfficial):
         elif kind == 'quest':
             cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=d.get('class_id'))
             existing = Event.objects.select_for_update().filter(edition=e, kind='quest',
-                state__class_id=cls.pk).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
+                state__class_id=cls.pk).filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
             if d.get('automatic') is True:
                 if existing is not None and existing.state['phase'] != 'draft':
                     return Response(valid_event_state(existing, 'host'))
@@ -625,7 +633,7 @@ class EventView(CompetitionOfficial):
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'resume', 'reset_open_play'), 'Resume the competition first.')
+            valid(a in ('issue', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
         if s.get('guided') and a in recitation.LEAD_ACTIONS:
             if not assigned_judge(event, request.user) or request.user.pk != s['judge_ids'][0]:
                 raise PermissionDenied('Only the lead judge controls the recitation.')
@@ -677,6 +685,19 @@ class EventView(CompetitionOfficial):
                              and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'end_early':
+            valid(event.kind in ('quest', 'quran') and s['phase'] not in ('finished', 'draft'), 'No active competition.')
+            if s.get('open_play') and event.created_by_id != request.user.pk:
+                raise PermissionDenied('Only the host who opened this game can end it.')
+            valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(event.pk))
+                  .exclude(state__phase='finished').exists(), 'End the Kahoot break first.')
+            s.update(phase='finished', paused=False, deadline=None, ended_early=True)
+            if event.kind == 'quest':
+                s.update(question=None, selected=None, answer=None)
+            else:
+                s.update(registration=False, current=None)
+            persist(event, a, request.user)
+            return self.get(request, pk)
         if a == 'reset_open_play':
             valid(event.kind in ('quest', 'quran') and s.get('open_play'), 'Only open play can be restarted.')
             if event.created_by_id != request.user.pk:

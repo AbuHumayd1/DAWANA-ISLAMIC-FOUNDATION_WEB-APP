@@ -127,7 +127,12 @@ class MultiplayerArenaTests(TransactionTestCase):
         old_id = quran.state['entries'][0]['id']
         self.command(quran, 'call', entry=old_id)
         self.command(quran, 'pick', entry=old_id, slot=0)
-        self.command(quran, 'judge_correction', entry=old_id)
+        corrected = self.command(quran, 'self_correction', entry=old_id, cursor=1)
+        self.assertEqual((corrected['self_corrections'], corrected['interventions']), (1, 0))
+        self.assertEqual(corrected['errors'], [1])
+        corrected = self.command(quran, 'judge_correction', entry=old_id, cursor=2)
+        self.assertEqual((corrected['self_corrections'], corrected['interventions']), (1, 1))
+        self.assertEqual(corrected['errors'], [1, 2])
         restarted = self.command(quran, 'reset_open_play')
         self.assertEqual(restarted['phase'], 'ready')
         new_id = restarted['entries'][0]['id']
@@ -139,6 +144,13 @@ class MultiplayerArenaTests(TransactionTestCase):
         quran.refresh_from_db()
         self.assertFalse(quran.state['marks'])
         self.assertEqual(len(quran.state['entries']), 1)
+        closed = self.command(quran, 'end_early')
+        self.assertEqual(closed['phase'], 'finished')
+        self.assertTrue(closed['ended_early'])
+        quran.refresh_from_db()
+        self.assertTrue(quran.state['rounds'][new_id])
+        replacement = self.host.post(self.base+self.query, payload, format='json')
+        self.assertNotEqual(replacement.json()['id'], str(quran.pk))
 
         protected = self.create('quest')
         rejected = self.host.post(self.base+str(protected.pk)+'/'+self.query,
@@ -155,9 +167,9 @@ class MultiplayerArenaTests(TransactionTestCase):
         Question.objects.bulk_create([
             Question(edition=self.edition, bank=bank, prompt=f'{bank} question {index+1}',
                      options=['Right', 'Wrong', 'Wrong again', 'No answer'], correct=0,
-                     reference='[camp] Day 1 lesson' if bank==camp_class.name and index>=49 else 'General reference',
+                     reference='[camp] Day 1 lesson' if bank==camp_class.name and index>=98 else 'General reference',
                      created_by=official)
-            for bank, size in ((camp_class.name, 70), ('tie:'+camp_class.name, 7))
+            for bank, size in ((camp_class.name, 140), ('tie:'+camp_class.name, 7))
             for index in range(size)
         ])
         payload = dict(kind='quest', name='DIC Quest', class_id=camp_class.pk)
@@ -165,6 +177,8 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(open_game.status_code, 201, open_game.data)
         practice = Event.objects.get(pk=open_game.json()['id'])
         self.assertTrue(practice.state['rehearsal'])
+        self.assertTrue(practice.state['single_match'])
+        self.assertEqual(len(practice.state['board']), 20)
         self.assertTrue(all('Tahdheeb Upper' in q['prompt'] for q in practice.state['bank']))
         replay = self.host.post(self.base+self.query, {**payload, 'open_play': True}, format='json')
         self.assertEqual(replay.json()['id'], str(practice.pk))
@@ -176,6 +190,10 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(self.command(practice, 'reset_open_play')['scores'], [0,0])
         self.assertEqual(old_seat.get(session_url).status_code, 404)
         self.assertEqual(projector.get(session_url).json()['scores'], [0,0])
+        self.command(practice, 'pause')
+        closure = self.command(practice, 'end_early')
+        self.assertTrue(closure['ended_early'])
+        self.assertFalse(projector.get(session_url).json()['paused'])
 
         blocked = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
         self.assertEqual(blocked.status_code, 400)
@@ -201,18 +219,18 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(existing.json()['id'], str(game.pk))
         # Completing the remaining board advances the winner and leaves the next
         # match waiting for the host rather than starting its timer immediately.
-        for slot in range(1, 10):
+        for slot in range(1, 20):
             self.command(game, 'next')
             self.command(game, 'select', tile=slot)
             result = self.command(game, 'submit', option=0)
-        self.assertEqual(result['scores'], [50, 50])
+        self.assertEqual(result['scores'], [100, 100])
         self.command(game, 'next')
-        self.command(game, 'select', tile=10)
+        self.command(game, 'select', tile=20)
         self.command(game, 'submit', option=0)
         result = self.command(game, 'next')
         self.assertEqual(result['phase'], 'between')
         self.assertEqual(result['matches'][0]['winner']['id'], houses[0].pk)
-        self.assertEqual(result['matches'][0]['scores'], [60, 50])
+        self.assertEqual(result['matches'][0]['scores'], [110, 100])
 
     def test_quest_steal_and_quran_projector_privacy(self):
         game = self.create('quest')

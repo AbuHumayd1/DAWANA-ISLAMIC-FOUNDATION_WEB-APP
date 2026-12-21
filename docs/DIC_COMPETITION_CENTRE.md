@@ -61,9 +61,11 @@ and four girls’ houses form four same-gender quarter-final pairs. The winners
 advance to two semi-finals and one final. House names come from the edition’s
 active participant houses. There is no registration or representative form.
 
-**Play now** uses the loaded class questions and keeps its scores separate.
-**Start tournament** uses approved questions from that class. Each match uses
-ten questions. The 30-second direct question is worth 10 points and the
+**Play separate match** opens one match using the loaded class bank and keeps
+its scores separate. **Open official match** returns to the existing class
+tournament, including a paused match. Start a new official tournament only
+when the class bank has enough approved questions. New matches use twenty
+questions. The 30-second direct question is worth 10 points and the
 15-second steal is worth five.
 
 Launch the projector. Have the active house call a number and select it on the
@@ -72,10 +74,13 @@ their device, use **Show question and start timer**. The house can answer on
 its own device or say the answer and have the host tap it. Scoring, steals and
 turn changes are automatic. At the end of the board, show the match result or
 open a tie-breaker. Use **Start next match** when both houses are ready.
+**End match** closes a separate match. **End tournament** ends the official
+class tournament early without naming a winner. Recorded progress remains
+available for review.
 
 ## Qur’an Competition
 
-Open registration, select the lead judge first and choose any other judges.
+Use **Open camper sign-up** to let campers choose their ajzā’ in the Camper Portal. Select the lead judge first and choose any other judges. **Try with a sample contestant** opens a separate session.
 Use **Copy judge link** to share the Judges’ Desk with the panel. Each judge
 uses an individual active staff login with the competition Judge permission
 and a seat on the assigned panel. The Judge permission by itself grants access
@@ -112,7 +117,7 @@ material rows, use a `[camp]` reference with the lesson and source. Preview
 and fix validation errors, then import drafts, review the answers and approve.
 The class readiness panel shows approved questions and tie-breakers. Each
 Quest match uses 70% general Islamic knowledge and 30% camp materials.
-An eight-house tournament typically needs 49 general, 21 camp and seven reserves
+A new eight-house tournament needs 98 general, 42 camp and seven reserves
 per class.
 
 ## Recover during a session

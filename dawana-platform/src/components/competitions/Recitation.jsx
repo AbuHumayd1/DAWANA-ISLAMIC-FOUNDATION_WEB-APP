@@ -4,10 +4,9 @@ import './recitation.css'
 export function OpenRegistration({roster,create,busy}){
   const [panel,setPanel]=useState([])
   const [name,setName]=useState('Qur’an Competition')
-  const [scheduled,setScheduled]=useState('')
   return <section className="cc-card">
-    <h2>Open registration</h2>
-    <p>Campers choose their ajzā’ in the Camper Portal. Registration closes when the first contestant is called.</p>
+    <h2>Camper sign-up</h2>
+    <p>Campers choose their ajzā’ in the Camper Portal. Sign-up closes when you start the first recitation.</p>
     <h3>Choose judges</h3>
     <p>The first judge selected follows the recitation and records corrections for the panel.</p>
     {!roster.judges.length&&<p>No judges available. Assign judging access first.</p>}
@@ -17,11 +16,10 @@ export function OpenRegistration({roster,create,busy}){
       {j.name}{panel[0]===j.id?' · Lead judge':''}</label>)}</div>
     <details><summary>Competition details</summary>
       <label className="cc-field">Name<input value={name} onChange={e=>setName(e.target.value)}/></label>
-      <label className="cc-field">Scheduled start (WAT)<input type="datetime-local" value={scheduled} onChange={e=>setScheduled(e.target.value)}/></label>
       <p>1 juz · 4 × 10 lines<br/>2 or 3 ajzā’ · 6 × 15 lines</p>
       <p>Memorisation 50 · Tajweed 30 · Fluency 10 · Voice 10</p>
     </details>
-    <button className="cc-primary" disabled={busy||!panel.length||!name.trim()} onClick={()=>create({kind:'quran',guided:true,private_projection:true,name,scheduled_at:scheduled ? scheduled+':00+01:00' : null,judge_ids:panel})}>Open registration</button>
+    <button className="cc-primary" disabled={busy||!panel.length||!name.trim()} onClick={()=>create({kind:'quran',guided:true,private_projection:true,name,judge_ids:panel})}>Open camper sign-up</button>
   </section>
 }
 
@@ -44,30 +42,18 @@ export function Passage({game,follow}){
   </section>
 }
 
-function ContestantSchedule({ entry, action, busy }) {
-  return <details><summary>Schedule</summary>
-    <form onSubmit={event=>{
-      event.preventDefault()
-      const date = new FormData(event.currentTarget).get('slot')
-      action('schedule_contestant',{entry:entry.id,scheduled_at:date ? date+':00+01:00' : ''})
-    }}>
-      <label>Time (WAT) <input type="datetime-local" name="slot" defaultValue={
-        entry.scheduled_at ? new Date(Date.parse(entry.scheduled_at)+3600000).toISOString().slice(0,16) : ''
-      }/></label>
-      <button className="cc-button" disabled={busy}>Save time</button>
-    </form>
-  </details>
-}
-
 export function RecitationDesk({game:g,host,action,busy}){
   const [practiceParts,setPracticeParts] = useState([30])
+  const [selectedWord,setSelectedWord] = useState(null)
   if(!g.guided||g.paused||g.phase==='finished')return null
   const id=g.current_id
   const scored=g.scored?.[id]||0
   const finished=scored===g.judges
   const send=(name,data={})=>action(name,{entry:id,...data})
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)
-  const lead=(!host||g.rehearsal)&&g.is_lead&&g.passage&&!g.my_marks?.[id]
+  const lead=!host&&g.is_lead&&g.passage&&!g.my_marks?.[id]
+  const passageKey = JSON.stringify([g.id,id,g.slot,g.passage?.start,g.passage?.end])
+  const cursor = selectedWord?.passageKey === passageKey ? selectedWord.index : g.cursor
   return <section className="cc-card qr-desk">
     {host&&g.rehearsal&&g.phase==='ready'&&<form onSubmit={event=>{
       event.preventDefault()
@@ -88,25 +74,29 @@ export function RecitationDesk({game:g,host,action,busy}){
       return <details open key={category}><summary>{category} · {entries.length}</summary>
         {entries.map(e=><div key={e.id} className="qr-row"><span>{e.name} · Juz {e.parts.join(', ')}</span>
           {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>{
-            if(!g.registration||window.confirm('Close registration and call '+e.name+'?'))action('call',{entry:e.id})
-          }}>Call contestant</button>}{!g.rehearsal&&<ContestantSchedule key={e.scheduled_at||'unset'} entry={e} busy={busy} action={action}/>}</div>)}</details>
+            if(!g.registration||window.confirm('Close camper sign-up and start '+e.name+'’s recitation?'))action('call',{entry:e.id})
+          }}>Start recitation</button>}{}</div>)}</details>
     })}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
         <button className="cc-primary" key={slot} disabled={busy||g.used.includes(slot)} onClick={()=>send('pick',{slot})}>{slot+1}</button>)}</div></>}
       {pick&&!g.used.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
       {lead&&<div className="qr-judging-workspace">
-        <div className="qr-sticky"><strong>Question {g.slot+1} of {g.count}</strong><span>{g.interventions}/3 corrections · {g.question_marks} marks left</span>
+        <div className="qr-sticky"><strong>Question {g.slot+1} of {g.count}</strong><div className="qr-counts">
+          <span><b>{g.interventions}/3</b> judge interventions</span>
+          <span><b>{g.self_corrections || 0}</b> self-corrections</span>
+          <span><b>{g.question_marks}</b> marks left</span>
+        </div>
           <div className="cc-actions">{!g.closed&&<>
-            <button className="cc-button" disabled={busy} onClick={()=>send('self_correction')}>Self-correction (−1)</button>
-            <button className="cc-button qr-judge-correction" disabled={busy} onClick={()=>send('judge_correction')}>Judge correction (−2)</button>
+            <button className="cc-button" disabled={busy} onClick={()=>send('self_correction',{cursor})}>Self-correction (−1)</button>
+            <button className="cc-button qr-judge-correction" disabled={busy} onClick={()=>send('judge_correction',{cursor})}>Judge correction (−2)</button>
           </>}
           <button className="cc-button" disabled={busy||!g.can_undo} onClick={()=>send('undo')}>Undo</button>
           {!g.closed&&<button className="cc-primary" disabled={busy} onClick={()=>send('complete_question')}>Complete question</button>}</div>
         </div>
         {!g.closed&&<div className="qr-judging-passage">
-          <p>Tap the word being recited.</p>
-          <Passage key={g.slot} game={g} follow={i=>{if(!busy)send('follow',{cursor:i})}}/>
+          <p>Tap a word once to select it, then choose the correction.</p>
+          <Passage key={passageKey} game={{...g,cursor}} follow={index=>setSelectedWord({passageKey,index})}/>
         </div>}
       </div>}
       {g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!lead&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The lead judge is following the recitation.'}</p>}

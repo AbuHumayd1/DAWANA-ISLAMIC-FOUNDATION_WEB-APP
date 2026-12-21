@@ -150,6 +150,9 @@ def apply(s, action, d):
         r['cursor'] = integer(d.get('cursor'),0,sum(map(len,lines))-1)
         return
     cost = {'complete_question':0,'self_correction':1,'judge_correction':2}[action]
+    if cost and 'cursor' in d:
+        lines = passage(s['decks'][pid][r['slot']])['lines']
+        r['cursor'] = integer(d['cursor'], 0, sum(map(len, lines))-1)
     r['actions'].append(dict(cost=cost,cursor=r['cursor']))
     r['closed'] = not cost or sum(e['cost']==2 for e in r['actions'])==3
 
@@ -176,6 +179,7 @@ def project(s, role):
                    errors=[e['cursor'] for e in r['actions'] if e['cost']])
         if private:
             out.update(interventions=sum(e['cost']==2 for e in r['actions']),
+                       self_corrections=sum(e['cost']==1 for e in r['actions']),
                        can_undo=bool(r['actions']) and not s['marks'].get(pid),
                        memory=round(memory_units(s,pid)/count,2),
                        question_marks=round(remaining_units(r,count)/count,2))

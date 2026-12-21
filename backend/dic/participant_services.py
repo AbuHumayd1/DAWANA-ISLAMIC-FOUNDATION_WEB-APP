@@ -26,16 +26,22 @@ def eligibility(enrollment):
     item = RegistrationOrderItem.objects.select_related("order", "category").get(pk=enrollment.source_item_id)
     from .registration_cleanup import deleted_orders
     items = list(RegistrationOrderItem.objects.filter(participant_id=enrollment.participant_id, order__edition_id=enrollment.edition_id).exclude(order_id__in=deleted_orders().values('pk')).select_related("order"))
+    return evaluate_eligibility(enrollment, item, items)
+
+
+def evaluate_eligibility(enrollment, item, items, active_order=None):
     if item.participant_id != enrollment.participant_id or item.order.edition_id != enrollment.edition_id or item.category.edition_id != enrollment.edition_id:
         return {"eligible": False, "code": "invalid_source"}
     if len(items) > 1 and enrollment.source_review_fingerprint != source_fingerprint(items):
         return {"eligible": False, "code": "source_review_required"}
     if enrollment.restriction_reason:
         return {"eligible": False, "code": "restricted_review_required"}
-    order = RegistrationOrder.objects.select_related("current_price_revision").get(pk=item.order_id)
-    from .registration_cleanup import is_deleted
-    if is_deleted(order):
-        return {'eligible': False, 'code': 'registration_deleted'}
+    order = active_order
+    if order is None:
+        order = RegistrationOrder.objects.select_related("current_price_revision").get(pk=item.order_id)
+        from .registration_cleanup import is_deleted
+        if is_deleted(order):
+            return {'eligible': False, 'code': 'registration_deleted'}
     if order.status == RegistrationOrder.Status.CANCELLED:
         return {'eligible': False, 'code': 'registration_cancelled'}
     if order.registration_basis == 'tutor':

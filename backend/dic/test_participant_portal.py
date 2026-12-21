@@ -75,6 +75,24 @@ class PortalFixtures:
 
 @override_settings(**TEST_DELIVERY)
 class ParticipantPortalTests(PortalFixtures, TestCase):
+    def test_campsite_batch_matches_individual_booking_eligibility(self):
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        from .registration_scope import batch_operational_eligibility, operational_eligibility
+
+        candidates = [
+            CampEnrollment(participant=item.participant, edition=self.edition, source_item=item)
+            for item in self.paid_order.items.select_related('participant')
+        ]
+        with CaptureQueriesContext(connection) as individual_queries:
+            individual = [operational_eligibility(candidate) for candidate in candidates]
+        with CaptureQueriesContext(connection) as batch_queries:
+            evaluate = batch_operational_eligibility(self.edition)
+            combined = [evaluate(candidate) for candidate in candidates]
+        self.assertTrue(individual[0]['eligible'])
+        self.assertEqual(combined, individual)
+        self.assertLess(len(batch_queries), len(individual_queries))
+
     def test_otp_session_scope_multi_participant_and_minimal_payload(self):
         client, response = self.login()
         self.assertNotIn('token', str(response.json()).lower())

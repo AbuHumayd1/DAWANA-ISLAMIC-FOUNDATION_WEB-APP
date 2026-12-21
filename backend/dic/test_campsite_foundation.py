@@ -90,14 +90,17 @@ class CampsiteFoundationTests(SimpleTestCase):
              patch('dic.campsite_api.CampEnrollment') as enrollment_model, \
              patch('dic.campsite_api.HouseAllocation.objects') as housing, \
              patch('dic.campsite_api.DigitalIDIssue.objects') as issues, \
-             patch('dic.campsite_api.eligibility',side_effect=outcome) as eligibility_check, \
+             patch('dic.campsite_api.batch_operational_eligibility') as eligibility_batch, \
              patch('dic.campsite_api.connection.introspection.table_names',return_value=[]):
             items.filter.return_value.select_related.return_value.order_by.return_value = rows[:4]+[rows[0]]
             enrollment_model.objects.filter.return_value.select_related.return_value = enrollments
             enrollment_model.return_value = SimpleNamespace(participant_id=2)
             housing.filter.return_value.values_list.return_value = [1,99]
             issues.filter.return_value.exclude.return_value.values.return_value.distinct.return_value.count.return_value = 1
+            eligibility_check = eligibility_batch.return_value
+            eligibility_check.side_effect = outcome
             result = campsite_metrics(edition)
+            eligibility_batch.assert_called_once_with(edition)
             active.return_value.filter.assert_called_once_with(edition=edition)
             items.filter.assert_called_once_with(order__in=active.return_value.filter.return_value)
             enrollment_model.objects.filter.assert_called_once_with(edition=edition)
