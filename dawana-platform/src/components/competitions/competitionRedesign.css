@@ -255,3 +255,20 @@
   .cc-bracket { grid-template-columns:1fr }
   .cc-centre-nav > label { width:100% }
 }
+
+.cc-centre-nav h1 {
+  font-size:clamp(2.15rem,4.25vw,3.6rem);
+  font-weight:650;
+  line-height:1.05;
+  letter-spacing:-.035em;
+}
+.cc-competition-hub { margin-top:.8rem }
+.cc-competition-hub a strong {
+  font-family:var(--dic-head);
+  font-weight:600;
+  letter-spacing:-.017em;
+}
+.cc-workspace-head h2 { font-weight:640; line-height:1.12 }
+.cc-action-hint { max-width:64ch; color:var(--text-muted); line-height:1.5 }
+.cc-quest-class .cc-actions + small { display:block; margin-top:.6rem }
+.cc-centre .cc-event > button:not(.cc-primary) { align-self:center }
