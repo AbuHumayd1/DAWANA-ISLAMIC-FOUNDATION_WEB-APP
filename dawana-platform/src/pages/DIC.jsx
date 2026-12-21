@@ -4,11 +4,12 @@ import './DICCampaign.css'
 import { clearRegistrationDraft, paymentProtectionRequired, retainedRegistrationDraft } from '../services/registrationDraft'
 import { privateDraft, registrationSubmission, backendUrl } from '../services/productionContract'
 import { PortalContinuation } from '../components/dic/PortalPhase3'
-import { registrationExpired, resumablePaymentReference } from '../services/orderLifecycle'
+import { registrationExpired } from '../services/orderLifecycle'
 import PrimaryRegistrantFields from '../components/dic/PrimaryRegistrantFields'
+import AccountCheckoutRecovery from '../components/dic/AccountCheckoutRecovery'
 import { primaryRegistrantPayload, registrationCredentialsPayload } from '../services/bookingContact'
 import TutorRegistration from '../components/dic/TutorRegistration'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Container } from '../components/layout/SiteChrome'
 import CategorySelection from '../components/dic/CategorySelection'
@@ -20,7 +21,7 @@ import DICInfoPanel from '../components/dic/DICCampInfo'
 import CampShowcase from '../components/dic/CampShowcase'
 import PublishedStudioArchive from '../components/media/PublishedStudioArchive'
 import CamperBrand from '../components/dic/CamperBrand'
-import { resolvePaymentReturn, preparePaymentReturn, paystackCheckoutUrl, paymentReturnSetupMessage } from '../services/paymentReturnApi'
+import { preparePaymentReturn, paystackCheckoutUrl, paymentReturnSetupMessage } from '../services/paymentReturnApi'
 import { occupations, maritalOptions, participantBackground } from '../components/dic/participantOptions'
 import Field from '../components/dic/RegistrationField'
 import { AgeDisclosureFields, OptionalMeasurements } from '../components/dic/RegistrationPrivacyFields'
@@ -246,30 +247,34 @@ function ParticipantCard({ participant, index, category, fee, priceType, onEdit,
   return <article className="participant-card"><div className="participant-card-copy"><span className="participant-number">Participant {index + 1}</span><h3>{participant.fullName}</h3><span className="status-pill">{participant.academicStatus}</span><p>{participant.email} · {participant.phone}</p><p>{privacySummary(participant)}</p><p>Height: {participant.height ? `${participant.height} cm` : "Not supplied"} ? Weight: {participant.weight ? `${participant.weight} kg` : "Not supplied"}</p>{participantBackground(participant) && <p>{participantBackground(participant)}</p>}<p>Category: <strong>{category?.name || 'Unavailable category'}</strong></p><p>Registration fee: <strong>{fee === null ? 'Not available' : formatNgn(fee)}{priceType ? ` · ${priceType === 'early_bird' ? 'Early bird' : 'Regular'}` : ''}</strong></p></div>{!locked && <div className="participant-actions"><button type="button" onClick={onEdit}>Edit</button><button className="remove" type="button" onClick={onRemove}>Remove</button></div>}</article>
 }
 
-function RegistrationSummary({ flow, categories, onAdd, onEdit, onRemove, onCheckout, options }) {
-  const locked = Boolean(flow.orderId || flow.submissionUncertain)
+function RegistrationSummary({ flow, categories, onAdd, onEdit, onRemove, onCheckout, options, busy, error, registrationCredentials, onCredentials }) {
+  const locked = Boolean(flow.orderId || busy || flow.submissionUncertain)
   const serverItems = flow.orderSummary?.items || []
   const total = flow.orderSummary
     ? flow.orderSummary.total_amount_ngn
     : estimateRegistrationTotal(flow.participants, categories)
-  return <section className="dic-summary"><Container><div className="dic-flow-hero"><div><span className="eyebrow">DARUL ISLAM CAMP · DIC</span><h1>Registration summary</h1><p>Review each participant before continuing to checkout.</p></div></div>{options?.early_bird_cutoff_at_lagos && <FlowMessage>Early-bird price is secured only when payment completes before {formatLagosDateTime(options.early_bird_cutoff_at_lagos)} (Africa/Lagos).</FlowMessage>}<RegistrationProgress current="summary" /><FlowMessage kind={locked ? 'info' : 'error'}>{locked ? 'The submitted order is locked to protect its accepted price history. Continue to checkout to resume payment.' : null}</FlowMessage><div className="dic-add-note"><span>Registering together? Add another participant to this booking.</span>{!locked && <button className="button button-small" type="button" onClick={onAdd}>+ Add participant</button>}</div><div className="dic-summary-layout"><div><div className="dic-summary-heading"><h2>Registered participants</h2><span>{flow.participants.length} {flow.participants.length === 1 ? 'participant' : 'participants'}</span></div>{flow.participants.map((participant, index) => { const category = categories.find((item) => String(item.id) === String(participant.categoryId)); const item = serverItems[index]; const fee = item ? item.fee_ngn : categoryFee(category); return <ParticipantCard key={participant.id} participant={participant} index={index} category={item ? { name: item.category_name } : category} fee={fee} priceType={item?.price_type} locked={locked} onEdit={() => onEdit(index)} onRemove={() => onRemove(index)} /> })}</div><aside className="summary-box"><h2>Registration summary</h2><p>{options?.name || 'Darul Islam Camp'}</p><hr /><div className="dic-summary-line"><span>Participants</span><strong>{flow.participants.length}</strong></div><div className="dic-summary-line"><span>{flow.orderSummary ? 'Confirmed total' : 'Estimated total'}</span><strong>{total === null ? 'Pricing incomplete' : formatNgn(total)}</strong></div><small>{total === null ? 'Pricing is incomplete for one or more participants. Review the selected categories.' : flow.orderSummary ? 'This is the accepted total for your booking.' : 'Your final fee is confirmed when the order is created.'}</small><button className="button" type="button" onClick={onCheckout}>Continue to checkout →</button>{!locked && <button className="button button-outline" type="button" onClick={onAdd}>+ Add another participant</button>}</aside></div></Container></section>
+  return <section className="dic-summary"><Container><div className="dic-flow-hero"><div><span className="eyebrow">DARUL ISLAM CAMP · DIC</span><h1>Registration summary</h1><p>Review each participant before continuing to checkout.</p></div></div>{options?.early_bird_cutoff_at_lagos && <FlowMessage>Early-bird price is secured only when payment completes before {formatLagosDateTime(options.early_bird_cutoff_at_lagos)} (Africa/Lagos).</FlowMessage>}<RegistrationProgress current="summary" /><FlowMessage kind={locked ? 'info' : 'error'}>{locked ? 'Booking details are locked while the order is being saved or recovered.' : null}</FlowMessage><div className="dic-add-note"><span>Registering together? Add another participant to this booking.</span>{!locked && <button className="button button-small" type="button" onClick={onAdd}>+ Add participant</button>}</div><div className="dic-summary-layout"><div><div className="dic-summary-heading"><h2>Registered participants</h2><span>{flow.participants.length} {flow.participants.length === 1 ? 'participant' : 'participants'}</span></div>{flow.participants.map((participant, index) => { const category = categories.find((item) => String(item.id) === String(participant.categoryId)); const item = serverItems[index]; const fee = item ? item.fee_ngn : categoryFee(category); return <ParticipantCard key={participant.id} participant={participant} index={index} category={item ? { name: item.category_name } : category} fee={fee} priceType={item?.price_type} locked={locked} onEdit={() => onEdit(index)} onRemove={() => onRemove(index)} /> })}</div><aside className="summary-box"><h2>Registration summary</h2><p>{options?.name || 'Darul Islam Camp'}</p><hr /><div className="dic-summary-line"><span>Participants</span><strong>{flow.participants.length}</strong></div><div className="dic-summary-line"><span>{flow.orderSummary ? 'Confirmed total' : 'Estimated total'}</span><strong>{total === null ? 'Pricing incomplete' : formatNgn(total)}</strong></div><small>{total === null ? 'Pricing is incomplete for one or more participants. Review the selected categories.' : flow.orderSummary ? 'This is the accepted total for your booking.' : 'Your final fee is confirmed when the order is created.'}</small>{flow.orderId ? <button className="button" type="button" onClick={onCheckout}>Continue to checkout →</button> : <form onSubmit={onCheckout}>
+    <PrimaryRegistrantFields readOnly contact={flow.primaryRegistrant} credentials={registrationCredentials} onCredentials={onCredentials} credentialsLocked={busy} />
+    <FlowMessage kind="error">{error}</FlowMessage>
+    <button className="button" type="submit" disabled={busy || total === null}>{busy ? 'Saving registration…' : 'Save registration and continue'}</button>
+    </form>}{!locked && <button className="button button-outline" type="button" onClick={onAdd}>+ Add another participant</button>}</aside></div></Container></section>
 }
 
 function CheckoutSummary({ flow, categories, options }) {
   const items = flow.orderSummary?.items || []
   const total = flow.orderSummary ? flow.orderSummary.total_amount_ngn : estimateRegistrationTotal(flow.participants, categories)
-  return <div className="checkout-summary"><h2>Registration summary</h2><p>{options?.name || 'Darul Islam Camp'} · {formatDate(options?.camp_start_date)} – {formatDate(options?.camp_end_date)} · {options?.venue || 'Venue to be announced'}</p>{flow.participants.map((participant, index) => { const category = categories.find((item) => String(item.id) === String(participant.categoryId)); const item = items[index]; const fee = item?.fee_ngn ?? categoryFee(category); return <div className="checkout-row" key={participant.id}><span>{participant.fullName}<small>{participantBackground(participant)}</small><small>{item?.category_name || category?.name || 'Category unavailable'}{item?.price_type ? ` · ${item.price_type === 'early_bird' ? 'Early-bird price' : 'Regular price'}` : ''}</small></span><strong>{fee === undefined || fee === null ? 'Not available' : formatNgn(fee)}</strong></div>})}<div className="checkout-row checkout-total"><span>{flow.orderSummary ? 'Total' : 'Current estimated total'}</span><strong>{total === null ? 'Pricing incomplete' : formatNgn(total)}</strong></div>{total === null && <p role="status">Pricing is incomplete for one or more participants. Review the selected categories before submitting.</p>}{options?.early_bird_cutoff_at_lagos && <small>Early-bird fee is secured only by payment completed before {formatLagosDateTime(options.early_bird_cutoff_at_lagos)} (Africa/Lagos).</small>}</div>
+  const participants = flow.participants.length ? flow.participants : items.map(item => ({
+    id: item.participant_id, fullName: item.participant_snapshot?.full_name,
+  }))
+  return <div className="checkout-summary"><h2>Registration summary</h2><p>{options?.name || 'Darul Islam Camp'} · {formatDate(options?.camp_start_date)} – {formatDate(options?.camp_end_date)} · {options?.venue || 'Venue to be announced'}</p>{participants.map((participant, index) => { const category = categories.find((item) => String(item.id) === String(participant.categoryId)); const item = items[index]; const fee = item?.fee_ngn ?? categoryFee(category); return <div className="checkout-row" key={participant.id}><span>{participant.fullName}<small>{participantBackground(participant)}</small><small>{item?.category_name || category?.name || 'Category unavailable'}{item?.price_type ? ` · ${item.price_type === 'early_bird' ? 'Early-bird price' : 'Regular price'}` : ''}</small></span><strong>{fee === undefined || fee === null ? 'Not available' : formatNgn(fee)}</strong></div>})}<div className="checkout-row checkout-total"><span>{flow.orderSummary ? 'Total' : 'Current estimated total'}</span><strong>{total === null ? 'Pricing incomplete' : formatNgn(total)}</strong></div>{total === null && <p role="status">Pricing is incomplete for one or more participants. Review the selected categories before submitting.</p>}{options?.early_bird_cutoff_at_lagos && <small>Early-bird fee is secured only by payment completed before {formatLagosDateTime(options.early_bird_cutoff_at_lagos)} (Africa/Lagos).</small>}</div>
 }
 
-function Checkout({ onFresh, flow, categories, options, accessToken, busy, error, paymentNotice, repricingOffer, onAcceptRepricing, onBack, onCreateOrder, onResume, onInitialize, onRetryGrant, onVerify, onCheckoutClosed, onPrimaryContact, registrationCredentials, onCredentials }) {
+function Checkout({ flow, categories, options, accessToken, busy, error, paymentNotice, repricingOffer, onAcceptRepricing, onBack, onInitialize, onRetryGrant, onVerify, onCheckoutClosed, onNewRegistration }) {
   const [expiryClock, setExpiryClock] = useState(() => Date.now())
   useEffect(() => { const timer = setInterval(() => setExpiryClock(Date.now()), 1000); return () => clearInterval(timer) }, [])
   const orderExpired = registrationExpired(flow.orderSummary?.lifecycle, expiryClock)
-  const requiresRecovery = Boolean(flow.orderId && !accessToken)
-  const needsOrder = !flow.orderId
   const canVerify = Boolean(accessToken && flow.paymentReference)
-  const retryingOrder = needsOrder && flow.submissionUncertain
-  return <section className="dic-summary"><Container><div className="dic-flow-hero"><div><span className="eyebrow">DARUL ISLAM CAMP · REGISTRATION</span><h1>Checkout</h1><p>Review your grouped registration.</p></div></div><RegistrationProgress current="checkout" /><div className="checkout-box"><PrimaryRegistrantFields readOnly participants={flow.participants} housingReference={options?.housing_age_reference_date} contact={flow.primaryRegistrant} onChange={onPrimaryContact} credentials={registrationCredentials} onCredentials={onCredentials} credentialsLocked={Boolean(accessToken || busy)} locked={Boolean(flow.orderId || busy || flow.submissionUncertain)} /><CheckoutSummary flow={flow} categories={categories} options={options} />{(flow.orderId || flow.submissionUncertain) && <button className="button button-outline" type="button" disabled={busy} onClick={onFresh}>Start New Registration</button>}<FlowMessage kind="error">{error}</FlowMessage><FlowMessage kind={paymentNotice?.kind || 'info'}>{paymentNotice?.text}</FlowMessage>{repricingOffer && <div className="payment-placeholder" role="alert"><strong>Updated amount requires your approval</strong><p>Your early-bird quote expired before payment was completed. The registration and participant details are preserved. An earlier Paystack authorization may still be active; do not use its old checkout link. A payment will be accepted only if Paystack confirms its amount and completion time.</p>{repricingOffer.items.map((item, index) => <p key={`${item.category_name}-${index}`}>{item.category_name} — {item.price_type === 'early_bird' ? 'Early bird' : 'Regular'}: {formatNgn(item.fee_ngn)}</p>)}<p><strong>Revised total: {formatNgn(repricingOffer.total_amount_ngn)}</strong></p><button className="button" type="button" onClick={onAcceptRepricing} disabled={busy}>{busy ? 'Updating secure quote…' : 'Accept revised amount and continue'}</button></div>}{requiresRecovery && <div className="payment-placeholder"><strong>Secure checkout needs to be restored</strong><p>Recover this booking to continue. Existing payments will be checked before another checkout is offered.</p></div>}{flow.orderId && accessToken && <div className="payment-placeholder"><strong>{flow.paymentStatus === 'paid' ? 'Payment verified' : 'Paystack checkout'}</strong><p>{flow.paymentStatus === 'paid' ? 'The registration service has confirmed this payment.' : 'Checkout opens in a separate tab so this page can securely verify your payment when you return. A redirect alone never confirms payment.'}</p>{flow.paymentReference && <span>Payment reference: {flow.paymentReference}</span>}{flow.authorizationUrl && flow.returnReady && !repricingOffer && !orderExpired && <><a className="button button-outline dic-checkout-link" href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Paystack checkout in a new tab ↗</a><button className="text-link dic-checkout-closed" type="button" onClick={onCheckoutClosed}>I cancelled or closed checkout</button></>}</div>}<div className="dic-form-actions"><button className="text-link" type="button" onClick={onBack} disabled={busy}>← Back to summary</button>{needsOrder ? <button className="button" type="button" onClick={onCreateOrder} disabled={busy || estimateRegistrationTotal(flow.participants, categories) === null}>{busy ? 'Submitting secure order…' : retryingOrder ? 'Retry order submission safely →' : 'Pay Now'}</button> : requiresRecovery ? <button className="button" type="button" onClick={onResume} disabled={busy}>{busy ? 'Restoring secure session…' : 'Restore secure checkout →'}</button> : flow.paymentStatus === 'paid' ? <button className="button" type="button" disabled>Payment confirmed</button> : orderExpired ? <><p role="status">This registration expired after 24 hours. Do not pay again. Staff can reconcile an existing payment.</p>{canVerify && <button className="button" type="button" onClick={onVerify} disabled={busy}>Verify existing payment</button>}</> : repricingOffer ? null : flow.authorizationUrl && !flow.returnReady ? <button className="button" type="button" onClick={onRetryGrant} disabled={busy}>{busy ? 'Securing return session?' : 'Retry secure return setup'}</button> : canVerify ? <div className="dic-payment-actions">{!orderExpired && flow.paymentStatus === 'failed' && <button className="button button-outline" type="button" onClick={onInitialize} disabled={busy}>{busy ? 'Starting…' : 'Try payment again'}</button>}<button className="button" type="button" onClick={onVerify} disabled={busy}>{busy ? 'Verifying with Paystack…' : 'I have returned — verify payment'}</button></div> : <button className="button" type="button" onClick={onInitialize} disabled={busy}>{busy ? 'Connecting to Paystack…' : 'Prepare Paystack checkout →'}</button>}</div></div></Container></section>
+  return <section className="dic-summary"><Container><div className="dic-flow-hero"><div><span className="eyebrow">DARUL ISLAM CAMP · REGISTRATION</span><h1>Checkout</h1><p>Review your grouped registration.</p></div></div><RegistrationProgress current="checkout" /><div className="checkout-box"><PrimaryRegistrantFields readOnly contact={flow.primaryRegistrant} /><CheckoutSummary flow={flow} categories={categories} options={options} /><FlowMessage kind="error">{error}</FlowMessage><FlowMessage kind={paymentNotice?.kind || 'info'}>{paymentNotice?.text}</FlowMessage>{repricingOffer && <div className="payment-placeholder" role="alert"><strong>Updated amount requires your approval</strong><p>Your early-bird quote expired before payment was completed. The registration and participant details are preserved. An earlier Paystack authorization may still be active; do not use its old checkout link. A payment will be accepted only if Paystack confirms its amount and completion time.</p>{repricingOffer.items.map((item, index) => <p key={`${item.category_name}-${index}`}>{item.category_name} — {item.price_type === 'early_bird' ? 'Early bird' : 'Regular'}: {formatNgn(item.fee_ngn)}</p>)}<p><strong>Revised total: {formatNgn(repricingOffer.total_amount_ngn)}</strong></p><button className="button" type="button" onClick={onAcceptRepricing} disabled={busy}>{busy ? 'Updating secure quote…' : 'Accept revised amount and continue'}</button></div>}{flow.orderId && accessToken && <div className="payment-placeholder"><strong>{flow.paymentStatus === 'paid' ? 'Payment verified' : 'Paystack checkout'}</strong><p>{flow.paymentStatus === 'paid' ? 'The registration service has confirmed this payment.' : 'Checkout opens in a separate tab so this page can securely verify your payment when you return. A redirect alone never confirms payment.'}</p>{flow.paymentReference && <span>Payment reference: {flow.paymentReference}</span>}{flow.authorizationUrl && flow.returnReady && !repricingOffer && !orderExpired && <><a className="button button-outline dic-checkout-link" href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Paystack checkout in a new tab ↗</a><button className="text-link dic-checkout-closed" type="button" onClick={onCheckoutClosed}>I cancelled or closed checkout</button></>}</div>}<div className="dic-form-actions">{flow.participants.length > 0 && <button className="text-link" type="button" onClick={onBack} disabled={busy}>← Back to summary</button>}{flow.paymentStatus === 'paid' ? <button className="button" type="button" disabled>Payment confirmed</button> : orderExpired ? <><p role="status">This registration expired after 24 hours. Do not pay again. Staff can reconcile an existing payment.</p>{canVerify && <button className="button" type="button" onClick={onVerify} disabled={busy}>Verify existing payment</button>}<button className="text-link" type="button" onClick={onNewRegistration}>Start a separate registration</button></> : repricingOffer ? null : flow.authorizationUrl && !flow.returnReady ? <button className="button" type="button" onClick={onRetryGrant} disabled={busy}>{busy ? 'Securing return session?' : 'Retry secure return setup'}</button> : canVerify ? <div className="dic-payment-actions">{!orderExpired && flow.paymentStatus === 'failed' && <button className="button button-outline" type="button" onClick={onInitialize} disabled={busy}>{busy ? 'Starting…' : 'Try payment again'}</button>}<button className="button" type="button" onClick={onVerify} disabled={busy}>{busy ? 'Verifying with Paystack…' : 'I have returned — verify payment'}</button></div> : <button className="button" type="button" onClick={onInitialize} disabled={busy}>{busy ? 'Connecting to Paystack…' : 'Pay Now'}</button>}</div></div></Container></section>
 }
 
 function Confirmation({ flow, onReset }) {
@@ -298,6 +303,8 @@ function RegularDIC() {
   const [optionsError, setOptionsError] = useState('')
   const [editing, setEditing] = useState(null)
   const [busy, setBusy] = useState(false)
+  const savingOrder = useRef(false)
+  const startingPayment = useRef(false)
   const [error, setError] = useState(loadedFlow.expired && (loadedFlow.flow.orderId || loadedFlow.flow.submissionUncertain) ? 'An earlier order may still need a payment-status check.' : '')
   // Credentials never enter flow, sessionStorage, router state or payment data.
   const [registrationCredentials, setRegistrationCredentials] = useState({ username: '', password: '', password_confirmation: '' })
@@ -336,21 +343,6 @@ function RegularDIC() {
       .catch((loadError) => { if (active) rejectOptions(loadError) })
     return () => { active = false }
   }, [receiveOptions, rejectOptions])
-
-  useEffect(() => {
-    if (!flow.orderId || flow.participants.length || !paymentProtectionRequired(flow)) return undefined
-    let active = true
-    // Existing cookie authority may prove a legacy order never reached payment.
-    // An unauthorized/missing/uncertain response never clears a financial hint.
-    resolvePaymentReturn({ order_id: flow.orderId }).then(result => {
-      const order = result?.order
-      if (active && order?.order_id === flow.orderId && order.payment_requested === false
-          && ['pending', 'failed'].includes(order.payment_status)) {
-        clearSavedFlow(); setFlow(emptyFlow()); setError(''); navigate('/dic/register', { replace: true })
-      }
-    }).catch(() => { /* The protected status link remains available. */ })
-    return () => { active = false }
-  }, [flow.orderId, flow.participants.length, flow.paymentRequested, navigate])
 
   const retryOptions = () => {
     setOptionsState('loading')
@@ -445,6 +437,11 @@ function RegularDIC() {
       }
       await establishReturnGrant(nextFlow, token)
     } catch (paymentError) {
+      if ([401, 404].includes(paymentError.statusCode)) {
+        setAccessToken(null)
+        setError('Sign in to restore secure access to this booking.')
+        return
+      }
       const notStarted = paymentError.body?.payment_not_initiated === true
       if (notStarted) persistFlow({ ...paymentFlow, paymentRequested: false })
       if (paymentError.body?.repricing_required && paymentError.body?.quote) {
@@ -533,90 +530,74 @@ function RegularDIC() {
     }
   }
 
-  const createOrder = async () => {
-    if (busy || flow.participants.length === 0) return
+  const createOrder = async (event) => {
+    event.preventDefault()
+    if (savingOrder.current || busy || !flow.participants.length) return
+    if (flow.orderId) { go('checkout'); return }
+    // Read the actual fields submitted by the browser, including password-manager autofill.
+    const fields = new FormData(event.currentTarget)
+    const credentials = {
+      username: fields.get('accountUsername'), password: fields.get('accountPassword'),
+      password_confirmation: fields.get('accountConfirmation'), mode: fields.get('accountMode'),
+    }
+    savingOrder.current = true
+    setRegistrationCredentials(credentials)
     setBusy(true)
     setError('')
     setPaymentNotice(null)
     try {
-      const payload = registrationSubmission(flow, registrationCredentials, primaryRegistrantPayload, participantPayload, registrationCredentialsPayload)
+      const payload = registrationSubmission(flow, credentials, primaryRegistrantPayload, participantPayload, registrationCredentialsPayload)
+      // Save the idempotency hint before submission. A lost response must not
+      // silently send a new booking under a different key after a refresh.
+      const submitting = { ...flow, submissionUncertain: true }
+      if (!saveFlow(submitting)) throw new Error('Enable browser storage before saving the registration.')
       const created = await createRegistrationOrder(payload, flow.idempotencyKey)
       setRegistrationCredentials({ username: '', password: '', password_confirmation: '' })
-      const { access_token: newAccessToken, ...safeOrderSummary } = created
-      const nextFlow = {
-        ...flow,
-        orderId: created.order_id,
-        orderSummary: safeOrderSummary,
-        paymentStatus: created.payment_status,
-        submissionUncertain: false,
-        expiresAt: Date.now() + DRAFT_LIFETIME_MS,
-      }
-      persistFlow(nextFlow)
-      setAccessToken(newAccessToken)
+      const { access_token: token, ...orderSummary } = created
+      persistFlow({ ...flow, orderId: created.order_id, orderSummary, paymentStatus: created.payment_status,
+        submissionUncertain: false, expiresAt: Date.now() + DRAFT_LIFETIME_MS })
+      setAccessToken(token)
       if (created.payment_status === 'paid') {
-        await preparePaymentReturn(created.order_id, newAccessToken)
-        setFlow((current) => ({ ...current, orderSummary: safeOrderSummary, paymentStatus: 'paid' }))
-        clearSavedFlow()
-        go('confirmation')
-      } else {
-        await initializeForOrder(created.order_id, newAccessToken, safeOrderSummary)
+        try {
+          await preparePaymentReturn(created.order_id, token)
+          clearSavedFlow()
+          navigate(`/dic/register/confirmation/${created.order_id}`)
+          return
+        } catch {
+          setPaymentNotice({ kind: 'info', text: 'Payment is confirmed. The booking is available in your participant portal.' })
+        }
       }
+      go('checkout')
     } catch (createError) {
-      if (createError.body?.code === 'account_conflict') {
-        setRegistrationCredentials(current => ({ ...current, mode: 'existing', password: '', password_confirmation: '' }))
-      }
       const uncertain = createError.statusCode === 0 || createError.statusCode >= 500
-      if (uncertain) {
-        persistFlow({ ...flow, submissionUncertain: true })
-      }
-      setError(getErrorMessage(createError, 'Your order could not be submitted. Review the details and retry.'))
+        || (createError.statusCode >= 200 && createError.statusCode < 300)
+      if (uncertain) persistFlow({ ...flow, submissionUncertain: true })
+      else saveFlow(flow)
+      setError(getErrorMessage(createError, 'Your registration could not be saved. Review the account details and retry.'))
     } finally {
+      savingOrder.current = false
       setBusy(false)
     }
   }
 
-  const resumeCheckout = async () => {
-    if (busy) return
+  const recoverCheckout = async ({ order_id: orderId, accessToken: token }) => {
+    if (!token || (flow.orderId && flow.orderId !== orderId)) return
     setBusy(true)
     setError('')
-    setPaymentNotice(null)
     try {
-      const restored = await createRegistrationOrder(
-        registrationSubmission(flow, registrationCredentials, primaryRegistrantPayload, participantPayload, registrationCredentialsPayload),
-        flow.idempotencyKey,
-      )
-      setRegistrationCredentials({ username: '', password: '', password_confirmation: '' })
-      const { access_token: newAccessToken, ...safeOrderSummary } = restored
-      setAccessToken(newAccessToken)
-      const restoredOrder = await getRegistrationOrder(restored.order_id, newAccessToken)
-      const normalizedItems = restoredOrder.items.map((item) => ({
-        ...item,
-        category_name: item.category_name_snapshot,
-        fee_ngn: item.current_fee_ngn ?? item.fee_snapshot_ngn,
-        price_type: item.current_price_type,
-      }))
-      const nextFlow = {
-        ...flow,
-        orderId: restored.order_id,
-        orderSummary: { ...safeOrderSummary, ...restoredOrder, items: normalizedItems },
-        paymentStatus: restoredOrder.payment_status,
+      const order = await getRegistrationOrder(orderId, token)
+      const items = order.items.map(item => ({ ...item, category_name: item.category_name_snapshot,
+        fee_ngn: item.current_fee_ngn ?? item.fee_snapshot_ngn, price_type: item.current_price_type }))
+      persistFlow({
+        ...flow, orderId, orderSummary: { ...order, items }, paymentStatus: order.payment_status,
+        primaryRegistrant: { fullName: order.primary_registrant.full_name, email: order.primary_registrant.email,
+          phone: order.primary_registrant.phone },
         submissionUncertain: false,
-      }
-      persistFlow(nextFlow)
-      if (restoredOrder.payment_status === 'paid') {
-        await preparePaymentReturn(restored.order_id, newAccessToken)
-        clearSavedFlow()
-        go('confirmation')
-      } else {
-        await initializeForOrder(restored.order_id, newAccessToken, nextFlow.orderSummary)
-      }
-    } catch (resumeError) {
-      setError(resumeError.statusCode === 404
-        ? 'This secure checkout access is expired or revoked. Use verified registration recovery or contact the DIC team; do not register or pay again.'
-        : getErrorMessage(resumeError, 'The secure checkout could not be restored. Keep this tab open and retry.'))
-    } finally {
-      setBusy(false)
-    }
+      })
+      setAccessToken(token)
+    } catch (error) {
+      setError(getErrorMessage(error, 'This saved booking could not be opened.'))
+    } finally { setBusy(false) }
   }
 
   const verifyCurrentPayment = async () => {
@@ -655,12 +636,13 @@ function RegularDIC() {
   }
 
   const startAnotherPayment = async () => {
-    if (!flow.orderId || !accessToken || busy) return
+    if (!flow.orderId || !accessToken || busy || startingPayment.current) return
+    startingPayment.current = true
     setBusy(true)
     setError('')
     setPaymentNotice(null)
-    await initializeForOrder(flow.orderId, accessToken)
-    setBusy(false)
+    try { await initializeForOrder(flow.orderId, accessToken) }
+    finally { startingPayment.current = false; setBusy(false) }
   }
   const reportCheckoutClosed = () => setPaymentNotice({
     kind: 'info',
@@ -673,15 +655,31 @@ function RegularDIC() {
   const currentStep = step === 'confirmation' && flow.paymentStatus !== 'paid' ? 'checkout' : step
 
   const paymentUncertain = paymentProtectionRequired(flow)
-  const freshRegistration = () => {
-    // A fresh local draft never mutates old orders or transfers their authority.
-    clearSavedFlow(); setFlow(emptyFlow()); setAccessToken(null)
+  const recoveryNeeded = paymentUncertain || Boolean(flow.orderId || (flow.submissionUncertain && !flow.participants.length))
+  const startSeparateRegistration = () => {
+    clearSavedFlow()
+    setFlow(emptyFlow())
     setRegistrationCredentials({ username: '', password: '', password_confirmation: '' })
-    setError(''); setPaymentNotice(null); setRepricingOffer(null); setEditing(null); go('form')
+    setAccessToken(null)
+    setError('')
+    setPaymentNotice(null)
+    setRepricingOffer(null)
+    setEditing(null)
+    go('form')
   }
-  const interruption = <section className="dic-summary"><Container><div className="confirmation-box"><h1>{paymentUncertain ? 'Check your existing payment' : 'Start a new registration'}</h1><p>{paymentUncertain ? 'An existing order may have a payment in progress. You can check it separately or start an independent registration. Previous orders and payments remain unchanged.' : 'If you left before submitting an order or starting payment, you can begin the normal registration again.'}</p><button className="button" type="button" onClick={freshRegistration}>Start New Registration</button>{paymentUncertain ? <><Link className="button" to={flow.orderId ? `/dic/register/confirmation/${flow.orderId}` : '/dic/register/payment-return'}>Check existing payment status</Link><Link className="button button-outline" to="/dic/participant">Account sign in and password help</Link></> : null}</div></Container></section>
-  if (step === 'recovery') return paymentUncertain ? interruption : <Navigate to="/dic/register" replace />
-  if (paymentUncertain && ['landing', 'form'].includes(step)) return interruption
+  const checkoutRecovery = <section className="dic-summary"><Container><div className="checkout-box">
+    <h1>Resume your registration</h1>
+    <p>Your saved booking can be recovered without adding the campers again.</p>
+    <FlowMessage kind="error">{error}</FlowMessage>
+    {busy ? <FlowMessage>Opening your booking…</FlowMessage> :
+      <AccountCheckoutRecovery orderId={flow.orderId} onRecovered={recoverCheckout} />}
+    <div className="dic-form-actions">
+      <Link to={flow.orderId ? `/dic/register/confirmation/${flow.orderId}` : '/dic/register/payment-return'}>Check payment status</Link>
+      <button className="text-link" type="button" disabled={busy} onClick={startSeparateRegistration}>Start a separate registration</button>
+    </div>
+  </div></Container></section>
+  if (step === 'recovery') return recoveryNeeded ? <Navigate to={routeFor.checkout} replace /> : <Navigate to={routeFor.form} replace />
+  if (recoveryNeeded && ['landing', 'form'].includes(step)) return <Navigate to={routeFor.checkout} replace />
   if (step === 'landing') {
     return <DICLanding options={options} optionsState={optionsState} onRegister={() => { if (participantFormAllowed) { clearSavedFlow(); setFlow(emptyFlow()); setEditing(null); go('form') } }} onRetry={retryOptions} />
   }
@@ -691,12 +689,19 @@ function RegularDIC() {
     return <ParticipantForm key={`${editing ?? 'new'}`} initial={editing === null ? emptyParticipant : flow.participants[editing] || emptyParticipant} categories={options.categories} options={options} isEditing={editing !== null} bookingContact={flow.primaryRegistrant} onBookingContact={primaryRegistrant => persistFlow({ ...flow, primaryRegistrant })} onBack={() => editing === null ? flow.participants.length ? go('summary') : go('landing') : go('summary')} onSave={saveParticipant} />
   }
   if (step === 'summary') {
-    if (!flow.participants.length) return <DICLanding options={options} optionsState={optionsState} onRegister={() => add()} onRetry={retryOptions} />
-    return <RegistrationSummary flow={flow} categories={options?.categories || []} options={options} onAdd={add} onEdit={edit} onRemove={(index) => updateParticipants(flow.participants.filter((_, itemIndex) => itemIndex !== index), true)} onCheckout={() => go('checkout')} />
+    if (!flow.participants.length) return <Navigate to={recoveryNeeded ? routeFor.checkout : routeFor.form} replace />
+    return <RegistrationSummary flow={flow} categories={options?.categories || []} options={options}
+      onAdd={add} onEdit={edit} onRemove={index => updateParticipants(flow.participants.filter((_, i) => i !== index), true)}
+      onCheckout={flow.orderId ? () => go('checkout') : createOrder} busy={busy} error={error}
+      registrationCredentials={registrationCredentials} onCredentials={setRegistrationCredentials}/>
   }
   if (step === 'checkout' || step === 'confirmation' && currentStep === 'checkout') {
-    if (!flow.participants.length) return paymentUncertain ? interruption : <Navigate to="/dic/register" replace />
-    return <Checkout onFresh={freshRegistration} flow={flow} categories={options?.categories || []} options={options} accessToken={accessToken} busy={busy} error={error} paymentNotice={paymentNotice} repricingOffer={repricingOffer} onAcceptRepricing={acceptRepricing} onBack={() => go('summary')} onCreateOrder={createOrder} onResume={resumeCheckout} onInitialize={startAnotherPayment} onRetryGrant={retryReturnGrant} onVerify={verifyCurrentPayment} onCheckoutClosed={reportCheckoutClosed} onPrimaryContact={primaryRegistrant => persistFlow({ ...flow, primaryRegistrant })} registrationCredentials={registrationCredentials} onCredentials={setRegistrationCredentials} />
+    if (recoveryNeeded && !accessToken && (flow.orderId || !flow.participants.length)) return checkoutRecovery
+    if (!flow.orderId) return <Navigate to={flow.participants.length ? routeFor.summary : routeFor.form} replace />
+    return <Checkout flow={flow} categories={options?.categories || []} options={options} accessToken={accessToken}
+      busy={busy} error={error} paymentNotice={paymentNotice} repricingOffer={repricingOffer}
+      onAcceptRepricing={acceptRepricing} onBack={() => go('summary')} onInitialize={startAnotherPayment}
+      onRetryGrant={retryReturnGrant} onVerify={verifyCurrentPayment} onCheckoutClosed={reportCheckoutClosed} onNewRegistration={startSeparateRegistration}/>
   }
   return <><Confirmation flow={flow} onReset={reset} />{flow.orderId && <div className="container" style={{ paddingBottom: '2rem', textAlign: 'center' }}><div className="cp-portal-handoff-brand"><CamperBrand /></div><PortalContinuation orderReference={flow.orderId} /><p>Sign in with your chosen username and password when your booking is eligible. No email activation is required. Ordinary paid participants receive access after payment is verified; authorized complimentary tutors may receive access without payment. Contact-code recovery remains available for existing bookings.</p></div>}</>
 }
