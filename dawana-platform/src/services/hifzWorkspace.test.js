@@ -27,10 +27,12 @@ test('participant presents one-tap numbered choices and never renders passage, r
 
 test('projector passage renders all lines RTL, without private correction styling or references', () => {
   const lines = Array.from({length:15}, (_, n) => [`line-${n+1}`])
-  const game = { current: { name:'Synthetic contestant' }, slot:0,
+  const game = { current: { name:'Synthetic contestant', category:'Two Ajzā’' }, question_number:4,
     passage:{ lines, start:'PRIVATE_REF', end:'PRIVATE_REF' }, cursor:1, errors:[1] }
   const html = renderToStaticMarkup(createElement(Passage, {game, publicView:true}))
   assert.match(html, /dir="rtl" lang="ar"/)
   assert.match(html, /line-15/)
+  assert.match(html, /Two Ajzā’ · Question 4/)
+  assert.doesNotMatch(html, /NaN/)
   assert.doesNotMatch(html, /PRIVATE_REF|qr-current|qr-error|<button/)
 })

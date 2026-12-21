@@ -32,7 +32,7 @@ export function Passage({game,follow,publicView=false}){
   })
   const start=0
   return <section className={'qr-passage'+(follow?' qr-operate':'')}>
-    <small>{game.current?.name} · Question {game.slot+1}{!publicView&&' · '+p.start+' – '+p.end}</small>
+    <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{!publicView&&' · '+p.start+' – '+p.end}</small>
     <div dir="rtl" lang="ar">{words.slice(start).map((row,n)=><div key={start+n}>{row.map(({text,index})=>{
       const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(!publicView&&index===game.cursor?'qr-current':'')
       return follow?<button type="button" key={index} className={cls} onClick={()=>follow(index)}>{text}</button>:<span key={index} className={cls}>{text} </span>
