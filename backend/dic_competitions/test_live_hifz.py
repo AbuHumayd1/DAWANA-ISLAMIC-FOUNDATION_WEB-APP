@@ -31,7 +31,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
         self.assertEqual(created.status_code, 201, created.data)
         pk = created.data['id']
         path, play = root + f'events/{pk}/' + edition, f'/api/v1/dic/competitions/play/{pk}/'
-        desk_path = root + f'judges/{pk}/'
+        desk_path = f'/api/v1/dic/competitions/judges/{pk}/'
         camper, _ = self.login()
         entry = str(self.item.participant_id)
         self.assertEqual(camper.post('/api/v1/dic/participant/quran/',
@@ -53,7 +53,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
         projector = link('display')
         self.assertEqual(APIClient().get(play).status_code, 404)
         self.assertEqual(desks[3].get(desk_path).status_code, 404)
-        self.assertEqual(desks[0].get(path).data['role'], 'judge')
+        self.assertEqual(desks[0].get(path).status_code, 403)
         post(desks[0], desk_path, 'call', expected=403)
         post(staff, path, 'call')
         participant = link('participant')

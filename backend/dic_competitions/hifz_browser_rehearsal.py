@@ -9,7 +9,7 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import Client, LiveServerTestCase, override_settings
+from django.test import LiveServerTestCase, override_settings
 from django.urls import re_path
 from django.views.static import serve
 from config.urls import urlpatterns as app_urlpatterns
@@ -35,7 +35,7 @@ class HifzBrowserRehearsal(LiveServerTestCase):
         from playwright.sync_api import sync_playwright
         users = get_user_model().objects
         host = users.create_superuser('hifz-host', password='synthetic')
-        judges = [users.create_user(f'hifz-reviewer-{i}', is_staff=True) for i in range(3)]
+        judges = [users.create_user(f'hifz-reviewer-{i}', password='synthetic', is_staff=True) for i in range(3)]
         permission = Permission.objects.get(content_type__app_label='dic_competitions', codename='judge_event')
         for judge in judges:
             judge.user_permissions.add(permission)
@@ -54,18 +54,12 @@ class HifzBrowserRehearsal(LiveServerTestCase):
 
         with sync_playwright() as pw:
             binary = os.environ.get('HIFZ_CHROMIUM')
-            browser = pw.chromium.launch(executable_path=binary, args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=binary, args=['--no-sandbox', '--no-zygote', '--disable-gpu', '--disable-software-rasterizer'])
             contexts = [browser.new_context() for _ in range(6)]
             pages = [context.new_page() for context in contexts]
             for page in pages:
                 response = page.goto(self.live_server_url + csrf_endpoint)
                 self.assertEqual(response.status, 200)
-            for context, user in zip(contexts, [host, *judges]):
-                client = Client()
-                client.force_login(user)
-                for name, cookie in client.cookies.items():
-                    context.add_cookies([dict(name=name, value=cookie.value, url=self.live_server_url)])
-
             def request(index, path, data=None, token=None, expected=200):
                 status, result = pages[index].evaluate("""async ({path,data,token,csrfEndpoint}) => {
                     const headers = {};
@@ -80,6 +74,11 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                 }""", dict(path=path, data=data, token=token, csrfEndpoint=csrf_endpoint))
                 self.assertEqual(status, expected, result)
                 return result
+
+            request(0, '/api/v1/dic/operations/auth/login/', dict(username=host.username, password='synthetic'))
+            for index, judge in enumerate(judges, start=1):
+                request(index, desk + 'login/', dict(username=judge.username, password='synthetic'))
+            request(1, '/api/v1/dic/operations/auth/me/', expected=403)
 
             def command(action, **extra):
                 version = request(0, official)['version']
@@ -166,5 +165,10 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                     self.assertEqual(request(0, official)['question_submissions'], 3)
             self.assertNotIn('results', request(5, play, token=projector))
             command('publish')
-            self.assertEqual(len(request(5, play, token=projector)['results']), 3)
+            result = request(5, play, token=projector)['results']
+            self.assertEqual(len(result), 3)
+            self.assertEqual({row['name']: row['score'] for row in result},
+                             {f'Contestant {entry}': round(93 - 4/(3*count), 2)
+                              for entry, _, _, count in entries})
+            self.assertTrue(all('id' not in row for row in result))
             browser.close()
