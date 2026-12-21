@@ -1,14 +1,14 @@
-﻿import test from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { privateDraft } from './productionContract.js'
 import { clearRegistrationDraft, paymentProtectionRequired, retainedRegistrationDraft } from './registrationDraft.js'
 
-test('known pre-payment drafts clear even with an unused order or uncertain order submission', () => {
+test('saved orders and uncertain submissions remain recoverable before payment', () => {
   for (const stale of [false, true]) {
     const saved = privateDraft({ draftVersion: 2, paymentRequested: false, orderId: 'unused-order', submissionUncertain: true,
       paymentStatus: 'pending', expiresAt: stale ? 1 : Date.now()+60000, idempotencyKey: 'synthetic-key' })
     assert.equal(paymentProtectionRequired(saved), false)
-    assert.equal(retainedRegistrationDraft(saved), null)
+    assert.equal(retainedRegistrationDraft(saved), saved)
     assert.equal(JSON.stringify(saved).includes('password'), false)
   }
 })
