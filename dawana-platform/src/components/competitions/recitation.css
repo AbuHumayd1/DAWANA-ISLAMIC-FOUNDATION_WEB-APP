@@ -34,3 +34,19 @@
   .qr-judging-workspace .qr-judging-passage { order:-1 }
   .qr-judging-workspace .qr-sticky .cc-actions { display:grid; grid-template-columns:1fr }
 }
+
+.qr-judge-page { max-width:84rem; margin-inline:auto }
+.qr-judge-page .cc-centre-title {
+  padding:clamp(.9rem,2vw,1.5rem);
+  border-radius:.75rem;
+  margin-bottom:.85rem;
+}
+.qr-judge-page .cc-centre-title h1 {
+  font-size:clamp(1.85rem,3vw,2.8rem);
+  font-weight:630;
+  margin:0;
+}
+.qr-judge-page .cc-centre-title p { margin:.3rem 0 0 }
+.qr-judge-page .cc-centre-title img { width:clamp(2.3rem,4vw,3.3rem); height:auto }
+.qr-counts { display:flex; flex-wrap:wrap; gap:.35rem .8rem; margin:.45rem 0 .75rem; font-size:.88rem }
+.qr-counts b { font-family:var(--dic-numbers); font-size:1rem }
