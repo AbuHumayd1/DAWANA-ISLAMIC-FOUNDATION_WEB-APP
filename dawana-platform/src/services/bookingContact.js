@@ -9,7 +9,11 @@ export function primaryRegistrantPayload(contact) {
 }
 
 export function registrationCredentialsPayload(credentials) {
-  const username = normalizeParticipantUsername(credentials?.username)
+  const existing = credentials?.mode === 'existing'
+  const username = existing ? String(credentials.username ?? '').trim().toLowerCase() : normalizeParticipantUsername(credentials?.username)
+  if (existing && (!username || username.length > 254 || /\p{Cc}/u.test(username))) {
+    throw new Error('Enter your account username or verified sign-in email.')
+  }
   const password = participantPassword(credentials?.password)
   const confirmation = credentials?.password_confirmation || ''
   if (credentials?.mode !== 'existing' && password !== confirmation) throw new Error('Passwords must match.')
