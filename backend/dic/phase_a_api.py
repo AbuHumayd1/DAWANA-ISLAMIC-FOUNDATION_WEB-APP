@@ -15,23 +15,31 @@ from .security import new_order_access_token, order_access_token_expiry, digest_
 from .recovery_views import _order_recovery_summary
 
 
+class OrderRecoveryCredentials(Credentials):
+    order_id = serializers.UUIDField(required=False)
+
+
 @method_decorator(sensitive_post_parameters('password'), name='dispatch')
 class AccountOrderRecoveryView(PortalView):
     def post(self, request):
         accounts.require_accounts()
-        data = values(Credentials, request)
+        data = values(OrderRecoveryCredentials, request)
         accounts.rate_limit(request, data['identifier'], 'recover-orders')
         account = accounts.password_account(data['identifier'], data['password'])
         from .payment_recovery import recover_account
-        recover_account(account)
+        order_id = data.get('order_id')
+        if order_id is None:
+            recover_account(account)
         version = account.credential_version
         result = []
         # This grants neither a participant dashboard nor a Django staff session.
         # Bound read/verify tokens remain usable for expired payment evidence.
         bindings = PortalAccountBooking.objects.filter(account=account, revoked_at__isnull=True,
             order__access_token_revoked_at__isnull=True, order__payment_status__in=('pending', 'failed'),
-            order__status='submitted').order_by('-order__created_at', '-pk')[:100]
-        for binding in bindings:
+            order__status='submitted')
+        if order_id is not None:
+            bindings = bindings.filter(order__public_id=order_id)
+        for binding in bindings.order_by('-order__created_at', '-pk')[:100]:
             with transaction.atomic():
                 order = RegistrationOrder.objects.select_for_update(of=('self',)).select_related('primary_registrant', 'edition', 'current_price_revision').get(pk=binding.order_id)
                 locked = PortalAccount.objects.select_for_update().select_related('user').get(pk=account.pk)
