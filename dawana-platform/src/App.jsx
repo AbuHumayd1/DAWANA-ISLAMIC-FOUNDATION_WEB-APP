@@ -19,11 +19,12 @@ import CamperFeedback from './pages/CamperFeedback'
 import './App.css'
 
 const CompetitionJoin = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionJoin})))
+const HifzParticipant = lazy(() => import('./components/competitions/HifzParticipant'))
 const JudgeDesk = lazy(() => import('./components/competitions/JudgeDesk'))
 const CompetitionPlay = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionPlay})))
 
 function App() {
-  return <BrowserRouter><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Kahoot…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/competition/projector/:id" element={<Suspense fallback={<p>Connecting projector…</p>}><CompetitionPlay projector /></Suspense>} /><Route path="/dic/competition/judges/:id" element={<Suspense fallback={<p>Opening judging desk…</p>}><JudgeDesk/></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
+  return <BrowserRouter><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Kahoot…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/competition/projector/:id" element={<Suspense fallback={<p>Connecting projector…</p>}><CompetitionPlay projector /></Suspense>} /><Route path="/dic/competition/participant/:id" element={<Suspense fallback={null}><HifzParticipant key={window.location.pathname}/></Suspense>} /><Route path="/dic/competition/judges/:id" element={<Suspense fallback={<p>Opening judging desk…</p>}><JudgeDesk/></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
 }
 
 function PublicApplication() {

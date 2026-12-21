@@ -50,3 +50,13 @@
 .qr-judge-page .cc-centre-title img { width:clamp(2.3rem,4vw,3.3rem); height:auto }
 .qr-counts { display:flex; flex-wrap:wrap; gap:.35rem .8rem; margin:.45rem 0 .75rem; font-size:.88rem }
 .qr-counts b { font-family:var(--dic-numbers); font-size:1rem }
+
+.qr-participant {max-width:36rem;margin:auto;padding:clamp(1rem,5vw,3rem);text-align:center}
+.qr-participant img {width:3rem;height:auto}
+.qr-participant h1 {font-size:clamp(1.6rem,5vw,2.6rem);margin:.3em 0}
+.qr-question-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;margin-top:1rem}
+.qr-question-grid button {min-height:54px;font-size:1.15rem}
+.qr-question-grid [data-status=selected],.qr-question-grid [data-status=open] {background:#b79b58;color:#091c15;opacity:1}
+.qr-projector-fullscreen {position:fixed;z-index:2;inset:auto 1rem 1rem auto;opacity:.65;}
+.qr-projector-fullscreen:focus-visible,.qr-projector-fullscreen:hover {opacity:1;}
+@media(prefers-color-scheme:dark){.qr-participant{color:#f7f8f5;background:#091c15}}

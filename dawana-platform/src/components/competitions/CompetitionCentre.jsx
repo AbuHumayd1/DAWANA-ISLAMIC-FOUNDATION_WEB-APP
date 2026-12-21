@@ -2,7 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
-import { eventPath, gameLink, getOfficial, joinLink, postOfficial } from './competitionApi'
+import { eventPath, gameLink, getOfficial, hifzParticipantLink, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
 
@@ -250,6 +250,10 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
   const [correction,setCorrection]=useState({seat:0,score:0,reason:''})
   const [judgeEdit,setJudgeEdit]=useState(null)
   const [assigned,setAssigned]=useState(null)
+  const [deductions,setDeductions]=useState({})
+  const [regions,setRegions]=useState({})
+  const [contestant,setContestant]=useState('')
+  const [parts,setParts]=useState(['','',''])
   useEffect(()=>()=>{if(audio)URL.revokeObjectURL(audio)},[audio])
   const phase=game.phase
   const click=(a,label,disabled=false)=> <Btn onClick={()=>action(a)} disabled={disabled||busy} primary={['reveal_question','resolve','next','start_match','start','publish'].includes(a)}>{label}</Btn>
@@ -261,6 +265,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
       <div className="cc-actions"><Btn primary onClick={launchProjector}>Launch projector</Btn>
       <span className="cc-projector-status" role="status">{projectorOnline ? 'Projector connected' : 'Projector disconnected'}</span>
       {game.kind==='quran'&&<>
+        {game.question_scoring&&game.current_id&&<Btn disabled={busy} onClick={()=>issue('participant')}>Open participant window</Btn>}
         <a className="cc-button" href={judgeDeskUrl} target="_blank" rel="noreferrer">Open Judges’ Desk</a>
         <Btn onClick={()=>run(()=>navigator.clipboard.writeText(new URL(judgeDeskUrl,window.location.origin).href))}>Copy judge link</Btn>
       </>}
@@ -297,10 +302,63 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
           if (window.confirm('Start a fresh lobby? This clears the scores, draws questions and gives everyone a new PIN.')) action('reset')
         }}>{phase==='finished'?'Play again':'Reset game'}</Btn>}
         {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{phase==='lobby'?(game.players?game.players+' joined':'Waiting for players to join with the PIN.'):((game.answered||0)+' / '+game.players+' answers saved')}{game.counts_toward_leaderboard ? ' · Ranked' : ''}</p></div>}
-      {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
-      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=ids??game.judge_ids??[];return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||assigned.length<game.judges} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn></details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
+      {game.question_scoring&&game.passage&&Array.isArray(game.judge_submissions)&&<details>
+        <summary>Judge submission status</summary>
+        <ul>{(game.judge_ids||[]).map((id,index)=><li key={id}>
+          {roster?.judges.find(judge=>String(judge.id)===String(id))?.name || 'Judge '+(index+1)}: {game.judge_submissions.some(submitted=>String(submitted)===String(id))?'Submitted':'Waiting'}
+        </li>)}</ul>
+      </details>}
+      {game.kind==='quran'&&game.guided&&!game.rehearsal&&phase==='ready'&&<>
+        {!game.question_scoring&&[3,4].includes(game.judge_ids?.length)&&click('enable_live_hifz','Enable live Hifz')}
+        {game.question_scoring&&<details><summary>Manage registered contestants</summary>
+          <form onSubmit={async event=>{
+            event.preventDefault()
+            if(await action('save_contestant',{entry:contestant,parts:parts.filter(Boolean).map(Number)})){
+              setContestant('');setParts(['','',''])
+            }
+          }}>
+            <Field label="Paid camper"><select required value={contestant} onChange={event=>{
+              const id=event.target.value
+              const existing=game.entries?.find(entry=>entry.id===id)?.parts||[]
+              setContestant(id);setParts([0,1,2].map(n=>String(existing[n]??'')))
+            }}><option value="">Choose camper</option>{(roster?.campers||[]).map(camper=><option key={camper.id} value={camper.id}>{camper.name}</option>)}</select></Field>
+            <Fields>{parts.map((part,index)=><Field key={index} label={'Juz '+(index+1)+(index?' (optional)':'')}>
+              <select required={index===0} value={part} onChange={event=>setParts(previous=>previous.map((value,n)=>n===index?event.target.value:value))}>
+                <option value="">Choose Juz</option>{Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}
+              </select></Field>)}</Fields>
+            <button type="submit" className="cc-button" disabled={busy||!contestant||!parts[0]}>Save contestant</button>
+          </form>
+        </details>}
+        {game.question_scoring&&<details><summary>Passage distribution</summary>
+          {game.categories.map((category,index)=>{
+            const parts=[4,3,2][index]
+            if(!parts)return null
+            const values=regions[category]||game.distribution?.[category]||Array(parts).fill('anywhere')
+            const hasEntries=game.entries?.some(entry=>entry.category===category)
+            return <form key={category} onSubmit={event=>{event.preventDefault();action('configure_distribution',{category,regions:values})}}>
+              <h3>{category}</h3>
+              {hasEntries?<p>Distribution is locked after registration in this category.</p>:<>
+                <div className="cc-fields">{values.map((region,position)=><label key={position} className="cc-field">Passage {position+1} in each juz
+                  <select value={region} onChange={event=>setRegions(previous=>({...previous,[category]:values.map((value,n)=>n===position?event.target.value:value)}))}>
+                    <option value="anywhere">Anywhere</option><option value="beginning">Beginning</option><option value="middle">Middle</option><option value="end">End</option>
+                  </select></label>)}</div>
+                <button className="cc-button" type="submit" disabled={busy}>Save distribution</button>
+              </>}
+            </form>
+          })}
+        </details>}
+        {game.question_scoring&&<details><summary>Deduction values</summary>
+          <form onSubmit={event=>{event.preventDefault();action('configure_deductions',{deductions:Object.fromEntries(Object.entries(game.deductions||{hesitation:.5,self_correction:1,judge_correction:2,minor_tajweed:1,major_tajweed:2}).map(([kind,value])=>[kind,Number(deductions[kind]??value)]))})}}>
+            {Object.entries(game.deductions||{hesitation:.5,self_correction:1,judge_correction:2,minor_tajweed:1,major_tajweed:2}).map(([kind,value])=>
+              <label className="cc-field" key={kind}>{kind.replaceAll('_',' ')}<input required min="0" step=".5" type="number" value={deductions[kind]??value} onChange={event=>setDeductions(previous=>({...previous,[kind]:event.target.value}))}/></label>)}
+            <button className="cc-button" type="submit" disabled={busy}>Save deduction values</button>
+          </form>
+        </details>}
+      </>}
+      {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',!game.question_scoring&&phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
+      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=ids??game.judge_ids??[];return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||assigned.length<game.judges} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn>{game.guided&&!game.question_scoring&&!game.rehearsal&&<Btn disabled={!assigned||![3,4].includes(assigned.length)} onClick={()=>action('assign_judges',{judge_ids:assigned,live_hifz:true})}>Save judges and enable Hifz</Btn>}</details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
         {phase!=='finished'&&<details><summary>Audited judging correction</summary>{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><p key={entry+judge}>{game.entries.find(e=>e.id===entry)?.name} · Judge {judge} <Btn onClick={()=>setJudgeEdit({entry,judge,marks:values,reason:''})}>Correct</Btn></p>))}
-        {judgeEdit&&<><Fields>{Object.entries(game.criteria).map(([key,max])=><Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} value={judgeEdit.marks[key]} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>)}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details>}<Btn disabled={phase==='finished'||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
+        {judgeEdit&&<><Fields>{Object.entries(game.criteria).map(([key,max])=><Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} step="any" value={judgeEdit.marks[key]} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>)}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details>}<Btn disabled={phase==='finished'||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
       {game.corrections?.length>0&&<details><summary>Correction audit history</summary>{game.corrections.map((c,i)=><p key={i}>{c.created_at} · Official {c.actor_id}: {c.details.reason}</p>)}</details>}
     </Card>
   </div>
@@ -339,9 +397,10 @@ export default function CompetitionCentre({user}){
     let stopped=false,timer
     const controller=new AbortController()
     async function poll(){
-      try{const result=await getOfficial(eventPath(id),{signal:controller.signal});if(!stopped)setGame(g=>!g||result.version>=g.version?{...result,receivedAt:Date.now()}:g)}
+      let delay=1500
+      try{const result=await getOfficial(eventPath(id),{signal:controller.signal});if(result.question_scoring)delay=650;if(!stopped)setGame(g=>!g||result.version>=g.version?{...result,receivedAt:Date.now()}:g)}
       catch(e){if(!stopped)setError(e.message)}
-      if(!stopped)timer=setTimeout(poll,1500)
+      if(!stopped)timer=setTimeout(poll,delay)
     }
     poll()
     return()=>{stopped=true;clearTimeout(timer);controller.abort()}
@@ -360,8 +419,23 @@ export default function CompetitionCentre({user}){
     return () => { channel.close(); clearTimeout(expiry); setProjectorOnline(false) }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='reset_open_play')setLinks(list=>list.filter(link=>link.label==='Projector'));if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
-  function issue(role,seat){run(async()=>{const result=await postOfficial(eventPath(id),{action:'issue',role,seat});const label=role==='display'?'Projector':game.teams[seat].name;setLinks(l=>[...l.filter(x=>x.label!==label),{label,url:gameLink(id,result.token)}])})}
+  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play')setLinks(list=>list.filter(link=>link.label==='Projector'));if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
+  function issue(role,seat){
+    const view=role==='participant'?window.open('', 'dic-hifz-participant-'+id, 'popup,width=580,height=760'):null
+    run(async()=>{
+      try {
+        const result=await postOfficial(eventPath(id),{action:'issue',role,seat})
+        const label=role==='display'?'Projector':role==='participant'?'Participant':game.teams[seat].name
+        const url=role==='participant'?hifzParticipantLink(id,result.token):gameLink(id,result.token)
+        setLinks(list=>[...list.filter(link=>link.label!==label),{label,url}])
+        if(view) view.location.replace(url)
+        else if(role==='participant') setError('The browser blocked the participant window. Open the link under Session links.')
+      } catch(failure) {
+        view?.close()
+        throw failure
+      }
+    })
+  }
   function launchProjector() {
     const view = window.open('', 'dic-projector-' + id, 'popup,width=1280,height=720')
     if (!view) {

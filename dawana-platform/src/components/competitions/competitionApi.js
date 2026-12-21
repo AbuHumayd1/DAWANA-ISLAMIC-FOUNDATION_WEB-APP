@@ -18,6 +18,9 @@ export const eventPath = id => '/events/' + id + '/'
 export function gameLink(id, token, projector = false) {
   return new URL('/dic/competition/' + (projector ? 'projector/' : 'play/') + id + '#' + token, window.location.origin).href
 }
+export function hifzParticipantLink(id,token) {
+  return new URL('/dic/competition/participant/'+id+'#'+token, window.location.origin).href
+}
 export function joinLink(pin) {
   return new URL('/dic/competition/join?pin=' + encodeURIComponent(pin), window.location.origin).href
 }
