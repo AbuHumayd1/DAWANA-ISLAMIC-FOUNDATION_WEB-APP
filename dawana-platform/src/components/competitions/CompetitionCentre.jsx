@@ -119,18 +119,19 @@ function QuestClasses({roster, busy, open, create}) {
       {classes.map(item=>{
         const event = roster.quests?.[item.id]
         const counts = roster.readiness?.[item.name]
-        const ready = counts && counts.general>=49 && counts.camp>=21 && counts.ties>=7
+        const perMatch = roster.quest_questions || 20
+        const ready = counts && counts.general>=perMatch*49/10 && counts.camp>=perMatch*21/10 && counts.ties>=7
         const existing = event && event.phase!=='draft'
         return <article className="cc-card cc-quest-class" key={item.id}>
           <h3>{item.name}</h3>
-          <p>{existing?(event.phase==='finished'?'Results ready':'Tournament open'):ready?'Questions ready':'Official bank awaiting approval'}</p>
+          <p>{existing?(event.phase==='finished'?'Results ready':event.paused?'Official match paused':'Official tournament open'):ready?'Questions ready':`Official play needs ${perMatch*7} approved questions per class, plus tie-breakers.`}</p>
           <div className="cc-actions">
             <Btn primary disabled={busy||(!existing&&(!available||!ready))}
               onClick={()=>existing?open(event.id):create(item,false)}>
-              {existing?(event.phase==='finished'?'View results':'Open match'):'Start tournament'}
+              {existing?(event.phase==='finished'?'View results':event.paused?'Return to paused match':'Open official match'):'Start tournament'}
             </Btn>
-            <Btn disabled={busy||!available} onClick={()=>create(item,true)}>Play now</Btn>
-          </div>
+            <Btn disabled={busy||!available} onClick={()=>create(item,true)}>Play separate match</Btn>
+          </div><small>Separate games use the class bank and keep their own scores.</small>
         </article>
       })}
     </div>
@@ -218,7 +219,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
               <Field label="Questions"><input required type="number" min={1} max={20} value={count} onChange={e=>setCount(e.target.value)}/></Field>
               <Field label="Seconds per question"><input required type="number" min={5} max={60} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field>
               <Field label="Game name"><input required value={name} onChange={e=>setName(e.target.value)}/></Field>
-              <Field label="Scheduled start (WAT)"><input type="datetime-local" value={date} onChange={e=>setDate(e.target.value)}/></Field>
+
               <Field label="Correct answer points"><input required type="number" min={1} max={1000} value={accuracyPoints} onChange={e=>setAccuracyPoints(e.target.value)}/></Field>
               <Field label="Maximum speed bonus"><input required type="number" min={0} max={1000} value={speedPoints} onChange={e=>setSpeedPoints(e.target.value)}/></Field>
             </Fields>
@@ -269,7 +270,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
         <Btn onClick={()=>run(()=>navigator.clipboard.writeText(joinLink(game.pin)))}>Copy invite link</Btn>
       </div>}
-      <details><summary>More options</summary><div className="cc-actions">
+      <details><summary>{game.kind==='quest'?'Team links and optional audio':'Session links'}</summary><div className="cc-actions">
       {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}
       {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
@@ -281,7 +282,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         {game.paused&&!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}
         {phase==='selection'&&click('reject_selection','Return to board')}
         {game.question&&<p className="cc-private-key">Answer key · {'ABCD'[game.question.correct]} · {game.question.options[game.question.correct]}</p>}
-        {!game.preliminaries&&game.pairings&&<details><summary>View tournament bracket</summary>
+        {!game.single_match&&!game.preliminaries&&game.pairings&&<details><summary>View tournament bracket</summary>
           <QuestBracket pairs={game.pairings} matches={game.matches}/>
         </details>}
         <details><summary>More match options</summary>{!game.rehearsal&&phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}<h3>Audited score correction</h3><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
@@ -321,11 +322,17 @@ export default function CompetitionCentre({user}){
   const host=user.permissions.competition_host
   const canBank=user.permissions.competition_bank||user.permissions.competition_review
   const judge=user.permissions.competition_judge
-  const names = {quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition',bank:'Question Studio',schedule:'Schedule',results:'Results'}
-  const pages = [['quest',host],['live',host],['quran',host||judge],['bank',canBank],['schedule',host],['results',host||judge]].filter(([,allowed])=>allowed)
+  const names = {quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition',bank:'Question Studio',results:'Results'}
+  const pages = [['quest',host],['live',host],['quran',host||judge],['bank',canBank],['results',host||judge]].filter(([,allowed])=>allowed)
   const tab = pages.some(([key])=>key===section) ? section : undefined
-  const load=async()=>{if(host)setRoster(await getOfficial('/roster/'));if(host||judge)setEvents((await getOfficial('/events/')).events)}
-  useEffect(()=>{load().catch(e=>setError(e.message))},[host,judge])
+  const load=async()=>{
+    if (!tab || tab==='bank') return
+    await Promise.all([
+      host && getOfficial('/roster/').then(setRoster),
+      (host || judge) && getOfficial('/events/').then(data=>setEvents(data.events)),
+    ])
+  }
+  useEffect(()=>{load().catch(e=>setError(e.message))},[host,judge,tab])
   useEffect(()=>{
     setGame(null); setLinks([]);setEditingSetup(false)
     if(!id)return
@@ -384,9 +391,7 @@ export default function CompetitionCentre({user}){
     setError('')
     navigate(base+'/'+destination+'/'+eventId)
   }
-  const sectionEvents = events.filter(event=>!event.rehearsal&&
-    (tab==='results'?event.phase==='finished':event.scheduled_at))
-    .sort((a,b)=>tab==='schedule'?a.scheduled_at.localeCompare(b.scheduled_at):0)
+  const sectionEvents = events.filter(event=>!event.rehearsal&&!event.ended_early&&event.phase==='finished')
   const startQuest = (item, openPlay) => run(async()=>{
     const next = await postOfficial('/events/',{kind:'quest',name:'DIC Quest',class_id:item.id,
       ...(openPlay?{open_play:true}:{automatic:true})})
@@ -412,11 +417,9 @@ export default function CompetitionCentre({user}){
         <strong>{names[key]}</strong><span aria-hidden="true">→</span>
       </Link>)}
     </nav>}
-    {!tab?null:tab==='bank'?<BankStudio user={user} run={run}/>:!id&&['schedule','results'].includes(tab)?<section className="cc-card">
-      <h2>{tab==='schedule'?'Competition schedule':'Published results'}</h2>
-      {!sectionEvents.length&&<p>{tab==='results'?
-        'No results have been published yet. Completed official competitions will appear here.':
-        'No competitions are scheduled yet. Set a start time when preparing an official competition.'}</p>}
+    {!tab?null:tab==='bank'?<BankStudio user={user} run={run}/>:!id&&tab==='results'?<section className="cc-card">
+      <h2>Published results</h2>
+      {!sectionEvents.length&&<p>Completed official competitions will appear here.</p>}
       {sectionEvents        .map(event=><div className="cc-summary" key={event.id}><strong>{event.name}</strong>
           <span>{event.scheduled_at?new Date(event.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):event.phase}</span>
           <Btn onClick={()=>openEvent(event.id,event.kind)}>{event.phase==='finished'?'View results':'Open session'}</Btn></div>)}
@@ -424,30 +427,40 @@ export default function CompetitionCentre({user}){
       <div className="cc-workspace-head">
         <div>
           <h2>{names[tab]}</h2>
-          <p>{game?.open_play?'Open play · Sample entries and separate results.':
+          <p>{game?.open_play?(tab==='quest'?'Separate match · Class question bank.':'Sample recitation · Separate results.'):
             ({quest:'70% general knowledge · 30% camp materials.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
         </div>
         <div className="cc-actions">
           {host&&!id&&!creating&&tab==='quran'&&judge&&
-            <Btn primary disabled={busy} onClick={playNow}>Play now</Btn>}
+            <Btn disabled={busy} onClick={playNow}>Try with a sample contestant</Btn>}
           {host&&!id&&['live','quran'].includes(tab)&&
-            !(tab==='quran'&&events.some(e=>!e.rehearsal&&e.guided&&e.phase!=='finished'))&&
-            <Btn primary={tab==='live'} onClick={()=>setCreating(!creating)}>{creating?'Cancel':tab==='quran'?'Open official registration':'New game'}</Btn>}
-          {id&&game?.open_play&&host&&<Btn disabled={busy} onClick={()=>{
+            !(tab==='quran'&&events.some(e=>!e.rehearsal&&e.kind==='quran'&&e.guided&&e.phase!=='finished'))&&
+            <Btn primary={tab==='live'} onClick={()=>setCreating(!creating)}>{creating?'Cancel':tab==='quran'?'Open camper sign-up':'Create new game'}</Btn>}
+          {id&&game?.open_play&&host&&game.phase!=='finished'&&<Btn disabled={busy} onClick={()=>{
             if(window.confirm('Start over and clear this game’s scores and progress?'))action('reset_open_play')
           }}>Start over</Btn>}
-          {id&&<Btn onClick={()=>change(tab)}>Back to competitions</Btn>}
+          {id&&game&&host&&game.kind!=='live'&&!['draft','finished'].includes(game.phase)&&
+            <Btn disabled={busy} onClick={async()=>{
+              const label = game.open_play ? 'this game' : game.kind==='quest' ? 'the official tournament' : 'the official competition'
+              if (window.confirm('End '+label+' without announcing a winner? Progress will be kept for review.') && await action('end_early')) {
+                change(tab)
+                await load()
+              }
+            }}>{game.kind==='quest'?(game.open_play?'End match':'End tournament'):'End competition'}</Btn>}
+          {id&&<Btn onClick={()=>change(tab)}>Back to {names[tab]}</Btn>}
         </div>
       </div>
       {!id&&tab==='quest'&&host&&(roster
         ? <QuestClasses roster={roster} busy={busy} open={openEvent} create={startQuest}/>
         : <p>Loading classes…</p>)}
-      {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>openEvent(e.id)}>{e.phase==='finished'?'View results':['lobby','ready'].includes(e.phase)?'Open session':'Resume session'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Choose New game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
+      {!id&&!creating&&tab==='live'&&<p className="cc-action-hint">Create a new game for a fresh PIN, or open an existing lobby to keep its PIN and players.</p>}
+      {!id&&!creating&&tab==='quran'&&<p className="cc-action-hint">Camper sign-up opens registration in the Camper Portal. The sample contestant is for trying out the judging controls.</p>}
+      {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>openEvent(e.id)}>{e.ended_early?'View closed session':e.phase==='finished'?'View results':e.phase==='lobby'?'Open lobby':e.phase==='ready'?'Open competition':'Resume game'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Create a new game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
       {id&&game?.kind==='live'&&game.phase==='finished'&&game.parent&&<Btn primary onClick={()=>openEvent(game.parent,events.find(e=>e.id===game.parent)?.kind||'quest')}>Return to paused competition</Btn>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
-        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?<p>Loading competition…</p>:host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);await load();setCreating(false);openEvent(next.id)})}/>:null}
+        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?<p>Loading competition…</p>:host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}
   </div>
 }
