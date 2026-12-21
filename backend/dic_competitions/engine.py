@@ -66,8 +66,8 @@ def match_count(config):
     return 11 if config.get('preliminaries') else 7
 
 
-def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False):
-    rounds = match_count(dict(preliminaries=preliminaries))
+def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False, single_match=False):
+    rounds = 1 if single_match else match_count(dict(preliminaries=preliminaries))
     require(len(teams) == 8, 'Exactly eight houses are required.')
     rng = secrets.SystemRandom()
     teams = list(teams)
@@ -177,7 +177,7 @@ def quest_action(state, action, data, now):
             state['match_history'].append(deepcopy(state['history']))
             n = len(state['matches'])
             offset = 4 if state.get('preliminaries') else 0
-            if n == offset + 7:
+            if state.get('single_match') or n == offset + 7:
                 state.update(phase='finished', winner=winner)
             else:
                 if offset and n == 4:
@@ -283,7 +283,8 @@ def quran_results(state):
 
 def projection(state, kind, role, now, access=None):
     # Explicit whitelist: never serialize internal state or future questions to players/projectors.
-    result = dict(phase=state['phase'], paused=state.get('paused', False), deadline=state.get('deadline'),
+    result = dict(ended_early=state.get('ended_early', False), single_match=state.get('single_match', False),
+                  phase=state['phase'], paused=state.get('paused', False), deadline=state.get('deadline'),
                   server_time=now, remaining=state.get('remaining'))
     if kind == 'quest':
         result.update(preliminaries=state.get('preliminaries', False), teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
@@ -377,7 +378,7 @@ def projection(state, kind, role, now, access=None):
                 result['entries'] = [{k:v for k,v in e.items() if k != 'prompt' or (state['phase'] == 'reciting' and e['id'] == state.get('current'))} for e in state['entries']]
             if role == 'host':
                 result.update(marks=state['marks'], results=quran_results(state), judge_ids=state.get('judge_ids'), portions=state.get('portions', {}))
-        if state['phase'] == 'finished':
+        if state['phase'] == 'finished' and not state.get('ended_early'):
             result['results'] = quran_results(state)
     return result
 
