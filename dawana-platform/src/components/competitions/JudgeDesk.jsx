@@ -14,10 +14,13 @@ export default function JudgeDesk() {
   const [connected,setConnected] = useState(false)
   const [error,setError] = useState('')
   const [retry,setRetry] = useState(0)
+  const [pending,setPending] = useState(null)
   const inFlight = useRef(false)
 
   function accept(next) {
     setGame(previous=>previous && previous.version>next.version ? previous : next)
+    setPending(previous => previous && (next.current_id!==previous.entry || next.slot!==previous.slot ||
+      next.my_question?.actions.some(mark=>mark.id===previous.action_id)) ? null : previous)
   }
 
   useEffect(()=>{
@@ -29,7 +32,7 @@ export default function JudgeDesk() {
         if (controller.signal.aborted) return
         accept(next)
         setConnected(true)
-        timer = setTimeout(poll, 1200)
+        timer = setTimeout(poll, next.question_scoring ? 650 : 1200)
       } catch (err) {
         if (controller.signal.aborted) return
         setConnected(false)
@@ -66,7 +69,15 @@ export default function JudgeDesk() {
 
   function action(action, details) {
     return run(async ()=>{
-      const next = await judgeRequest(path,{action,version:game.version,...details})
+      if(action==='mark_question') setPending(details)
+      let next
+      try {
+        next = await judgeRequest(path,{action,version:game.version,...details})
+      } catch (failure) {
+        if (failure.status && failure.status < 500) setPending(null)
+        throw failure
+      }
+      if(action==='mark_question') setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
           ...previous,version:next.version,my_marks:{...previous.my_marks,[details.entry]:details.marks},
@@ -81,6 +92,7 @@ export default function JudgeDesk() {
       <img src="/dawana-official-logo.png" alt="Dawana"/>
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}
+    {pending&&<button className="cc-button" disabled={busy||!connected} onClick={()=>action('mark_question',pending)}>Retry unconfirmed mark</button>}
     {loading ? <p role="status">Opening the judging desk…</p> : !game ?
       <form className="cc-card" onSubmit={signIn}>
         <h2>Sign in to judge</h2>
@@ -91,7 +103,7 @@ export default function JudgeDesk() {
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
           !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
-            <RecitationDesk game={game} host={false} busy={busy||!connected} action={action}/>
+            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
         <button className="cc-button" disabled={busy} onClick={()=>run(async ()=>{

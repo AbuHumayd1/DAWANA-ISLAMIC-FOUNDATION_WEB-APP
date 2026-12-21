@@ -130,3 +130,13 @@ per class.
 - **Score dispute.** Pause if available. An authorized official can record an
   exceptional correction and reason before completion or publication. Keep
   administrative links and private marks on the host or judge screen.
+
+### Live Hifz between host, judges, participant and projector
+
+New guided live Hifz events use three or four assigned staff judges. The first assigned judge is the lead. Before an existing guided event starts, the games master can enable live Hifz and assign its panel. This replaces any existing projector link; reopen the projector after switching modes. Started events and their saved allocations/marks are not converted. The sample open-play flow stays separate.
+
+1. Check registrations, selected ajzā’ and availability. Choose passage regions before there are registrations in that category. The existing QPC Hafs/Uthmani data and approved ayah-aligned 10- and 15-line windows are used; the two documented line-metadata boundary anomalies remain excluded. There is no automatic reuse if the eligible windows run out. In particular, many entrants choosing the same Juz can exhaust it. The host checks existing decks before the first live call.
+2. Call a contestant. Use **Create participant link** to give that contestant their restricted display, and **Launch projector** for an independent window. Open the latter on the TV or extended display, not the private host tab. A participant link is renewed per contestant. Treat both links as private bearer capabilities; do not include them in public announcements or logs.
+3. The contestant taps a number. The host opens it. Only host, judges and projector see the verified passage. The projector leaves the passage when it closes; never mirror the Judges’ Desk. Results remain private until published by the host.
+4. The lead applies the shared memorisation deductions once, including the third judge intervention (deduct, then close; no automatic zero). Each judge records their own Tajweed/fluency deductions and enters a Voice mark. Each judge submits after the passage closes; all must submit before the next selection. Private criterion marks are averaged per contestant. Official memorisation retains its existing question-level starting-score formula. Submitted marks require an authorised, reasoned audit correction.
+5. Use the existing internet connection. Marking and submission state survive refresh; no WebSocket service, local network server or offline copy is required. A signal bell sounds on the judge’s own device. Test browser audio and the extended display on site.

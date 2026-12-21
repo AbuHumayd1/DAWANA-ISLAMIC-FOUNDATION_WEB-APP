@@ -59,7 +59,9 @@ export function CompetitionPlay({ projector = false }) {
       let interval = 1200
       try {
         const next=await publicGame('/play/'+id+'/',token,null,controller.signal)
+        if (next.role === 'participant') throw new Error('Open this link in the dedicated participant window.')
         if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
+        if (next.kind==='quran') interval = 650
         if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
@@ -102,6 +104,7 @@ export function CompetitionPlay({ projector = false }) {
   }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
+    {projector&&game?.kind==='quran'&&document.fullscreenEnabled&&<button className="cc-button qr-projector-fullscreen" type="button" onClick={()=>{const change=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();change.catch(failure=>setError(failure.message))}}>Toggle fullscreen</button>}
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
     <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>
   </div>
