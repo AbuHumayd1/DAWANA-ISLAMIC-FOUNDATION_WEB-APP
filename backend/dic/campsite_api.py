@@ -6,8 +6,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
 from .models import CampEdition, CampEnrollment, RegistrationOrderItem, HouseAllocation, DigitalIDIssue, CampCheckIn
-from .registration_scope import operational_eligibility as eligibility
-from .registration_scope import active_orders
+from .registration_scope import active_orders, batch_operational_eligibility
 
 
 def require_campsite_staff(user):
@@ -25,6 +24,7 @@ def campsite_metrics(edition, arrival_snapshot=None):
     allocated = set(HouseAllocation.objects.filter(edition=edition, status='allocated')
         .values_list('participant_id', flat=True))
     seen, eligible, awaiting_payment, attention, tutors = set(), set(), set(), set(), set()
+    eligibility = batch_operational_eligibility(edition)
     for item in items:
         if item.participant_id in seen:
             continue
