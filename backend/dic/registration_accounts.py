@@ -35,21 +35,23 @@ def process_verification_delivery(account_id):
 @sensitive_variables()
 def bind_registration(order, credentials):
     accounts.require_accounts()
-    username = accounts.normalize_username(credentials['username'])
-    email = normalize_email(order.primary_registrant.email)
-    digest = _contact_digest('identity', username)
-    account = PortalAccount.objects.select_for_update().select_related('user').filter(username_key__iexact=username).first()
     mode = credentials.get('mode', 'auto')
-    if account:
-        # A retried create request may bind only its already-owned order.
-        if mode == 'create' and not PortalAccountBooking.objects.filter(account=account, order=order, revoked_at__isnull=True).exists():
-            from rest_framework.exceptions import ValidationError
-            raise ValidationError({'username': 'This username is already registered. Sign in using its password or choose a different username for a new account.'})
-        account = accounts.password_account(username, credentials['password'])
+    if mode == 'existing':
+        # Authenticate the existing username or verified email as stored. Name
+        # creation rules must never prevent access to a legitimate legacy account.
+        account = accounts.password_account(credentials['username'], credentials['password'])
     else:
-        if mode == 'existing':
-            # Equalize hash work and never turn a failed sign-in into signup.
-            accounts.password_account(username, credentials['password'])
+        username = accounts.normalize_username(credentials['username'])
+        account = PortalAccount.objects.select_for_update().select_related('user').filter(username_key__iexact=username).first()
+        if account:
+            # A retried create request may bind only its already-owned order.
+            if mode == 'create' and not PortalAccountBooking.objects.filter(account=account, order=order, revoked_at__isnull=True).exists():
+                from rest_framework.exceptions import ValidationError
+                raise ValidationError({'username': 'This username is already registered. Sign in using its password or choose a different username for a new account.'})
+            account = accounts.password_account(username, credentials['password'])
+    if not account:
+        email = normalize_email(order.primary_registrant.email)
+        digest = _contact_digest('identity', username)
         # Contact details are not a verified identity or an account lookup key.
         # A distinct channel prevents username activation from implying email proof.
         user = get_user_model()(username=username, email=email, is_active=True, is_staff=False, is_superuser=False)
@@ -66,6 +68,11 @@ def bind_registration(order, credentials):
         except IntegrityError:
             # Username uniqueness is still enforced by the database.
             raise AuthenticationFailed(accounts.INVALID) from None
+    if mode == 'existing':
+        locked = PortalAccount.objects.select_for_update().select_related('user').get(pk=account.pk)
+        if not accounts.usable(locked) or locked.credential_version != account.credential_version:
+            raise AuthenticationFailed(accounts.INVALID)
+        account = locked
     binding, created = PortalAccountBooking.objects.get_or_create(order=order, defaults={'account': account})
     if binding.account_id != account.pk or binding.revoked_at:
         raise AuthenticationFailed(accounts.INVALID)

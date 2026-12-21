@@ -6,7 +6,7 @@ export function paymentProtectionRequired(flow) {
 }
 
 export function retainedRegistrationDraft(saved) {
-  return paymentProtectionRequired(saved) ? saved : null
+  return paymentProtectionRequired(saved) || saved?.orderId || saved?.submissionUncertain ? saved : null
 }
 
 // Clear only this tab's draft, never account sessions, server orders or payments.

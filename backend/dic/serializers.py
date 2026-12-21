@@ -224,18 +224,19 @@ class ParticipantInputSerializer(StrictSerializer):
 
 
 class RegistrationCredentialsSerializer(StrictSerializer):
-    username = serializers.CharField(max_length=40, write_only=True)
+    username = serializers.CharField(max_length=254, write_only=True)
     mode = serializers.ChoiceField(choices=('create', 'existing', 'auto'), default='auto', write_only=True)
-
-    def validate_username(self, value):
-        from .portal_accounts import normalize_username
-        return normalize_username(value)
-
     password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
     password_confirmation = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True, required=False)
 
     def validate(self, data):
         import secrets
+        if data['mode'] != 'existing':
+            from .portal_accounts import normalize_username
+            try:
+                data['username'] = normalize_username(data['username'])
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({'username': exc.detail}) from exc
         if data['mode'] != 'existing' and not secrets.compare_digest(data['password'].encode(), data.get('password_confirmation', '').encode()):
             raise serializers.ValidationError({'password_confirmation': 'Passwords must match.'})
         from django.contrib.auth import get_user_model
