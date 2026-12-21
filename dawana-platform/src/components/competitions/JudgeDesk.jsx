@@ -75,9 +75,9 @@ export default function JudgeDesk() {
     })
   }
 
-  return <main className="cc-centre">
+  return <main className="cc-centre qr-judge-page">
     <header className="cc-centre-title">
-      <div><span>DAWANA · DIC ’26</span><h1>Judges’ Desk</h1><p>{game?.name || 'Qur’an Competition'}</p></div>
+      <div><h1>Judges’ Desk</h1><p>{game?.name || 'Qur’an Competition'}</p></div>
       <img src="/dawana-official-logo.png" alt="Dawana"/>
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}
@@ -90,7 +90,7 @@ export default function JudgeDesk() {
       </form> : <>
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
-          !game.current_id ? <p>Waiting for the games master to call a contestant.</p> : <>
+          !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
             <RecitationDesk game={game} host={false} busy={busy||!connected} action={action}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
