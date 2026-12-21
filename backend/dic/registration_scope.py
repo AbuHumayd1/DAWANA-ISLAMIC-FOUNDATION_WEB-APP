@@ -63,3 +63,32 @@ def operational_eligibility(candidate):
     if state != 'active':
         return {'eligible': False, 'code': 'registration_' + state}
     return eligibility(candidate)
+
+
+def batch_operational_eligibility(edition):
+    """Load source records once for a read-only edition overview."""
+    from collections import defaultdict
+    from .models import RegistrationOrderItem
+    from .participant_services import evaluate_eligibility
+    orders = lifecycle_orders(RegistrationOrder.objects.filter(edition=edition)).values_list(
+        'pk', 'registration_lifecycle')
+    states = dict(orders)
+    source_rows = RegistrationOrderItem.objects.filter(order__edition=edition).select_related(
+        'category', 'order__current_price_revision')
+    sources = {}
+    grouped = defaultdict(list)
+    for item in source_rows:
+        sources[item.pk] = item
+        if states.get(item.order_id) not in (None, 'deleted'):
+            grouped[item.participant_id].append(item)
+
+    def evaluate(candidate):
+        item = sources.get(candidate.source_item_id)
+        state = states.get(item.order_id) if item else None
+        if state is None:
+            return {'eligible': False, 'code': 'invalid_source'}
+        if state != 'active':
+            return {'eligible': False, 'code': 'registration_' + state}
+        return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order)
+
+    return evaluate
