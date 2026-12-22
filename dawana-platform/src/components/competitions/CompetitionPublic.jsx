@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import CompetitionStage from './CompetitionStage'
-import { publicGame } from './competitionApi'
+import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
 
 function retrieve(key) { try { return localStorage.getItem(key) } catch { return null } }
 function store(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } }
@@ -57,16 +57,19 @@ export function CompetitionPlay({ projector = false }) {
     if(!token){setError('Open your contestant, projector or audience join link.');return}
     let stopped=false, timer
     const controller=new AbortController()
+    const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
     async function poll(){
+      timer=null
       let interval = 1200
       try {
-        const next=await publicGame('/play/'+id+'/',token,null,controller.signal)
+        const next=await fetchState('/play/'+id+'/')
         if (next.role === 'participant') throw new Error('Open this link in the dedicated participant window.')
         if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
         if (next.kind==='quran') interval = 650
         if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
+        interval=competitionPollDelay(interval,next)
         if(!stopped){
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
@@ -93,8 +96,12 @@ export function CompetitionPlay({ projector = false }) {
       }
       if(!stopped)timer=setTimeout(poll,interval)
     }
+    function visible() {
+      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
+    }
+    document.addEventListener('visibilitychange',visible)
     poll()
-    return ()=>{stopped=true;controller.abort();clearTimeout(timer)}
+    return ()=>{document.removeEventListener('visibilitychange',visible);stopped=true;controller.abort();clearTimeout(timer)}
   },[id,token,pendingKey,projector])
   async function action(body){
     if(inFlight.current || closed.current || projector)return

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { clearJudgeInvite, judgeRequest, readJudgeInvite } from './competitionApi'
+import { createStatePoll, competitionPollDelay, clearJudgeInvite, judgeRequest, readJudgeInvite } from './competitionApi'
 import { MarkForm, RecitationDesk } from './Recitation'
 import './competition.css'
 import './competitionRedesign.css'
@@ -50,14 +50,16 @@ export default function JudgeDesk() {
 
   useEffect(()=>{
     const controller = new AbortController()
+    const fetchState=createStatePoll(suffix=>judgeRequest(suffix,null,controller.signal,invite))
     let timer
     async function poll() {
+      timer=null
       try {
-        const next = await judgeRequest(path, null, controller.signal, invite)
+        const next = await fetchState(path)
         if (controller.signal.aborted || inviteRef.current!==invite) return
         accept(next)
         setConnected(true)
-        timer = setTimeout(poll, next.question_scoring ? 650 : 1200)
+        timer = setTimeout(poll, competitionPollDelay(next.question_scoring ? 650 : 1200,next))
       } catch (err) {
         if (controller.signal.aborted || inviteRef.current!==invite) return
         setConnected(false)
@@ -74,8 +76,12 @@ export default function JudgeDesk() {
         if (!controller.signal.aborted&&inviteRef.current===invite) setLoading(false)
       }
     }
+    function visible() {
+      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
+    }
+    document.addEventListener('visibilitychange',visible)
     poll()
-    return ()=>{controller.abort();clearTimeout(timer)}
+    return ()=>{document.removeEventListener('visibilitychange',visible);controller.abort();clearTimeout(timer)}
   },[id,path,retry,invite])
 
   async function run(work) {

@@ -320,3 +320,52 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(visible['question_number'],1)
         self.assertEqual(len(visible['passage']['lines']), 10)
         self.assertFalse({'errors','cursor','results','marks','entries'} & visible.keys())
+
+    def test_conditional_polling_bytes_and_authoritative_transitions(self):
+        from datetime import timedelta
+        clock = timezone.now()
+        def measure(label, roles):
+            old_bytes = new_bytes = requests = 0
+            for client, url in roles:
+                separator = '&' if '?' in url else '?'
+                token = 'full'
+                for _ in range(6):
+                    old = client.get(url)
+                    new = client.get(url + separator + 'sync=' + token)
+                    self.assertEqual((old.status_code,new.status_code),(200,200))
+                    self.assertEqual(new['Cache-Control'], 'no-store')
+                    old_bytes += len(old.content)
+                    new_bytes += len(new.content)
+                    requests += 1
+                    state = new.json()
+                    if token == 'full':
+                        self.assertEqual({k:v for k,v in state.items() if k != 'sync_revision'}, old.json())
+                    else:
+                        self.assertEqual(set(state), {'unchanged','sync_revision','server_time','version'})
+                        self.assertTrue(state['unchanged'])
+                    token = state['sync_revision']
+            self.assertLess(new_bytes,old_bytes)
+            print(f'Conditional {label}: {requests} GETs each, {old_bytes} -> {new_bytes} bytes ({100*(old_bytes-new_bytes)/old_bytes:.1f}% lower JSON payload)')
+        for format in ('classic','sprint'):
+            with patch('dic_competitions.views.timezone.now', return_value=clock):
+                event = self.create(format=format)
+                player = self.player(self.join(event,'Alpha'))
+                display = self.player(self.command(event,'issue',role='display')['token'])
+                self.command(event,'start')
+                url = f'/api/v1/dic/competitions/play/{event.pk}/'
+                official = self.base+str(event.pk)+'/'+self.query
+                measure(format, [(self.host,official),(player,url),(display,url)])
+                prior = display.get(url+'?sync=full').json()
+            with patch('dic_competitions.views.timezone.now', return_value=clock+timedelta(seconds=11 if format=='sprint' else 120)):
+                update = display.get(url+'?sync='+prior['sync_revision']).json()
+                self.assertNotIn('unchanged',update)
+                self.assertNotEqual(update['phase'] if format=='classic' else update['index'],prior['phase'] if format=='classic' else prior['index'])
+        with patch('dic_competitions.views.timezone.now', return_value=clock):
+            event = self.create('quest')
+            seat = self.player(self.command(event,'issue',role='seat',seat=0)['token'])
+            display = self.player(self.command(event,'issue',role='display')['token'])
+            url = f'/api/v1/dic/competitions/play/{event.pk}/'
+            seat.post(url,dict(action='select',tile=0,version=0),format='json')
+            measure('Quest',[(self.host,self.base+str(event.pk)+'/'+self.query),(display,url),(seat,url)])
+            token = display.get(url+'?sync=full').json()['sync_revision']
+            self.assertEqual( APIClient().get(url+'?sync='+token).status_code,404)

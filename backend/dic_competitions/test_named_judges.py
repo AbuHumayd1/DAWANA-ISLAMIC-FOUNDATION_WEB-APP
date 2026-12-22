@@ -73,6 +73,30 @@ class NamedJudgeTests(PortalFixtures, TestCase):
         recitation.choose_question(event.state, 'synthetic', 0)
         recitation.open_selection(event.state, {'entry': 'synthetic'})
         event.save(update_fields=['state'])
+        play_path = f'/api/v1/dic/competitions/play/{event.pk}/'
+        projector = APIClient()
+        projector.credentials(HTTP_AUTHORIZATION='Bearer '+action('issue',role='display')['token'])
+        participant = APIClient()
+        participant.credentials(HTTP_AUTHORIZATION='Bearer '+action('issue',role='participant')['token'])
+        before_bytes = after_bytes = polls = 0
+        revisions = []
+        for client,url in [(staff,path), *((judge,desk_path) for judge in judges), (projector,play_path),(participant,play_path)]:
+            token = 'full'
+            for _ in range(6):
+                old = client.get(url)
+                new = client.get(url+('&' if '?' in url else '?')+'sync='+token)
+                self.assertEqual((old.status_code,new.status_code),(200,200))
+                before_bytes += len(old.content)
+                after_bytes += len(new.content)
+                polls += 1
+                data = new.json()
+                if token != 'full':
+                    self.assertTrue(data['unchanged'])
+                    self.assertEqual(set(data),{'unchanged','sync_revision','server_time','version'})
+                token = data['sync_revision']
+            revisions.append(token)
+        self.assertLess(after_bytes,before_bytes)
+        print(f'Conditional Hifz: {polls} GETs each, {before_bytes} -> {after_bytes} bytes ({100*(before_bytes-after_bytes)/before_bytes:.1f}% lower JSON payload)')
         details = dict(entry='synthetic', slot=0)
         def mark(client, operation, **extra):
             result = client.post(desk_path, dict(action=operation, **details, **extra), format='json')
@@ -80,6 +104,23 @@ class NamedJudgeTests(PortalFixtures, TestCase):
             return result.data
         mark(judges[0], 'mark_question', kind='minor_tajweed', action_id='private-tajweed-001', cursor=0)
         self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Tajweed'], 30)
+        updated = judges[0].get(desk_path+'?sync='+revisions[1]).json()
+        self.assertNotIn('unchanged',updated)
+        # Private marks cannot force the public or number-only device to
+        # download a passage or infer the marked criterion. Versions still
+        # advance for subsequent stale-write protection.
+        for client, revision in ((projector, revisions[4]), (participant, revisions[5])):
+            unchanged = client.get(play_path+'?sync='+revision).json()
+            self.assertTrue(unchanged['unchanged'])
+            self.assertEqual(set(unchanged),{'unchanged','sync_revision','server_time','version'})
+            self.assertEqual(unchanged['version'], updated['version'])
+        # Public reading-position tracking must still update the projector.
+        mark(judges[0], 'track_position', mode='move', position=2, tracking_revision=0)
+        tracked = projector.get(play_path+'?sync='+revisions[4]).json()
+        self.assertNotIn('unchanged',tracked)
+        self.assertEqual(tracked['tracking'], {'position':2,'paused':False,'revision':1})
+        self.assertTrue(participant.get(play_path+'?sync='+revisions[5]).json()['unchanged'])
+        self.assertEqual(updated['my_question']['scores']['Tajweed'],29)
         for cursor in range(3):
             mark(judges[0], 'mark_question', kind='judge_correction', action_id=f'named-correction-00{cursor}', cursor=cursor)
         self.assertTrue(judges[2].get(desk_path).data['closed'])

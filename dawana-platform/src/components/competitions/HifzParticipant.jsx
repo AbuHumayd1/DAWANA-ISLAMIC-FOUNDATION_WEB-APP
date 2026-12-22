@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { publicGame } from './competitionApi'
+import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
 import './competition.css'
 import './recitation.css'
 
@@ -50,12 +50,15 @@ export default function HifzParticipant() {
   useEffect(() => {
     if (!token) return
     const controller = new AbortController()
+    const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
     let timer
     async function poll() {
+      timer=null
       let delay = 650
       try {
-        const next = await publicGame(url,token,null,controller.signal)
+        const next = await fetchState(url)
         if (controller.signal.aborted) return
+        delay=competitionPollDelay(delay,next)
         accept(next)
         setConnected(true)
         setConnectionError('')
@@ -68,8 +71,12 @@ export default function HifzParticipant() {
       }
       if (!controller.signal.aborted) timer = setTimeout(poll,delay)
     }
+    function visible() {
+      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
+    }
+    document.addEventListener('visibilitychange',visible)
     poll()
-    return () => { controller.abort(); clearTimeout(timer) }
+    return () => { document.removeEventListener('visibilitychange',visible); controller.abort(); clearTimeout(timer) }
   },[token,url])
   async function select(slot) {
     if (!game || !connected || requesting.current) return

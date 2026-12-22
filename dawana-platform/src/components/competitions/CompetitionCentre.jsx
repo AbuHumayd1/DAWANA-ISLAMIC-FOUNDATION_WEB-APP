@@ -2,7 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
-import { eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, joinLink, postOfficial } from './competitionApi'
+import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
 
@@ -478,12 +478,15 @@ export default function CompetitionCentre({user}){
     if(!id)return
     let stopped=false,timer
     const controller=new AbortController()
+    const fetchState=createStatePoll(path=>getOfficial(path,{signal:controller.signal}))
     async function poll(){
+      timer=null
       let delay=1500
       const projectorEpoch=projectorMutation.current
       try {
-        const result=await getOfficial(eventPath(id),{signal:controller.signal})
+        const result=await fetchState(eventPath(id))
         if(result.question_scoring)delay=650
+        delay=competitionPollDelay(delay,result)
         if(!stopped)setGame(g=>{
           if(g && result.version<g.version)return g
           // Keep the locally completed issuance or revocation when an older GET returns.
@@ -502,8 +505,12 @@ export default function CompetitionCentre({user}){
       }
       if(!stopped)timer=setTimeout(poll,delay)
     }
+    function visible() {
+      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
+    }
+    document.addEventListener('visibilitychange',visible)
     poll()
-    return()=>{stopped=true;clearTimeout(timer);controller.abort()}
+    return()=>{document.removeEventListener('visibilitychange',visible);stopped=true;clearTimeout(timer);controller.abort()}
   },[id,tab])
   const [projector,setProjector] = useState(null)
   const projectorUrl = projector?.id === id && projector?.accessId === game?.projector_access_id ? projector?.url : null
