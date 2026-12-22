@@ -68,11 +68,6 @@ export function CompetitionPlay({ projector = false }) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
         if(!stopped){
-          if (projector && 'BroadcastChannel' in window) {
-            const channel = new BroadcastChannel('dic-projector:' + id)
-            channel.postMessage({ connected: true })
-            channel.close()
-          }
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
           const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile)
