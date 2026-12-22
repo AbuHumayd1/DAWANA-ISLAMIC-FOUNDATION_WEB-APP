@@ -6,7 +6,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations
 before(async () => {
-  server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
+  // Match the browser build's ESM handling for ZXing when SSR loads the host panel.
+  // Node 22 cannot infer all named exports from ZXing's CommonJS entry point.
+  server = await createServer({ configFile: false, ssr: { noExternal: ['@zxing/library'] }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
   ;({ Passage, RecitationDesk } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
   ;({ JudgeInvitations } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
