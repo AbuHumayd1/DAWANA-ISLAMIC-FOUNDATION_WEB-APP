@@ -4,7 +4,7 @@ import CompetitionStage from './CompetitionStage'
 import { publicGame } from './competitionApi'
 
 function retrieve(key) { try { return localStorage.getItem(key) } catch { return null } }
-function store(key,value) { try { localStorage.setItem(key,value) } catch { /* private mode */ } }
+function store(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } }
 
 export function CompetitionJoin() {
   const [params] = useSearchParams()
@@ -46,11 +46,11 @@ export function CompetitionPlay({ projector = false }) {
   const [busy,setBusy]=useState(false)
   const pendingKey='dic-pending:'+id
   const pending=useRef(null)
-  useEffect(()=>{try{pending.current=JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey])
+  useEffect(()=>{try{pending.current=projector ? null : JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey,projector])
   const inFlight=useRef(false)
   const closed=useRef(false)
   useEffect(()=>{
-    if(token){store(tokenKey,token); if(window.location.hash)history.replaceState(null,'',window.location.pathname)}
+    if(token && store(tokenKey,token) && window.location.hash)history.replaceState(history.state,'',window.location.pathname+window.location.search)
   },[tokenKey,token])
   useEffect(()=>{
     closed.current=false
@@ -68,11 +68,6 @@ export function CompetitionPlay({ projector = false }) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
         if(!stopped){
-          if (projector && 'BroadcastChannel' in window) {
-            const channel = new BroadcastChannel('dic-projector:' + id)
-            channel.postMessage({ connected: true })
-            channel.close()
-          }
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
           const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile)
@@ -92,7 +87,7 @@ export function CompetitionPlay({ projector = false }) {
           closed.current=true
           setGame(null)
           pending.current=null
-          store(pendingKey,'null')
+          if (!projector) store(pendingKey,'null')
           return
         }
       }
@@ -118,7 +113,6 @@ export function CompetitionPlay({ projector = false }) {
   }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
-    {projector&&game?.kind==='quran'&&document.fullscreenEnabled&&<button className="cc-button qr-projector-fullscreen" type="button" onClick={()=>{const change=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();change.catch(failure=>setError(failure.message))}}>Toggle fullscreen</button>}
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
     {(game || !error) && <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>}
   </div>

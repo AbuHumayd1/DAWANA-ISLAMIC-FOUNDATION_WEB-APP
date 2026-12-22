@@ -4,11 +4,11 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-let server, ParticipantBoard, Passage
+let server, ParticipantBoard, Passage, RecitationDesk
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
-  Passage = (await server.ssrLoadModule('/src/components/competitions/Recitation.jsx')).Passage
+  ;({ Passage, RecitationDesk } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
 })
 after(async () => { await server?.close() })
 
@@ -35,4 +35,19 @@ test('projector passage renders all lines RTL, without private correction stylin
   assert.match(html, /Two Ajzā’ · Question 4/)
   assert.doesNotMatch(html, /NaN/)
   assert.doesNotMatch(html, /PRIVATE_REF|qr-current|qr-error|<button/)
+})
+
+test('all assigned question-scoring judges have correction and completion controls', () => {
+  const game = { id: 'test', guided: true, question_scoring: true, phase: 'reciting',
+    current_id: 'entry', current: { name: 'Synthetic contestant' }, judges: 3, slot: 0,
+    count: 4, interventions: 2, passage: { lines: [['word']] },
+    my_question: { undo_action_id: 'known' } }
+  const markup = is_lead => renderToStaticMarkup(createElement(RecitationDesk,
+    { game: { ...game, is_lead }, busy: false, host: false }))
+  assert.equal(markup(false), markup(true))
+  assert.match(markup(false), /Judge-corrected mistakes 2 of 3/)
+  assert.match(markup(false), /Judge correction \(−2\)/)
+  assert.match(markup(false), /Self-correction \(−1\)/)
+  assert.match(markup(false), /Finish passage/)
+  assert.doesNotMatch(markup(false), /Open question/)
 })

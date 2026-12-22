@@ -25,8 +25,34 @@ export function joinLink(pin) {
   return new URL('/dic/competition/join?pin=' + encodeURIComponent(pin), window.location.origin).href
 }
 
+export function judgeInviteLink(id, token) {
+  return new URL('/dic/competition/judges/' + id + '#token=' + encodeURIComponent(token), window.location.origin).href
+}
+
+export function readJudgeInvite(id) {
+  const params = new URLSearchParams(window.location.hash.slice(1))
+  const key = 'dic-judge-invite:' + id
+  if (params.has('token')) {
+    const value = params.get('token')
+    try {
+      sessionStorage.setItem(key, value)
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+    } catch { /* Retain the fragment so browsers that block storage can still refresh. */ }
+    return value
+  }
+  try { return sessionStorage.getItem(key) } catch { return null }
+}
+
+export function clearJudgeInvite(id) {
+  try { sessionStorage.removeItem('dic-judge-invite:' + id) } catch { /* Storage may be unavailable. */ }
+  if (new URLSearchParams(window.location.hash.slice(1)).has('token')) {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+  }
+}
+
 let judgeCsrf
-export async function judgeRequest(suffix, body, signal) {
+export async function judgeRequest(suffix, body, signal, invite) {
+  if (invite) return publicGame('/judges/' + suffix, invite, body, signal)
   const endpoint = root + '/dic/competitions/judges/'
   const options = {credentials:'include', cache:'no-store', signal}
   if (body && !judgeCsrf) {

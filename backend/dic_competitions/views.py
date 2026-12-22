@@ -1,6 +1,7 @@
 """Permissioned internet-only competition API. No mutations of camper records."""
 import hashlib
 import secrets
+from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model, logout
 from django.db import transaction
@@ -9,7 +10,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.authentication import BaseAuthentication, SessionAuthentication, get_authorization_header
+from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
@@ -66,10 +68,30 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def judge_invite_digest(token):
+    # Separate judge links from the digest namespace used by display, player
+    # and participant routes, including when rolling back to an older release.
+    return digest('judge-invitation:' + token)
+
+
 def issue(event, role, **kwargs):
     token = secrets.token_urlsafe(32)
-    access = Access.objects.create(event=event, role=role, digest=digest(token), **kwargs)
+    access = Access.objects.create(event=event, role=role,
+                                   digest=judge_invite_digest(token) if role == 'judge' else digest(token),
+                                   **kwargs)
     return token, access
+
+
+JUDGE_INVITE_LIFETIME = timedelta(hours=24)
+
+
+def active_judge_invites(event):
+    return Access.objects.filter(event=event, role='judge',
+                                 created_at__gt=timezone.now() - JUDGE_INVITE_LIFETIME)
+
+
+def judge_invite_summary(access):
+    return {'id': access.pk, 'expires_at': access.created_at + JUDGE_INVITE_LIFETIME}
 
 
 def snapshot(question):
@@ -186,6 +208,9 @@ def valid_event_state(event, role, access=None):
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
     result['rehearsal'] = event.state.get('rehearsal', False)
     if role == 'host':
+        result['projector_access_id'] = Access.objects.filter(
+            event=event, role='display',
+        ).values_list('pk', flat=True).first()
         result['open_play'] = event.state.get('open_play', False)
     if event.kind == 'quran' and role == 'display' and event.state.get('private_projection') and not event.state.get('question_scoring'):
         if event.state.get('guided') and 'slot' in result:
@@ -629,6 +654,11 @@ class EventView(CompetitionOfficial):
             event = get_object_or_404(records, pk=pk, kind='quran')
             if request.user.pk not in event.state.get('judge_ids', []) or not assigned_judge(event, request.user):
                 raise Http404
+            # Score writes recheck under the event lock; revocation cannot race
+            # with a write authenticated before the host revoked the invitation.
+            if isinstance(request.auth, Access) and not active_judge_invites(event).filter(
+                    pk=request.auth.pk, label=str(request.user.pk)).exists():
+                raise Http404
             return event
         event = get_object_or_404(records, pk=pk, edition=edition(request))
         require_open_quest(event)
@@ -650,6 +680,12 @@ class EventView(CompetitionOfficial):
             result['current_id'] = event.state.get('current')
             result['can_judge'] = assigned_judge(event, request.user)
             result['is_lead'] = result['can_judge'] and request.user.pk == result.get('lead_id')
+            if role == 'host':
+                assigned_ids = [str(uid) for uid in event.state.get('judge_ids', [])]
+                result['judge_access'] = {
+                    access.label: judge_invite_summary(access)
+                    for access in active_judge_invites(event).filter(label__in=assigned_ids)
+                }
             if event.state.get('question_scoring') and result['can_judge']:
                 result.update(recitation.live_projection(event.state, role, judge=request.user.pk))
             result['my_marks'] = {key: marks.get(str(request.user.pk)) for key, marks in event.state['marks'].items()}
@@ -672,25 +708,21 @@ class EventView(CompetitionOfficial):
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
+            valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
         if event.kind == 'quran' and s.get('question_scoring'):
             if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
                 require_perm(request.user, 'judge_event')
                 if not assigned_judge(event, request.user):
                     raise PermissionDenied('You are not assigned to this competition.')
-                if (a == 'complete_question' or
-                    (a == 'mark_question' and d.get('kind') in recitation.MEMORY_ACTIONS)):
-                    if request.user.pk != s['judge_ids'][0]:
-                        raise PermissionDenied('Only the lead judge controls official interruptions.')
                 if transition(recitation.apply_live_judge, s, a, d, request.user.pk):
                     persist(event, a, request.user, {k: d[k] for k in (
-                        'entry', 'slot', 'action_id', 'kind', 'cursor', 'voice') if k in d})
+                        'entry', 'slot', 'action_id', 'kind', 'cursor', 'occurrence', 'voice') if k in d})
                 return self.get(request, pk)
             valid(a not in (*recitation.LEAD_ACTIONS, 'judge', 'pick'),
                   'Use the question-level judging and participant workspaces.')
         if s.get('guided') and a in recitation.LEAD_ACTIONS:
-            if not assigned_judge(event, request.user) or request.user.pk != s['judge_ids'][0]:
-                raise PermissionDenied('Only the lead judge controls the recitation.')
+            if not assigned_judge(event, request.user):
+                raise PermissionDenied('You are not assigned to this competition.')
             valid(d.get('version') == event.version, 'The question changed. Check the current passage.')
             transition(recitation.apply, s, a, d)
             current = s['rounds'][s['current']][-1]
@@ -717,8 +749,41 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
             return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
+        if a == 'close_projector':
+            displays = Access.objects.filter(event=event, role='display')
+            count, _ = displays.filter(pk=number(d.get('access_id'), 1, 2**63-1)).delete()
+            if count:
+                Audit.objects.create(event=event, actor=request.user, action='close_projector')
+            return Response(dict(projector_access_id=displays.values_list('pk', flat=True).first()))
+        if a == 'close_judge_invite':
+            valid(event.kind == 'quran', 'Judge invites are for Qur’an competitions only.')
+            judge_id = number(d.get('judge_id'), 1, 2**63-1)
+            access_id = number(d.get('access_id'), 1, 2**63-1)
+            removed, _ = Access.objects.filter(event=event, role='judge', label=str(judge_id),
+                                                pk=access_id).delete()
+            if removed:
+                persist(event, a, request.user, {'judge': judge_id})
+            # A stale revocation request must not revoke a replacement.
+            current = active_judge_invites(event).filter(label=str(judge_id)).first()
+            return Response(dict(judge_access=judge_invite_summary(current) if current else None,
+                                 version=event.version))
         if a == 'issue':
             role = d.get('role')
+            if role == 'judge':
+                valid(event.kind == 'quran' and not s.get('ended_early') and s['phase'] != 'finished',
+                      'This Qur’an judging session is not open.')
+                judge_id = number(d.get('judge_id'), 1, 2**63-1)
+                judge = get_object_or_404(get_user_model(), pk=judge_id, is_active=True, is_staff=True)
+                valid(judge_id in s.get('judge_ids', []) and assigned_judge(event, judge),
+                      'Select an assigned judge.')
+                label = str(judge_id)
+                valid(not active_judge_invites(event).filter(label=label).exists(),
+                      'This judge already has an active invitation. Revoke it to create another.')
+                Access.objects.filter(event=event, role='judge', label=label).delete()
+                token, access = issue(event, role, label=label)
+                persist(event, 'issue_judge_invite', request.user, {'judge': judge_id})
+                return Response(dict(token=token, judge_access_id=access.pk,
+                                     expires_at=judge_invite_summary(access)['expires_at'], version=event.version))
             valid(s['phase'] != 'draft', 'Start the tournament before issuing links.')
             if role == 'seat':
                 valid(event.kind == 'quest' and s['phase'] != 'finished', 'No active match.')
@@ -732,12 +797,17 @@ class EventView(CompetitionOfficial):
                 Access.objects.filter(event=event, role=role).delete()
                 token, _ = issue(event, role, label=contestant)
             elif role == 'display':
-                Access.objects.filter(event=event, role='display').delete()
-                token, _ = issue(event, role)
+                valid(not s.get('ended_early'), 'This competition has ended.')
+                valid(not Access.objects.filter(event=event, role=role).exists(),
+                      'A projector link is already active. Close it before creating another.')
+                token, display_access = issue(event, role)
             else:
                 raise ValidationError('Invalid access role.')
             Audit.objects.create(event=event, actor=request.user, action='issue_access', details={'role': role})
-            return Response(dict(token=token))
+            response = dict(token=token)
+            if role == 'display':
+                response['projector_access_id'] = display_access.pk
+            return Response(response)
         # Joining and answering increment the durable version without changing
         # the active audience question. Phase/index is a safe host command
         # precondition for Live, avoiding contention with concurrent joins.
@@ -761,6 +831,8 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user)
                 return Response(dict(ended_early=True))
             s.update(registration=False, current=None)
+            Access.objects.filter(event=event, role='display').delete()
+            Access.objects.filter(event=event, role='judge').delete()
             persist(event, a, request.user)
             return self.get(request, pk)
         if a == 'reset_open_play':
@@ -776,6 +848,7 @@ class EventView(CompetitionOfficial):
             else:
                 event.state = make_open_play_state(event.kind, request.user.pk)
             Access.objects.filter(event=event, role='seat').delete()
+            Access.objects.filter(event=event, role='judge').delete()
             persist(event, a, request.user)
             return self.get(request, pk)
         if event.kind == 'quest':
@@ -870,6 +943,8 @@ class EventView(CompetitionOfficial):
                 replacement = quran_setup(event.edition, d)
                 valid('judge_ids' in replacement, 'Assign authorised judges before saving.')
                 event.state = replacement
+                Access.objects.filter(event=event, role='judge').exclude(
+                    label__in=list(map(str, replacement['judge_ids']))).delete()
             elif a == 'assign_judges':
                 valid(s['phase'] == 'ready' and not s['marks'], 'Assign judges before recitations begin.')
                 if s.get('guided') and d.get('live_hifz') is True:
@@ -882,6 +957,8 @@ class EventView(CompetitionOfficial):
                     s['judge_ids'] = judge_ids(d.get('judge_ids'), s['judges'])
                 if s.get('guided'):
                     valid(len(s['judge_ids'])==s['judges'], 'Keep the same number of judges.')
+                Access.objects.filter(event=event, role='judge').exclude(
+                    label__in=list(map(str, s['judge_ids']))).delete()
             elif a == 'call':
                 entry = next((x for x in s['entries'] if x['id'] == d.get('entry')), None)
                 valid(entry is not None, 'Choose a contestant.')
@@ -942,7 +1019,35 @@ class EventView(CompetitionOfficial):
         return Response(valid_event_state(event, 'host'))
 
 
+class JudgeInviteAuthentication(BaseAuthentication):
+    # An invitation authenticates one judge only on this event's judge desk.
+    def authenticate_header(self, request):
+        return 'Bearer'
+
+    def authenticate(self, request):
+        raw = get_authorization_header(request)
+        if not raw:
+            return None
+        scheme, _, token = raw.partition(b' ')
+        if scheme.lower() != b'bearer' or len(token) != 43 or not token.isascii():
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        event = Event.objects.filter(pk=request.parser_context['kwargs']['pk'], kind='quran').first()
+        if event is None:
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        access = active_judge_invites(event).filter(digest=judge_invite_digest(token.decode('ascii'))).first()
+        if access is None or not access.label.isdecimal():
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        uid = int(access.label)
+        judge = get_user_model().objects.filter(pk=uid, is_active=True, is_staff=True).first()
+        if not judge or uid not in event.state.get('judge_ids', []) or not assigned_judge(event, judge):
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        return judge, access
+
+
 class JudgeDesk(EventView):
+    # Session auth still works. An invite never establishes a Django session,
+    # and is not accepted by any other endpoint.
+    authentication_classes = (JudgeInviteAuthentication, SessionAuthentication)
     permission_classes = (IsAuthenticated,)
     judge_only = True
 
@@ -1081,7 +1186,9 @@ class PlayView(PublicCompetition):
         auth = request.headers.get('Authorization', '')
         if not auth.startswith('Bearer ') or len(auth) > 100:
             raise Http404
-        access = get_object_or_404(Access, event=event, digest=digest(auth[7:]))
+        access = get_object_or_404(Access.objects.exclude(role='judge'), event=event, digest=digest(auth[7:]))
+        if access.role == 'display' and event.state.get('ended_early'):
+            raise NotFound('This competition has ended.')
         if access.role == 'participant' and (
                 event.kind != 'quran' or not event.state.get('question_scoring') or
                 event.state.get('current') != access.label or event.state['phase'] != 'reciting'):
