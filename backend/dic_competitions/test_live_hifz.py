@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from hashlib import sha256
 from threading import Barrier
 
 from django.contrib.auth import get_user_model
@@ -64,6 +65,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
             desk.credentials(HTTP_AUTHORIZATION='Bearer ' + issued['token'])
             self.assertEqual(desk.get(desk_path).status_code, 200)
             self.assertNotIn('sessionid', desk.cookies)
+            self.assertFalse(Access.objects.filter(digest=sha256(issued['token'].encode()).hexdigest()).exists())
             return desk, issued
 
         invites = [invite(user.pk) for user in judges[:3]]

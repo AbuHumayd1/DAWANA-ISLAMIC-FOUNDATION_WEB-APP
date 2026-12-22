@@ -68,9 +68,17 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def judge_invite_digest(token):
+    # Separate judge links from the digest namespace used by display, player
+    # and participant routes, including when rolling back to an older release.
+    return digest('judge-invitation:' + token)
+
+
 def issue(event, role, **kwargs):
     token = secrets.token_urlsafe(32)
-    access = Access.objects.create(event=event, role=role, digest=digest(token), **kwargs)
+    access = Access.objects.create(event=event, role=role,
+                                   digest=judge_invite_digest(token) if role == 'judge' else digest(token),
+                                   **kwargs)
     return token, access
 
 
@@ -1026,7 +1034,7 @@ class JudgeInviteAuthentication(BaseAuthentication):
         event = Event.objects.filter(pk=request.parser_context['kwargs']['pk'], kind='quran').first()
         if event is None:
             raise AuthenticationFailed('This judge invitation is unavailable.')
-        access = active_judge_invites(event).filter(digest=digest(token.decode('ascii'))).first()
+        access = active_judge_invites(event).filter(digest=judge_invite_digest(token.decode('ascii'))).first()
         if access is None or not access.label.isdecimal():
             raise AuthenticationFailed('This judge invitation is unavailable.')
         uid = int(access.label)
