@@ -41,7 +41,9 @@ def sync_response(request, state):
     """
     known = request.query_params.get('sync')
     if request.method != 'GET' or known is None:
-        return Response(state)
+        response = Response(state)
+        response['Cache-Control'] = 'no-store'
+        return response
     # Draft Quest/number-only participant omit a clock in legacy projections.
     server_time = state.get('server_time', timezone.now().timestamp())
     material = {key: value for key, value in state.items() if key not in ('server_time', 'version')}
@@ -781,6 +783,11 @@ class EventView(CompetitionOfficial):
         if event.kind == 'quran' and s.get('question_scoring'):
             if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
                 require_perm(request.user, 'judge_event')
+                current_rounds = s.get('rounds', {}).get(s.get('current'), [])
+                lead_only = (a in ('official_intervention', 'official_undo') or
+                             (a == 'complete_question' and current_rounds and current_rounds[-1].get('private_scoring')))
+                if lead_only and request.user.pk != next(iter(s.get('judge_ids', [])), None):
+                    raise PermissionDenied('Only the lead judge may control official interventions or finish the passage.')
                 if not assigned_judge(event, request.user):
                     raise PermissionDenied('You are not assigned to this competition.')
                 if transition(recitation.apply_live_judge, s, a, d, request.user.pk):
@@ -818,6 +825,54 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
             return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
+        if a == 'save_judge_panel':
+            valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] == 'ready' and
+                  not s['marks'] and not any(s['rounds'].values()), 'Configure the panel before recitations begin.')
+            rows = d.get('judges')
+            valid(isinstance(rows, list) and len(rows) in (3, 4) and all(isinstance(row, dict) for row in rows),
+                  'Configure three or four judges.')
+            lead = number(d.get('lead_index', 0), 0, len(rows)-1)
+            slots = s.setdefault('judge_slots', {})
+            ids = []
+            names = set()
+            for row in rows:
+                name = string(row.get('name'), 80)
+                valid(name.casefold() not in names, 'Choose distinct judge names.')
+                names.add(name.casefold())
+                uid = row.get('id')
+                if uid is None:
+                    # A retry after a lost response must not create duplicate
+                    # named identities or rotate a usable invitation.
+                    existing = next((int(k) for k, old in slots.items()
+                                     if old.casefold() == name.casefold() and int(k) in s['judge_ids']), None)
+                    if existing is None:
+                        uid = min([0, s.get('last_judge_slot', 0), *[int(k) for k in slots]]) - 1
+                        s['last_judge_slot'] = uid
+                        slots[str(uid)] = name
+                    else:
+                        uid = existing
+                else:
+                    valid(type(uid) is int and uid in configured_judge_ids(s), 'Choose an existing assigned judge.')
+                    if uid < 0:
+                        slots[str(uid)] = name
+                valid(uid not in ids, 'Choose distinct judges.')
+                ids.append(uid)
+            valid(set(s['judge_ids']) <= set(ids), 'Keep assigned judges; remove any unneeded named slot explicitly first.')
+            ids.insert(0, ids.pop(lead))
+            s.update(judge_ids=ids, judges=len(ids))
+            invites = {}
+            for uid in ids:
+                label = str(uid)
+                if not active_judge_invites(event).filter(label=label).exists():
+                    Access.objects.filter(event=event, role='judge', label=label).delete()
+                    token, access = issue(event, 'judge', label=label)
+                    invites[label] = dict(token=token, judge_access_id=access.pk,
+                                          expires_at=judge_invite_summary(access)['expires_at'])
+            persist(event, a, request.user, {'judges': ids, 'lead_id': ids[0],
+                                            'new_invites': list(invites)})
+            response = self.get(request, pk)
+            response.data['judge_invites'] = invites
+            return response
         if a == 'close_projector':
             displays = Access.objects.filter(event=event, role='display')
             count, _ = displays.filter(pk=number(d.get('access_id'), 1, 2**63-1)).delete()
@@ -850,8 +905,10 @@ class EventView(CompetitionOfficial):
                 Access.objects.filter(event=event, role='judge', label=label).delete()
                 token, access = issue(event, role, label=label)
                 persist(event, 'issue_judge_invite', request.user, {'judge': judge_id})
-                return Response(dict(token=token, judge_access_id=access.pk,
-                                     expires_at=judge_invite_summary(access)['expires_at'], version=event.version))
+                response = Response(dict(token=token, judge_access_id=access.pk,
+                                         expires_at=judge_invite_summary(access)['expires_at'], version=event.version))
+                response['Cache-Control'] = 'no-store'
+                return response
             valid(s['phase'] != 'draft', 'Start the tournament before issuing links.')
             if role == 'seat':
                 valid(event.kind == 'quest' and s['phase'] != 'finished', 'No active match.')
@@ -1060,10 +1117,11 @@ class EventView(CompetitionOfficial):
                 valid(judge in s['marks'].get(entry, {}), 'Existing mark required.')
                 reason = string(d.get('reason'), 500)
                 values = d.get('marks')
-                valid(isinstance(values, dict) and set(values) == set(s['criteria']), 'Mark every criterion.')
                 before = s['marks'][entry][judge]
+                valid(isinstance(values, dict) and set(values) == set(before), 'Mark every criterion.')
+                limits = dict(s['criteria'], Memorisation=50) if s.get('question_scoring') and 'Memorisation' in before else s['criteria']
                 if s.get('question_scoring'):
-                    valid(all(type(v) in (int, float) and 0 <= v <= s['criteria'][k]
+                    valid(all(type(v) in (int, float) and 0 <= v <= limits[k]
                               for k, v in values.items()), 'Marks must be within the criterion limits.')
                     s['marks'][entry][judge] = {k: round(v, 4) for k, v in values.items()}
                 else:

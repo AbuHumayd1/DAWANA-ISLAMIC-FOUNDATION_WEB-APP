@@ -121,10 +121,111 @@ class NamedJudgeTests(PortalFixtures, TestCase):
         self.assertEqual(tracked['tracking'], {'position':2,'paused':False,'revision':1})
         self.assertTrue(participant.get(play_path+'?sync='+revisions[5]).json()['unchanged'])
         self.assertEqual(updated['my_question']['scores']['Tajweed'],29)
+        saved = judges[1].get(desk_path).data['my_question']
+        peer_revision = judges[1].get(desk_path+'?sync=full').data['sync_revision']
+        host_revision = staff.get(path+'&sync=full').data['sync_revision']
+        public_revision = projector.get(play_path+'?sync=full').data['sync_revision']
+        participant_revision = participant.get(play_path+'?sync=full').data['sync_revision']
+        changed = mark(judges[0], 'mark_question', kind='judge_correction', action_id='private-memory-judge-a', cursor=0)
+        self.assertEqual(judges[1].get(desk_path).data['my_question'], saved)
+        for client,url,revision in ((judges[1],desk_path,peer_revision), (projector,play_path,public_revision),
+                                    (participant,play_path,participant_revision)):
+            compact = client.get(url+'?sync='+revision).data
+            self.assertTrue(compact['unchanged'])
+            self.assertEqual(compact['version'], changed['version'])
+            self.assertEqual(set(compact), {'unchanged','sync_revision','server_time','version'})
+        self.assertIn('judge_assessments', staff.get(path+'&sync='+host_revision).data)
+        self.assertEqual(judges[1].get(desk_path).data['errors'], [])
+        self.assertEqual(judges[0].get(desk_path).data['interventions'], 0)
+        mark(judges[1], 'mark_question', kind='judge_correction', action_id='private-memory-judge-b', cursor=0)
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Memorisation'], 10.5)
+        peer_revision = judges[1].get(desk_path+'?sync=full').data['sync_revision']
+        changed = mark(judges[0], 'undo_question', action_id='private-memory-judge-a')
+        compact = judges[1].get(desk_path+'?sync='+peer_revision).data
+        self.assertTrue(compact['unchanged'])
+        self.assertEqual(compact['version'], changed['version'])
+        self.assertEqual(judges[0].get(desk_path).data['my_question']['scores']['Memorisation'], 12.5)
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Memorisation'], 10.5)
+        self.assertEqual(staff.get(path).data['judge_assessments'][str(event.state['judge_ids'][1])]['actions'][0]['id'], 'private-memory-judge-b')
+        self.assertNotIn('judge_assessments', judges[2].get(desk_path).data)
+        mark(judges[2], 'mark_question', kind='self_correction', action_id='private-self-judge-c', cursor=0)
+        self.assertEqual(judges[2].get(desk_path).data['my_question']['scores']['Memorisation'],11.5)
         for cursor in range(3):
-            mark(judges[0], 'mark_question', kind='judge_correction', action_id=f'named-correction-00{cursor}', cursor=cursor)
+            mark(judges[0], 'official_intervention', kind='judge_correction', action_id=f'named-correction-00{cursor}', cursor=cursor)
         self.assertTrue(judges[2].get(desk_path).data['closed'])
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Memorisation'], 6.5)
+        self.assertEqual(judges[2].get(desk_path).data['my_question']['scores']['Memorisation'], 6.5)
+        self.assertEqual(judges[2].get(desk_path).data['my_question']['actions'][0]['cost'], 1)
+        mark(judges[1], 'undo_question', action_id='private-memory-judge-b')
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Memorisation'], 6.5)
+        self.assertEqual(judges[1].get(desk_path).data['interventions'], 3)
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['actions'], [])
         for client in judges:
             mark(client, 'submit_question', voice=10)
         self.assertEqual(staff.get(path).data['question_submissions'], 3)
         self.assertEqual(Audit.objects.filter(event=event, action='submit_question', actor__isnull=True).count(), 3)
+
+    def test_save_panel_creates_distinct_invites_and_preserves_existing_assignments(self):
+        users = get_user_model()
+        host = users.objects.create_superuser(username='panel-host', password='test-only')
+        staff = APIClient()
+        staff.force_login(host)
+        count = users.objects.count()
+        state = recitation.setup([])
+        state['question_scoring'] = True
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Panel', created_by=host, state=state)
+        path = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        data = dict(action='save_judge_panel', judges=[dict(name=n) for n in ('Aminah','Bilal','Maryam','Khadijah')], lead_index=1)
+        first = staff.post(path, data, format='json')
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data['lead_id'], -2)
+        invites = first.data['judge_invites']
+        self.assertEqual(len({x['token'] for x in invites.values()}), 4)
+        self.assertEqual(users.objects.count(), count)
+        again = staff.post(path, data, format='json')
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertEqual(again.data['judge_invites'], {})
+        self.assertEqual(again.data['judge_ids'], first.data['judge_ids'])
+        for uid, invitation in invites.items():
+            client = APIClient()
+            client.credentials(HTTP_AUTHORIZATION='Bearer '+invitation['token'])
+            result = client.get(f'/api/v1/dic/competitions/judges/{event.pk}/')
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data['judge_name'], first.data['judge_slots'][uid])
+            self.assertEqual(result.data['is_lead'], uid == '-2')
+
+    def test_existing_shared_round_and_completed_results_remain_compatible(self):
+        from . import engine
+        state = recitation.setup([1,2,3])
+        state['question_scoring'] = True
+        recitation.register(state, 'old', 'Historical contestant', [30])
+        recitation.apply(state, 'call', {'entry':'old'})
+        recitation.choose_question(state, 'old', 0)
+        recitation.open_selection(state, {'entry':'old'})
+        row = state['rounds']['old'][-1]
+        row.pop('private_scoring')  # simulate persisted round opened on #160
+        recitation.apply_live_judge(state,'mark_question',dict(entry='old',slot=0,
+            kind='judge_correction',action_id='historical-shared-mark',cursor=0),2)
+        self.assertEqual(recitation.live_scores(state,row,'1')['Memorisation'],10.5)
+        self.assertEqual(recitation.live_scores(state,row,'2')['Memorisation'],10.5)
+        recitation.apply_live_judge(state,'complete_question',dict(entry='old',slot=0),1)
+        for uid in [1,2,3]:
+            recitation.apply_live_judge(state,'submit_question',dict(entry='old',slot=0,voice=10),uid)
+        # Subsequent questions on the same event are private. The final mark
+        # contains the historical shared deduction once, plus own new deductions.
+        for slot in [1,2,3]:
+            recitation.choose_question(state,'old',slot)
+            recitation.open_selection(state,{'entry':'old'})
+            if slot == 1:
+                recitation.apply_live_judge(state,'mark_question',dict(entry='old',slot=slot,
+                    kind='judge_correction',action_id='new-private-mark-one',cursor=0),1)
+            recitation.apply_live_judge(state,'complete_question',dict(entry='old',slot=slot),1)
+            for uid in [1,2,3]:
+                recitation.apply_live_judge(state,'submit_question',dict(entry='old',slot=slot,voice=10),uid)
+        self.assertEqual(state['marks']['old']['1']['Memorisation'],46)
+        self.assertEqual(state['marks']['old']['2']['Memorisation'],48)
+        self.assertEqual(engine.quran_results(state)[0]['score'],97.33)
+        # Historical final marks stored with only three criteria keep the
+        # original formula (the shared historical memory component is added once).
+        state['marks']['old'] = {str(uid):{'Tajweed':30,'Fluency':10,'Voice':10} for uid in [1,2,3]}
+        self.assertEqual(engine.quran_results(state)[0]['score'],98)

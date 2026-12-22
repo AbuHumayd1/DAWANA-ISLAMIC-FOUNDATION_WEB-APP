@@ -173,29 +173,46 @@ function QuestionMarking({game,action,busy}) {
   const cursor = word ?? game.cursor
   const sameWord = repeat?.key===key && repeat?.cursor===word
   const undoId = mark.undo_action_id
+  const independent=game.private_scoring===true
+  const occurrence=sameWord?Number(repeat.number):1
+  const validOccurrence=Number.isInteger(occurrence)&&occurrence>=(sameWord?2:1)&&occurrence<=20
+  function record(kind,official=false) {
+    const wordCorrection=['self_correction','judge_correction'].includes(kind)
+    action(official?'official_intervention':'mark_question',{...details,kind,cursor:word??undefined,
+      ...(wordCorrection?{occurrence,generation:mark.generation??0}:{}),action_id:crypto.randomUUID()})
+    setSelection(null);setRepeat(null)
+  }
   return <div className="qr-judging-workspace">
     <div className="qr-sticky">
       <strong>Question {game.slot+1} of {game.count}</strong>
-      <p>Judge-corrected mistakes {game.interventions??0} of 3 · {game.question_submissions??0}/{game.judges} marks submitted</p>
-      {Object.entries(mark.scores||{}).map(([name,points])=><div key={name}>{name}: {points}</div>)}
+      <p>{independent?'Official interventions':'Judge-corrected mistakes'} {game.interventions??0} of 3 · {game.question_submissions??0}/{game.judges} marks submitted</p>
+      {independent&&<h3>Private assessment</h3>}
+      <div className="qr-scores">{Object.entries({...mark.scores,...(mark.voice==null?{}:{Voice:mark.voice})}).map(([name,points])=><div key={name}><span>{name}</span> <strong>{points}</strong></div>)}</div>
       {mark.submitted ? <p role="status">Your marks are submitted.</p> : <>
         <div className="cc-actions">
           {!game.closed&&questionMarks.map(([kind,label,value])=>{
-            const shared = ['self_correction','judge_correction'].includes(kind)
-            const occurrence = sameWord ? Number(repeat.number) : 1
-            const validOccurrence = Number.isInteger(occurrence)&&occurrence>=(sameWord?2:1)&&occurrence<=20
-            return <button type="button" className="cc-button" disabled={busy||shared&&(word==null||!validOccurrence)} key={kind} onClick={()=>{
-              action('mark_question',{...details,kind,cursor:word??undefined,
-                ...(shared?{occurrence,generation:mark.generation??0}:{}),action_id:crypto.randomUUID()})
-              setSelection(null)
-              setRepeat(null)
-            }}>{label} (−{game.deductions?.[kind]??value})</button>
+            const wordCorrection=['self_correction','judge_correction'].includes(kind)
+            return <button type="button" className="cc-button" disabled={busy||wordCorrection&&(word==null||!validOccurrence)}
+              key={kind} onClick={()=>record(kind)}>{label} (−{game.deductions?.[kind]??value})</button>
           })}
-          {!game.closed&&<button type="button" className="cc-button" onClick={()=>{ringBell();setSounded(true)}}>Signal bell</button>}
-          <button type="button" className="cc-button" disabled={busy||!undoId} onClick={()=>action('undo_question',{...details,action_id:undoId})}>Undo</button>
-          {!game.closed&&<button type="button" className="cc-primary" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
+          {!independent&&!game.closed&&<button type="button" className="cc-button" onClick={()=>{ringBell();setSounded(true)}}>Signal bell</button>}
+          <button type="button" className="cc-button" disabled={busy||!undoId} onClick={()=>action('undo_question',{...details,action_id:undoId})}>{independent?'Undo private deduction':'Undo'}</button>
+          {!independent&&!game.closed&&<button type="button" className="cc-primary" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
         </div>
-        {!game.closed&&<p>Tap the word where the mistake occurred before recording a correction.</p>}
+        {independent&&<p>Private deductions affect only your marks. Select the word before marking a correction.</p>}
+        {!independent&&!game.closed&&<p>This previously opened passage retains shared memorisation corrections. New passages use independent private assessments. Tap a word before marking a correction.</p>}
+        {independent&&!!mark.actions?.length&&<details><summary>Your deduction history ({mark.actions.length})</summary><ul>{mark.actions.map((mark,index)=><li key={mark.id||index}>{String(mark.kind||'deduction').replaceAll('_',' ')}{mark.cursor!=null?' · word '+(mark.cursor+1):''}</li>)}</ul></details>}
+        {independent&&game.is_lead&&<section className="qr-official-controls" aria-label="Official intervention">
+          <h3>Official intervention · Lead judge</h3>
+          <p>Official corrections affect shared intervention count and memorisation marks once; private marks remain separate.</p>
+          <div className="cc-actions">
+            {!game.closed&&<><button type="button" className="cc-button" disabled={busy||word==null||!validOccurrence} onClick={()=>record('self_correction',true)}>Official self-correction (−{game.deductions?.self_correction??1})</button>
+            <button type="button" className="cc-button" disabled={busy||word==null||!validOccurrence} onClick={()=>record('judge_correction',true)}>Official judge correction (−{game.deductions?.judge_correction??2})</button>
+            <button type="button" className="cc-button" onClick={()=>{ringBell();setSounded(true)}}>Signal bell</button></>}
+            <button type="button" className="cc-button" disabled={busy||!mark.official_undo_action_id} onClick={()=>action('official_undo',{...details,action_id:mark.official_undo_action_id})}>Undo official intervention</button>
+            {!game.closed&&<button type="button" className="cc-primary" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
+          </div>
+        </section>}
         {!game.closed&&word!=null&&<details key={key+':'+word}><summary>Separate mistake on this same word</summary>
           <label className="cc-field">Occurrence number (2–20)<input type="number" min="2" max="20" step="1"
             value={sameWord?repeat.number:''} onChange={e=>setRepeat(e.target.value?{key,cursor:word,number:e.target.value}:null)}/></label>

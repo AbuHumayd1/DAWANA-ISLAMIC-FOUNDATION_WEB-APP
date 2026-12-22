@@ -408,3 +408,23 @@
   --dic-head:var(--font-heading);
   --dic-numbers:var(--font-body);
 }
+
+/* A single visible judge-management workflow; never wrap invitation URLs into the workspace. */
+.cc-judge-management {display:grid;gap:.65rem;margin-block:.9rem 0;padding-block:.8rem 0;border-top:1px solid var(--line);min-width:0;}
+.cc-judge-management h3,.cc-judge-management p {margin:0;}
+.cc-judge-slots {display:grid;gap:.5rem;}
+.cc-judge-slot {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:.4rem .65rem;padding:.6rem;border:1px solid var(--line);border-radius:8px;background:var(--panel-soft);}
+.cc-judge-lead {display:flex;align-items:center;min-height:44px;gap:.4rem;font-weight:500;white-space:nowrap;}
+.cc-centre .cc-judge-lead input[type=radio] {width:auto;min-height:0;accent-color:var(--brand-solid,#103e30);padding:0;}
+.cc-judge-slot>.cc-button {grid-column:1/-1;justify-self:start;}
+.cc-judge-invitations-head,.cc-judge-row-title {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.4rem;}
+.cc-judge-row-title small {font-weight:600;color:var(--text-muted);white-space:nowrap;}
+.cc-judge-management .cc-judge-invites {margin:0;padding:0;display:grid;gap:.45rem;}
+.cc-judge-management .cc-judge-invites li {padding:.55rem .65rem;border:1px solid var(--line);border-radius:8px;}
+.cc-judge-management .cc-judge-invites .cc-actions {justify-content:flex-start;}
+.cc-judge-assessments {display:grid;gap:.5rem;}
+.cc-judge-assessments article {padding:.65rem;border:1px solid var(--line);border-radius:8px;}
+.cc-judge-assessments dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;margin:.6rem 0;}
+.cc-judge-assessments dl>div {display:flex;justify-content:space-between;gap:.3rem;}
+.cc-judge-assessments dd {margin:0;font-weight:600;}
+@media(max-width:340px){.cc-judge-slot{grid-template-columns:minmax(0,1fr)}}

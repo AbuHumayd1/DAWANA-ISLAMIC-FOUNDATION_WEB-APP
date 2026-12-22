@@ -252,63 +252,140 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   </Card>
 }
 
-function JudgeInvitations({game,roster,run,busy,action}) {
+export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
   const storageKey = 'dic-host-judge-invites:' + game.id
   const [links,setLinks] = useState(()=>{
     try { return JSON.parse(sessionStorage.getItem(storageKey)) || {} } catch { return {} }
   })
   const [copied,setCopied] = useState('')
-  const [name,setName] = useState('')
-  // Keep capability values in this host tab only. The server returns only metadata
-  // after creation, so another tab cannot read or silently replace an active link.
+  const [fallback,setFallback] = useState('')
+  const [draft,setDraft] = useState(null)
+  const [draftLead,setDraftLead] = useState(null)
+  const [staffDraft,setStaffDraft]=useState(null)
+  const ids=game.judge_ids||[]
+  const labelFor=(id,index)=>game.judge_slots?.[id] || roster?.judges?.find(judge=>String(judge.id)===String(id))?.name || 'Judge '+(index+1)
+  const currentRows=ids.map((id,index)=>({id,name:labelFor(id,index)}))
+  const editable=game.question_scoring&&game.phase==='ready'&&!Object.keys(game.marks||{}).length
+  const rows=draft??[...currentRows,...Array.from({length:Math.max(0,3-ids.length)},()=>({name:''}))]
+  const lead=draftLead??Math.max(0,ids.findIndex(id=>String(id)===String(game.lead_id)))
+  const filled=rows.every(row=>row.name.trim())
+  const distinct=new Set(rows.map(row=>row.name.trim().toLowerCase())).size===rows.length
+  const panelValid=[3,4].includes(rows.length)&&filled&&distinct
+  const accessSignature=ids.map(id=>String(game.judge_access?.[id]?.id??'')).join(':')
+  useEffect(()=>{setFallback('')},[accessSignature])
+  const assignedStaff=staffDraft??ids.filter(id=>id>0)
+  const namedCount=ids.filter(id=>id<0).length
+  const canCopyAll=ids.length>0&&ids.every(id=>activeLink(id))
+  // Capability values stay in this host tab only; active metadata never discloses
+  // a passwordless link to another tab. Explicit regeneration is always possible.
   function save(next) {
     setLinks(next)
     try { sessionStorage.setItem(storageKey,JSON.stringify(next)) } catch { /* Keep valid invitations in memory. */ }
   }
-  return <details className="cc-judge-invites"><summary>Individual judge invitations</summary>
-    <p>Each judge gets a private desk. Share only their own invitation.</p>
-    {game.question_scoring&&game.phase==='ready'&&(game.judge_ids||[]).length<4&&<form onSubmit={async event=>{
-      event.preventDefault()
-      if(await action('add_judge_slot',{name})) setName('')
-    }}>
-      <Field label="Judge name"><input required maxLength={80} value={name} onChange={event=>setName(event.target.value)}/></Field>
-      <button className="cc-button" disabled={busy||!name.trim()}>Add judge</button>
+  function activeLink(id) {
+    const local=links[id], current=game.judge_access?.[id]
+    return current?.id===local?.id ? local : null
+  }
+  async function copy(value,label) {
+    try { await navigator.clipboard.writeText(value);setCopied(label);setFallback('') }
+    catch {setFallback(value);setCopied('Select the invitation text below.')}
+  }
+  function savePanel(event) {
+    event.preventDefault()
+    if(!panelValid)return
+    run(async()=>{
+      const response=await postOfficial(eventPath(game.id),{
+        action:'save_judge_panel',judges:rows.map(row=>({...(row.id!=null?{id:row.id}:{}),name:row.name.trim()})),lead_index:lead,
+      })
+      const next={...links}
+      for(const [id,invite] of Object.entries(response.judge_invites||{})){
+        next[id]={id:invite.judge_access_id,url:judgeInviteLink(game.id,invite.token)}
+      }
+      save(next);const {judge_invites,...state}=response;if(state.id)acceptGame?.(state);setDraft(null);setDraftLead(null);setCopied('Judges saved. Share each judge’s own invitation.');setFallback('')
+    })
+  }
+  function refreshInvitation(id,current) {
+    run(async()=>{
+      if(current){
+        await postOfficial(eventPath(game.id),{action:'close_judge_invite',judge_id:id,access_id:current.id})
+        const next={...links};delete next[id];save(next)
+      }
+      const issued=await postOfficial(eventPath(game.id),{action:'issue',role:'judge',judge_id:id})
+      save({...links,[id]:{id:issued.judge_access_id,url:judgeInviteLink(game.id,issued.token)}})
+      setCopied('Invitation ready.');setFallback('')
+    })
+  }
+  return <section className="cc-judge-management" aria-label="Manage Judges">
+    <h3>Manage Judges</h3>
+    {editable&&<form onSubmit={savePanel}>
+      <p>Enter three or four names and choose the lead judge. No staff account is needed.</p>
+      {filled&&!distinct&&<p role="alert">Enter a different name for each judge.</p>}
+      <div className="cc-judge-slots">
+        {rows.map((row,index)=><div className="cc-judge-slot" key={row.id??'new-'+index}>
+          <Field label={'Judge '+(index+1)+' name'}><input required maxLength={80}
+            value={row.name} readOnly={row.id!=null&&!game.judge_slots?.[row.id]}
+            onChange={event=>setDraft(rows.map((item,n)=>n===index?{...item,name:event.target.value}:item))}/></Field>
+          <label className="cc-judge-lead"><input type="radio" name={'lead-'+game.id} checked={lead===index}
+            onChange={()=>setDraftLead(index)}/> Lead judge {index+1}</label>
+          {index===3&&row.id==null&&<Btn onClick={()=>{setDraft(rows.slice(0,3));if(lead===3)setDraftLead(0)}}>Remove fourth judge</Btn>}
+          {ids.length===4&&row.id<0&&game.judge_slots?.[row.id]&&<Btn disabled={busy||draft!==null||draftLead!==null} onClick={()=>{
+            if(!window.confirm('Remove '+row.name+' from this panel? Their invitation will be revoked.'))return
+            run(async()=>{
+              const next=await postOfficial(eventPath(game.id),{action:'remove_judge_slot',judge_id:row.id})
+              const remaining={...links};delete remaining[row.id];save(remaining);if(next.id)acceptGame?.(next);setFallback('');setCopied('Judge removed.')
+            })
+          }}>Remove judge</Btn>}
+        </div>)}
+      </div>
+      <div className="cc-actions">
+        {rows.length<4&&<Btn disabled={busy} onClick={()=>setDraft([...rows,{name:''}])}>Add fourth judge</Btn>}
+        <Btn type="submit" primary disabled={busy||!panelValid}>Save judges &amp; generate invitations</Btn>
+        {(draft!==null||draftLead!==null)&&<Btn disabled={busy} onClick={()=>{setDraft(null);setDraftLead(null)}}>Cancel changes</Btn>}
+      </div>
     </form>}
-    <ul>{(game.judge_ids||[]).map((judgeId,index)=>{
-      const label = game.judge_slots?.[judgeId] || roster?.judges?.find(judge=>String(judge.id)===String(judgeId))?.name || 'Judge '+(index+1)
-      const current = game.judge_access?.[judgeId]
-      const link = current?.id===links[judgeId]?.id ? links[judgeId] : null
-      return <li key={judgeId}><strong>{label}</strong> <small>{current ? current.recently_seen ? 'Recently connected' : 'Invitation active' : 'No invitation'}</small>
-        {game.judge_slots?.[judgeId]&&game.phase==='ready'&&<Btn disabled={busy} onClick={()=>action('remove_judge_slot',{judge_id:judgeId})}>Remove judge</Btn>}
+    {editable&&(roster?.judges||[]).length>0&&<details><summary>Advanced: assign existing staff</summary>
+      <p>Only if needed. Named passwordless judges are preserved. Choose the lead using the panel above.</p>
+      {(roster.judges||[]).map(judge=><label className="cc-judge-lead" key={judge.id}><input type="checkbox"
+        checked={assignedStaff.includes(judge.id)}
+        disabled={busy||(!assignedStaff.includes(judge.id)&&assignedStaff.length+namedCount>=4)}
+        onChange={event=>setStaffDraft(event.target.checked?[...assignedStaff,judge.id]:assignedStaff.filter(id=>id!==judge.id))}/>{judge.name}</label>)}
+      <Btn disabled={busy||staffDraft===null||assignedStaff.length+namedCount>4||draft!==null||draftLead!==null} onClick={()=>run(async()=>{
+        if(!window.confirm('Change staff assignments? Invitations for removed staff judges will be revoked.'))return
+        const next=await postOfficial(eventPath(game.id),{action:'assign_judges',judge_ids:assignedStaff})
+        if(next.id)acceptGame?.(next)
+        const retained=Object.fromEntries(Object.entries(links).filter(([id])=>(next.judge_ids||[]).some(j=>String(j)===id)))
+        if(next.id)save(retained)
+        setStaffDraft(null);setFallback('');setCopied('Staff assignments saved.')
+      })}>Save staff assignments</Btn>
+    </details>}
+    {ids.length>0&&<><div className="cc-judge-invitations-head">
+      <strong>Individual invitations</strong>
+      <Btn disabled={busy||!canCopyAll} onClick={()=>copy(ids.map((id,index)=>labelFor(id,index)+': '+activeLink(id).url).join('\n\n'),'All invitations copied.')}>Copy all invitations</Btn>
+    </div>
+    <ul className="cc-judge-invites">{ids.map((id,index)=>{
+      const label=labelFor(id,index),current=game.judge_access?.[id],link=activeLink(id)
+      const submitted=game.judge_submissions?.some(judge=>String(judge)===String(id))
+      return <li key={id}>
+        <div className="cc-judge-row-title"><strong>{label}{String(game.lead_id??ids[0])===String(id)?' · Lead':''}</strong>
+          <small>{submitted?'Submitted':current?.recently_seen?'Connected':current?'Disconnected':'No invitation'}</small></div>
         <div className="cc-actions">
-          {!current&&!links[judgeId]&&<Btn disabled={busy||game.phase==='finished'} onClick={()=>run(async()=>{
-            const issued = await postOfficial(eventPath(game.id),{action:'issue',role:'judge',judge_id:judgeId})
-            save({...links,[judgeId]:{id:issued.judge_access_id,url:judgeInviteLink(game.id,issued.token)}})
-            setCopied('')
-          })}>Create invitation</Btn>}
-          {link&&<>
-            <Btn disabled={busy} onClick={()=>run(async()=>{
-              await navigator.clipboard.writeText(link.url)
-              setCopied(label)
-            })}>Copy invitation</Btn>
-            <a className="cc-button" href={link.url} target="_blank" rel="noreferrer">Open invitation</a>
-          </>}
+          {link&&<><Btn disabled={busy} onClick={()=>copy(link.url,'Invitation copied for '+label+'.')}>Copy invitation</Btn>
+            <a className="cc-button" href={link.url} target="_blank" rel="noreferrer">Open desk</a></>}
+          {game.phase!=='finished'&&<Btn disabled={busy} onClick={()=>refreshInvitation(id,current)}>{current?'Regenerate invitation':'Create invitation'}</Btn>}
           {current&&<Btn disabled={busy} onClick={()=>run(async()=>{
-            await postOfficial(eventPath(game.id),{action:'close_judge_invite',judge_id:judgeId,access_id:current.id})
-            const next = {...links}; delete next[judgeId]; save(next)
-            setCopied('')
+            await postOfficial(eventPath(game.id),{action:'close_judge_invite',judge_id:id,access_id:current.id})
+            const next={...links};delete next[id];save(next);setCopied('Invitation revoked for '+label+'.');setFallback('')
           })}>Revoke invitation</Btn>}
         </div>
-        {link&&<details><summary>Show invitation URL</summary><Field label={'Invitation for '+label}><input readOnly value={link.url} onFocus={event=>event.target.select()}/></Field></details>}
-        {current&&!link&&<p>Invitation active. Revoke it before creating a replacement.</p>}
-        {!current&&links[judgeId]&&<Btn disabled={busy} onClick={()=>{const next={...links};delete next[judgeId];save(next)}}>Clear saved invitation</Btn>}
+        {current&&!link&&<p>Invitation active in another tab. Regenerate if you need a new copy.</p>}
       </li>
-    })}</ul>
-    {copied&&<p role="status">Invitation copied for {copied}.</p>}
-  </details>
+    })}</ul></>}
+    {copied&&<p role="status">{copied}</p>}
+    {fallback&&<Field label="Invitation text"><textarea readOnly value={fallback} onFocus={event=>event.target.select()}/></Field>}
+  </section>
 }
 
-function HostControls({game,action,issue,links,roster,run,onNewLive,createProjectorLink,closeProjectorLink,projectorUrl,busy}){
+function HostControls({game,action,issue,links,roster,run,onNewLive,createProjectorLink,closeProjectorLink,projectorUrl,busy,acceptGame}){
   const [projectorCopied,setProjectorCopied]=useState(false)
   const [audio,setAudio]=useState('')
   const [correction,setCorrection]=useState({seat:0,score:0,reason:''})
@@ -350,7 +427,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         {game.can_judge&&<a className="cc-button" href={judgeDeskUrl} target="_blank" rel="noreferrer">Open my Judges’ Desk</a>}
 
       </div>}
-      {game.kind==='quran'&&<JudgeInvitations key={game.id} game={game} roster={roster} run={run} busy={busy} action={action}/>}
+      {game.kind==='quran'&&<JudgeInvitations key={game.id} game={game} roster={roster} run={run} busy={busy} acceptGame={acceptGame}/>}
       {game.kind==='live'&&game.mode==='classroom'&&<p>Camper Portal · My Day · PIN {game.pin}</p>}
       {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<div className="cc-actions cc-kahoot-invite">
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
@@ -384,10 +461,17 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         }}>{phase==='finished'?'Play again':'Reset game'}</Btn>}
         {['lobby','reveal'].includes(phase)&&<Btn onClick={()=>{if(window.confirm('Close this Kahoot session now?'))action('end')}}>End session</Btn>}<p>{phase==='lobby'?(game.players?game.players+' joined':'Waiting for players to join with the PIN.'):((game.answered||0)+' / '+game.players+' answers saved')}{game.counts_toward_leaderboard ? ' · Ranked' : ''}</p></div>}
       {game.question_scoring&&game.passage&&Array.isArray(game.judge_submissions)&&<details>
-        <summary>Judge submission status</summary>
-        <ul>{(game.judge_ids||[]).map((id,index)=><li key={id}>
-          {game.judge_slots?.[id] || roster?.judges.find(judge=>String(judge.id)===String(id))?.name || 'Judge '+(index+1)}: {game.judge_submissions.some(submitted=>String(submitted)===String(id))?'Submitted':'Waiting'}
-        </li>)}</ul>
+        <summary>Individual judge assessments</summary>
+        <div className="cc-judge-assessments">{(game.judge_ids||[]).map((id,index)=>{
+          const assessment=game.judge_assessments?.[id]
+          const submitted=game.judge_submissions.some(judge=>String(judge)===String(id))
+          return <article key={id}>
+            <div className="cc-judge-row-title"><strong>{game.judge_slots?.[id]||roster?.judges?.find(judge=>String(judge.id)===String(id))?.name||'Judge '+(index+1)}</strong><small>{submitted?'Submitted':'Waiting'}</small></div>
+            {assessment&&<><dl>{Object.entries({...assessment.scores,...(assessment.voice==null?{}:{Voice:assessment.voice})}).map(([criterion,score])=><div key={criterion}><dt>{criterion}</dt><dd>{score}</dd></div>)}</dl>
+              <small>{assessment.actions?.length||0} recorded deductions</small>
+              {!!assessment.actions?.length&&<ul>{assessment.actions.map((mark,index)=><li key={mark.id||index}>{String(mark.kind||'deduction').replaceAll('_',' ')}{mark.cursor!=null?' · word '+(mark.cursor+1):''}</li>)}</ul>}</>}
+          </article>
+        })}</div>
       </details>}
       {game.kind==='quran'&&game.guided&&!game.rehearsal&&phase==='ready'&&<>
         {!game.question_scoring&&[3,4].includes(game.judge_ids?.length)&&click('enable_live_hifz','Enable live Hifz')}
@@ -437,9 +521,17 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         </details>}
       </>}
       {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',!game.question_scoring&&phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
-      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=(ids??game.judge_ids??[]).filter(id=>id>0);return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||(!game.question_scoring&&assigned.length<game.judges)|| (game.question_scoring&&assigned.length+Object.keys(game.judge_slots||{}).length>4)} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn>{game.guided&&!game.question_scoring&&!game.rehearsal&&<Btn disabled={!assigned||![3,4].includes(assigned.length)} onClick={()=>action('assign_judges',{judge_ids:assigned,live_hifz:true})}>Save judges and enable Hifz</Btn>}</details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
-        {phase!=='finished'&&<details><summary>Audited judging correction</summary>{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><p key={entry+judge}>{game.entries.find(e=>e.id===entry)?.name} · Judge {judge} <Btn onClick={()=>setJudgeEdit({entry,judge,marks:values,reason:''})}>Correct</Btn></p>))}
-        {judgeEdit&&<><Fields>{Object.entries(game.criteria).map(([key,max])=><Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} step="any" value={judgeEdit.marks[key]} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>)}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details>}<Btn disabled={phase==='finished'||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
+      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&!game.question_scoring&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=(ids??game.judge_ids??[]).filter(id=>id>0);return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||(!game.question_scoring&&assigned.length<game.judges)|| (game.question_scoring&&assigned.length+Object.keys(game.judge_slots||{}).length>4)} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn>{game.guided&&!game.question_scoring&&!game.rehearsal&&<Btn disabled={!assigned||![3,4].includes(assigned.length)} onClick={()=>action('assign_judges',{judge_ids:assigned,live_hifz:true})}>Save judges and enable Hifz</Btn>}</details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
+        <details><summary>Saved individual assessments and audited corrections</summary>
+        <div className="cc-judge-assessments">{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><article key={entry+':'+judge}>
+          <div className="cc-judge-row-title"><strong>{game.entries.find(e=>e.id===entry)?.name} · {game.judge_slots?.[judge]||roster?.judges?.find(j=>String(j.id)===String(judge))?.name||'Judge '+judge}</strong>
+          {phase!=='finished'&&<Btn onClick={()=>setJudgeEdit({entry,judge,marks:values,reason:''})}>Correct</Btn>}</div>
+          <dl>{Object.entries(values).map(([criterion,score])=><div key={criterion}><dt>{criterion}</dt><dd>{score}</dd></div>)}</dl>
+        </article>))}</div>
+        {phase!=='finished'&&judgeEdit&&<><Fields>{Object.entries(judgeEdit.marks).map(([key,value])=>{
+          const max=key==='Memorisation'?50:game.criteria[key]
+          return <Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} step="any" value={value} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>
+        })}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details><Btn disabled={phase==='finished'||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
       {game.corrections?.length>0&&<details><summary>Correction audit history</summary>{game.corrections.map((c,i)=><p key={i}>{c.created_at} · Official {c.actor_id}: {c.details.reason}</p>)}</details>}
     </Card>
   </div>
@@ -637,7 +729,7 @@ export default function CompetitionCentre({user}){
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
-        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
+        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} acceptGame={next=>setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}
   </div>
 }
