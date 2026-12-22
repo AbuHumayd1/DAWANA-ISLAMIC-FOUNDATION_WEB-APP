@@ -60,3 +60,83 @@
 .qr-projector-fullscreen {position:fixed;z-index:2;inset:auto 1rem 1rem auto;opacity:.65;}
 .qr-projector-fullscreen:focus-visible,.qr-projector-fullscreen:hover {opacity:1;}
 @media(prefers-color-scheme:dark){.qr-participant{color:#f7f8f5;background:#091c15}}
+
+/* Canonical Uthmani lines remain intact in the existing passage component;
+   only presentation changes. No reconstructed text or invented line mapping. */
+.qr-passage {
+  padding:clamp(.75rem,2vw,1.4rem);
+  border:1px solid #b79b585c;border-radius:10px;
+  background:#fffdf5;color:#103e30;
+  text-align:center;
+}
+.qr-passage [lang=ar] {
+  font-family:DicHafs,serif;
+  line-height:1.95;
+  padding:.45em 0;
+  overflow-wrap:normal;
+}
+.qr-passage [lang=ar] > div {min-width:0;}
+.qr-passage .qr-current {background:#eedda8;box-shadow:none;border-radius:.14em;}
+.qr-passage button:focus-visible {outline:2px solid #856b27;outline-offset:1px;}
+.qr-passage small {font-family:var(--font-body,system-ui,sans-serif);font-weight:500;}
+.cc-centre .qr-passage.qr-operate {max-height:none;overflow:visible;}
+.cc-centre .qr-passage [lang=ar] {font-size:clamp(23px,2.4vw,38px);}
+.qr-judge-page .cc-centre-title {padding:.75rem 0;border:0;border-bottom:1px solid var(--line);border-radius:0;}
+.qr-judge-page .qr-judging-workspace {gap:1rem;}
+.qr-judge-page .qr-sticky {
+  background:var(--panel);color:var(--heading);border:1px solid var(--line);
+  padding:.8rem;border-radius:9px;
+}
+.qr-judge-page .qr-sticky > strong {font-size:1rem;font-weight:600;}
+.qr-judge-page .qr-sticky > span {color:var(--text-muted);font-size:.875rem;}
+.qr-judge-page .qr-sticky :is(.cc-button,.cc-primary){min-height:44px;}
+.qr-judge-page .qr-sticky .cc-primary {background:var(--brand-solid,#103e30);color:var(--on-brand,#fff);}
+.qr-judge-page .qr-sticky .cc-primary:disabled {background:var(--panel-soft);color:var(--text-muted);}
+.qr-judge-page .qr-sticky .cc-button {background:var(--panel-soft);color:var(--heading);}
+.qr-participant {padding:1rem;font-family:var(--font-body,system-ui,sans-serif);}
+.qr-participant h1 {font:600 clamp(1.5rem,4vw,2rem)/1.25 var(--font-heading,system-ui,sans-serif);}
+.qr-participant .qr-question-grid {gap:.55rem;}
+.cc-public .cc-quran .qr-passage {width:min(100%,72rem);margin-inline:auto;}
+.cc-public .cc-quran .qr-passage [lang=ar] {font-size:clamp(24px,min(3.15vw,4.6vh),60px);line-height:1.85;}
+.cc-public .cc-quran .cc-stage-main {justify-content:start;padding-block:clamp(.4rem,1.5vh,1.25rem);}
+.cc-public .cc-quran .cc-brand img {width:44px;height:44px;}
+.cc-public .cc-quran .cc-brand b {font-size:clamp(1.1rem,2vw,1.6rem);}
+@media(min-width:900px){
+  .qr-judge-page .qr-sticky {position:sticky;top:.5rem;}
+}
+@media(max-width:600px){
+  .qr-judge-page .qr-sticky .cc-actions {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .qr-judge-page .qr-sticky .cc-actions button {padding:.45rem;min-width:0;line-height:1.2;}
+  .cc-centre .qr-passage [lang=ar] {font-size:clamp(22px,5.8vw,30px);}
+}
+.qr-passage .qr-selected{outline:2px solid #103e30;outline-offset:2px;border-radius:.15em}
+.qr-tracking{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem}
+@media(max-width:899px){
+  .qr-judge-page .qr-judging-passage {order:-1;}
+}
+@media(max-width:899px) and (min-height:700px){
+  .qr-judge-page .qr-judging-workspace:has(.qr-judging-passage) .qr-sticky {
+    position:sticky;bottom:0;z-index:2;
+    padding:.55rem;
+    box-shadow:0 -4px 16px #091c1512;
+  }
+  .qr-judge-page .qr-judging-passage button {scroll-margin-bottom:24rem;}
+  .qr-judge-page .qr-sticky p {margin:.25rem 0;line-height:1.35;}
+}
+@media(min-width:360px) and (max-width:600px) and (min-height:700px){
+  .qr-judge-page .qr-sticky .cc-actions {grid-template-columns:repeat(3,minmax(0,1fr));}
+  .qr-judge-page .qr-sticky .cc-actions button {font-size:.79rem;padding:.3rem;}
+  .qr-judge-page .qr-sticky .cc-actions .cc-primary {grid-column:1/-1;}
+  .qr-judge-page .qr-sticky > p {font-size:.8125rem;}
+}
+/* Fullscreen landscape should show the complete canonical passage when practical.
+   The available height is shared across actual 10/15-line allocations, never clipped. */
+@media(min-width:900px) and (orientation:landscape){
+  .cc-public .cc-quran .qr-passage {width:min(100%,90rem);padding:.7rem 1.25rem;}
+  .cc-public .cc-quran .qr-passage [lang=ar] {font-size:clamp(22px,min(3vw,3.85vh),52px);line-height:1.65;}
+  .cc-public .cc-quran .qr-passage:has([lang=ar] > div:nth-child(11)) [lang=ar] {
+    font-size:clamp(20px,min(2.5vw,2.6vh),42px);
+  }
+  .cc-public .cc-quran.cc-stage {gap:clamp(.5rem,1vh,1rem);padding:clamp(.8rem,1.7vw,1.8rem);}
+  .cc-public .cc-quran .cc-stage-main {padding-block:.35rem;}
+}

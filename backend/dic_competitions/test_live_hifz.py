@@ -112,6 +112,25 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 self.assertNotIn(key, participant.get(play).data)
             self.assertNotIn('passage', desks[1].get(desk_path).data['my_question'])
             if slot == 0:
+                # Reading position is distinct from mistakes and persists across clients.
+                position = dict(slot=slot, mode='move', position=2, tracking_revision=0)
+                before = desks[0].get(desk_path).data['my_question']['scores']
+                post(desks[1], desk_path, 'track_position', expected=403, **position)
+                post(participant, play, 'track_position', expected=403, **position)
+                post(projector, play, 'track_position', expected=403, **position)
+                post(staff, path, 'track_position', **position)
+                for client, url in [(staff, path), (desks[0], desk_path), (desks[1], desk_path), (projector, play)]:
+                    self.assertEqual(client.get(url).data['tracking'], {'position': 2, 'paused': False, 'revision': 1})
+                self.assertNotIn('tracking', participant.get(play).data)
+                self.assertEqual(desks[0].get(desk_path).data['my_question']['scores'], before)
+                self.assertEqual(desks[0].get(desk_path).data['interventions'], 0)
+                post(desks[0], desk_path, 'track_position', expected=400, **position)
+                post(desks[0], desk_path, 'track_position', slot=slot, mode='pause', tracking_revision=1)
+                self.assertTrue(projector.get(play).data['tracking']['paused'])
+                post(staff, path, 'track_position', expected=400, **dict(position, tracking_revision=2))
+                post(staff, path, 'track_position', slot=slot, mode='resume', tracking_revision=2)
+                post(desks[0], desk_path, 'track_position', **dict(position, position=1, tracking_revision=3))
+                self.assertEqual(projector.get(play).data['tracking']['position'], 1)
                 marks = [('hesitation', 1), ('minor_tajweed', 1), ('major_tajweed', 1),
                          ('self_correction', 0), ('judge_correction', 2), ('judge_correction', 2), ('judge_correction', 2)]
                 for index, (kind, desk) in enumerate(marks):
@@ -139,6 +158,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 self.assertEqual(desks[1].get(desk_path).data['interventions'], 0)
                 post(desks[1], desk_path, 'complete_question', **details)
             self.assertNotIn('passage', projector.get(play).data)
+            self.assertNotIn('tracking', projector.get(play).data)
             for voice, desk in zip((10, 9.5, 10), desks[:3]):
                 post(desk, desk_path, 'submit_question', voice=voice, **details)
                 post(desk, desk_path, 'submit_question', voice=voice, **details)

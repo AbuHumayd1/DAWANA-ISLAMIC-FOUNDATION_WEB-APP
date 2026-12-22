@@ -123,7 +123,7 @@ export default function JudgeDesk() {
 
   return <main className="cc-centre qr-judge-page">
     <header className="cc-centre-title">
-      <div><h1>Judges’ Desk</h1><p>{game?.name || 'Qur’an Competition'}</p></div>
+      <div><h1>Judges’ Desk</h1><p>{game?.judge_name ? game.judge_name+' · ' : ''}{game?.name || 'Qur’an Competition'}</p></div>
       <img src="/dawana-official-logo.png" alt="Dawana"/>
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}

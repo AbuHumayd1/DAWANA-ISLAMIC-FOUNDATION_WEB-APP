@@ -1,30 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
 
 export function OpenRegistration({roster,create,busy}){
-  const [panel,setPanel]=useState([])
   const [name,setName]=useState('Qur’an Competition')
   return <section className="cc-card">
     <h2>Camper sign-up</h2>
     <p>Campers choose their ajzā’ in the Camper Portal. Sign-up closes when you start the first recitation.</p>
-    <h3>Choose three or four judges</h3>
-    <p>Every assigned judge can record a correction. The panel shares one correction count.</p>
-    {!roster.judges.length&&<p>No judges available. Assign judging access first.</p>}
-    <div className="qr-panel">{roster.judges.map(j=><label key={j.id}>
-      <input type="checkbox" checked={panel.includes(j.id)} disabled={busy||(!panel.includes(j.id)&&panel.length>=4)}
-        onChange={e=>setPanel(e.target.checked?[...panel,j.id]:panel.filter(x=>x!==j.id))}/>
-      {j.name}</label>)}</div>
+    <p>No judges are needed to open registration. Configure three or four judges before starting the first recitation.</p>
     <details><summary>Competition details</summary>
       <label className="cc-field">Name<input value={name} onChange={e=>setName(e.target.value)}/></label>
       <p>1 juz · 4 × 10 lines<br/>2 or 3 ajzā’ · 6 × 15 lines</p>
       <p>Memorisation 50 · Tajweed 30 · Fluency 10 · Voice 10</p>
     </details>
-    <button className="cc-primary" disabled={busy||panel.length<3||!name.trim()} onClick={()=>create({kind:'quran',guided:true,live_hifz:true,private_projection:true,name,judge_ids:panel})}>Open camper sign-up</button>
+    <button className="cc-primary" disabled={busy||!name.trim()} onClick={()=>create({kind:'quran',guided:true,live_hifz:true,private_projection:true,name,judge_ids:[]})}>Open camper sign-up</button>
   </section>
 }
 
 export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}){
   const p=game.passage
+  const activeWord=useRef(null)
+  const position=game.tracking?.position
+  useEffect(()=>{
+    if(game.tracking?.paused||position==null)return
+    activeWord.current?.scrollIntoView?.({block:'nearest',inline:'nearest'})
+  },[game.id,game.current_id,game.slot,game.question_number,position,game.tracking?.paused])
   if(!p)return null
   const words=p.lines.map((row,n)=>{
     const offset=p.lines.slice(0,n).reduce((sum,prior)=>sum+prior.length,0)
@@ -32,13 +31,28 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   })
   const start=0
   return <section className={'qr-passage'+(follow?' qr-operate':'')}>
-    <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{!publicView&&' · '+p.start+' – '+p.end}</small>
+    <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{(game.question_total??game.count)?' of '+(game.question_total??game.count):''}{!publicView&&' · '+p.start+' – '+p.end}</small>
     <div dir="rtl" lang="ar">{words.slice(start).map((row,n)=><div key={start+n}>{row.map(({text,index})=>{
-      const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(!publicView&&index===game.cursor?'qr-current':'')
-      return follow?<button type="button" key={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span key={index} className={cls}>{text} </span>
+      const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(index===position?'qr-current ':'')+(!publicView&&follow&&index===selectedIndex?'qr-selected':'')
+      return follow?<button ref={index===position?activeWord:undefined} type="button" key={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span ref={index===position?activeWord:undefined} key={index} className={cls}>{text} </span>
     })}</div>)}</div>
     <small>{game.closed?'Question complete':!publicView&&game.errors?.length?'Underlined words show confirmed corrections':'Ḥafṣ · Madinah layout'}</small>
   </section>
+}
+
+function TrackingControls({game,action,busy,selectedWord}){
+  if(!game.tracking||game.closed)return null
+  const {position,paused,revision}=game.tracking
+  const last=game.passage.lines.reduce((sum,row)=>sum+row.length,0)-1
+  const send=(mode,next)=>action('track_position',{entry:game.current_id,slot:game.slot,
+    tracking_revision:revision,mode,...(next!=null?{position:next}:{})})
+  return <div className="qr-tracking cc-actions" aria-label="Manual recitation tracking">
+    <small>Reading position · {paused?'Paused':'Manual'}</small>
+    <button className="cc-button" type="button" disabled={busy||paused||position===0} onClick={()=>send('move',position-1)}>Previous word</button>
+    <button className="cc-button" type="button" disabled={busy||paused||position===last} onClick={()=>send('move',position+1)}>Next word</button>
+    {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
+    <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
+  </div>
 }
 
 export function RecitationDesk({game:g,host,action,busy}){
@@ -67,12 +81,13 @@ export function RecitationDesk({game:g,host,action,busy}){
     </form>}
     {host&&!g.rehearsal&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
+    {host&&!g.rehearsal&&g.phase==='ready'&&g.question_scoring&&![3,4].includes(g.judges)&&<p role="status">Assign three or four judges before starting recitation.</p>}
     {host&&(!id||finished)&&g.categories.map(category=>{
       const entries=g.entries.filter(e=>e.category===category)
-      if(!entries.length)return null
+      if(!entries.length&&(!host||g.phase!=='ready'||g.rehearsal))return null
       return <details open key={category}><summary>{category} · {entries.length}</summary>
         {entries.map(e=><div key={e.id} className="qr-row"><span>{e.name} · Juz {e.parts.join(', ')}</span>
-          {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>{
+          {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
             if(!g.registration||window.confirm('Close camper sign-up and start '+e.name+'’s recitation?'))action('call',{entry:e.id})
           }}>Start recitation</button>}{}</div>)}</details>
     })}
@@ -80,10 +95,16 @@ export function RecitationDesk({game:g,host,action,busy}){
       {host&&g.question_scoring&&<>
         {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :
           <p>{g.passage&&!g.closed ? 'Recitation in progress' : 'Waiting for the contestant to select a question.'}</p>}
-        {g.passage&&<Passage game={g}/>}
+        {g.passage&&<><TrackingControls game={g} action={action} busy={busy}/><Passage game={g}
+          follow={!g.closed&&!g.tracking?.paused&&g.tracking&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}
+          selectedIndex={null}/></>}
         {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} judges submitted</p>}
       </>}
       {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy}/>}
+      {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
+        <TrackingControls game={g} action={action} busy={busy}/>
+        <Passage game={g} selectedIndex={null} follow={g.tracking&&!g.tracking.paused&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}/>
+      </>}
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
         <button className="cc-primary" key={slot} disabled={busy||g.used.includes(slot)} onClick={()=>send('pick',{slot})}>{slot+1}</button>)}</div></>}
       {(pick||host&&g.question_scoring&&!g.passage&&g.selected_slot==null)&&!g.used?.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
@@ -102,6 +123,7 @@ export function RecitationDesk({game:g,host,action,busy}){
         </div>
         {!g.closed&&<div className="qr-judging-passage">
           <p>Tap a word once to select it, then choose the correction.</p>
+          {g.is_lead&&<TrackingControls game={g} busy={busy} action={action} selectedWord={selectedWord?.passageKey===passageKey?cursor:null}/>}
           <Passage key={passageKey} game={{...g,cursor}} follow={index=>setSelectedWord({passageKey,index})}/>
         </div>}
       </div>}
@@ -185,6 +207,6 @@ function QuestionMarking({game,action,busy}) {
         </form>}
       </>}
     </div>
-    <div className="qr-judging-passage"><Passage game={{...game,cursor}} selectedIndex={word} follow={!game.closed&&!mark.submitted?index=>{setSelection({key,cursor:index});setRepeat(null)}:undefined}/></div>
+    <div className="qr-judging-passage">{game.is_lead&&<TrackingControls game={game} action={action} busy={busy} selectedWord={word}/>}<Passage game={{...game,cursor}} selectedIndex={word} follow={!game.closed&&!mark.submitted?index=>{setSelection({key,cursor:index});setRepeat(null)}:undefined}/></div>
   </div>
 }
