@@ -1,8 +1,8 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
-import { cloneElement, useEffect, useId, useState } from 'react'
+import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
-import { eventPath, gameLink, getOfficial, hifzParticipantLink, joinLink, postOfficial } from './competitionApi'
+import { eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
 
@@ -252,6 +252,53 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   </Card>
 }
 
+function JudgeInvitations({game,roster,run,busy}) {
+  const storageKey = 'dic-host-judge-invites:' + game.id
+  const [links,setLinks] = useState(()=>{
+    try { return JSON.parse(sessionStorage.getItem(storageKey)) || {} } catch { return {} }
+  })
+  const [copied,setCopied] = useState('')
+  // Keep capability values in this host tab only. The server returns only metadata
+  // after creation, so another tab cannot read or silently replace an active link.
+  function save(next) {
+    setLinks(next)
+    try { sessionStorage.setItem(storageKey,JSON.stringify(next)) } catch { /* Keep valid invitations in memory. */ }
+  }
+  return <details className="cc-judge-invites"><summary>Individual judge invitations</summary>
+    <p>Send each judge only their own link. A judge does not need your Operations account.</p>
+    <ul>{(game.judge_ids||[]).map((judgeId,index)=>{
+      const label = roster?.judges?.find(judge=>String(judge.id)===String(judgeId))?.name || 'Judge '+(index+1)
+      const current = game.judge_access?.[judgeId]
+      const link = current?.id===links[judgeId]?.id ? links[judgeId] : null
+      return <li key={judgeId}><strong>{label}</strong>
+        <div className="cc-actions">
+          {!current&&!links[judgeId]&&<Btn disabled={busy||game.phase==='finished'} onClick={()=>run(async()=>{
+            const issued = await postOfficial(eventPath(game.id),{action:'issue',role:'judge',judge_id:judgeId})
+            save({...links,[judgeId]:{id:issued.judge_access_id,url:judgeInviteLink(game.id,issued.token)}})
+            setCopied('')
+          })}>Create invitation</Btn>}
+          {link&&<>
+            <Btn disabled={busy} onClick={()=>run(async()=>{
+              await navigator.clipboard.writeText(link.url)
+              setCopied(label)
+            })}>Copy invitation</Btn>
+            <a className="cc-button" href={link.url} target="_blank" rel="noreferrer">Open invitation</a>
+          </>}
+          {current&&<Btn disabled={busy} onClick={()=>run(async()=>{
+            await postOfficial(eventPath(game.id),{action:'close_judge_invite',judge_id:judgeId,access_id:current.id})
+            const next = {...links}; delete next[judgeId]; save(next)
+            setCopied('')
+          })}>Revoke invitation</Btn>}
+        </div>
+        {link&&<Field label={'Invitation for '+label}><input readOnly value={link.url} onFocus={event=>event.target.select()}/></Field>}
+        {current&&!link&&<p>Invitation active. Revoke it before creating a replacement.</p>}
+        {!current&&links[judgeId]&&<Btn disabled={busy} onClick={()=>{const next={...links};delete next[judgeId];save(next)}}>Clear saved invitation</Btn>}
+      </li>
+    })}</ul>
+    {copied&&<p role="status">Invitation copied for {copied}.</p>}
+  </details>
+}
+
 function HostControls({game,action,issue,links,roster,run,onNewLive,createProjectorLink,closeProjectorLink,projectorUrl,busy}){
   const [projectorCopied,setProjectorCopied]=useState(false)
   const [audio,setAudio]=useState('')
@@ -292,8 +339,9 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
       {game.kind==='quran'&&<div className="cc-actions">
         {game.question_scoring&&game.current_id&&<Btn disabled={busy} onClick={()=>issue('participant')}>Open participant window</Btn>}
         <a className="cc-button" href={judgeDeskUrl} target="_blank" rel="noreferrer">Open Judges’ Desk</a>
-        <Btn onClick={()=>run(()=>navigator.clipboard.writeText(new URL(judgeDeskUrl,window.location.origin).href))}>Copy judge link</Btn>
+
       </div>}
+      {game.kind==='quran'&&<JudgeInvitations game={game} roster={roster} run={run} busy={busy}/>}
       {game.kind==='live'&&game.mode==='classroom'&&<p>Camper Portal · My Day · PIN {game.pin}</p>}
       {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<div className="cc-actions cc-kahoot-invite">
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
@@ -401,6 +449,7 @@ export default function CompetitionCentre({user}){
   const [links,setLinks]=useState([])
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
+  const projectorMutation=useRef(0)
   const host=user.permissions.competition_host
   const canBank=user.permissions.competition_bank||user.permissions.competition_review
   const judge=user.permissions.competition_judge
@@ -422,7 +471,18 @@ export default function CompetitionCentre({user}){
     const controller=new AbortController()
     async function poll(){
       let delay=1500
-      try{const result=await getOfficial(eventPath(id),{signal:controller.signal});if(result.question_scoring)delay=650;if(!stopped)setGame(g=>!g||result.version>=g.version?{...result,receivedAt:Date.now()}:g)}
+      const projectorEpoch=projectorMutation.current
+      try {
+        const result=await getOfficial(eventPath(id),{signal:controller.signal})
+        if(result.question_scoring)delay=650
+        if(!stopped)setGame(g=>{
+          if(g && result.version<g.version)return g
+          // Keep the locally completed issuance or revocation when an older GET returns.
+          const projector_access_id=g?.id===result.id && projectorEpoch!==projectorMutation.current
+            ? g.projector_access_id : result.projector_access_id
+          return {...result,projector_access_id,receivedAt:Date.now()}
+        })
+      }
       catch(e){
         if(stopped)return
         setError(e.message)
@@ -466,6 +526,7 @@ export default function CompetitionCentre({user}){
   function createProjectorLink() {
     return run(async()=>{
       const {token,projector_access_id:accessId} = await postOfficial(eventPath(id), {action:'issue',role:'display'})
+      projectorMutation.current += 1
       const link = {id,accessId,url:gameLink(id,token,true)}
       setProjector(link)
       setGame(current=>current?.id===id?{...current,projector_access_id:accessId}:current)
@@ -477,6 +538,7 @@ export default function CompetitionCentre({user}){
       const {projector_access_id} = await postOfficial(eventPath(id), {
         action:'close_projector',access_id:game.projector_access_id,
       })
+      projectorMutation.current += 1
       setProjector(current=>current?.id===id?null:current)
       setGame(current=>current?.id===id?{...current,projector_access_id}:current)
       try { sessionStorage.removeItem('dic-host-projector:' + id) } catch { /* The server revoked the link. */ }

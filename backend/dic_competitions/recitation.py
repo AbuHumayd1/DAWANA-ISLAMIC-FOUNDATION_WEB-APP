@@ -346,7 +346,6 @@ def apply_live_judge(s, action, d, uid):
     r = s['rounds'][pid][-1]
     require(type(d.get('slot')) is int and d['slot'] == r['slot'], 'The question changed.')
     who = str(uid)
-    lead = uid == s['judge_ids'][0]
     own = r['private_actions'].setdefault(who, [])
     if action == 'submit_question':
         v = d.get('voice')
@@ -369,7 +368,6 @@ def apply_live_judge(s, action, d, uid):
             s['marks'][pid] = panel
         return True
     if action == 'complete_question':
-        require(lead, 'Only the lead judge may finish a passage.')
         if r['closed']:
             return False
         r.update(closed=True, close_reason='manual')
@@ -379,12 +377,14 @@ def apply_live_judge(s, action, d, uid):
             identifier.isascii() and all(c.isalnum() or c in '-_' for c in identifier),
             'Invalid marking reference.')
     retired = r['retired'].setdefault(who, [])
-    official = r['actions'] if lead else []
+    shared_retired = r['retired'].setdefault('shared', [])
+    official = r['actions']
     current = next((a for a in own + official if a['id'] == identifier), None)
-    if identifier in retired:
+    if identifier in retired or identifier in shared_retired:
         return False
     if action == 'mark_question' and current:
-        require(current['kind'] == d.get('kind') and current.get('cursor') == d.get('cursor'),
+        require(current['kind'] == d.get('kind') and current.get('cursor') == d.get('cursor') and
+                current.get('occurrence', 1) == d.get('occurrence', 1),
                 'Marking reference is already used.')
         return False
     require(who not in r['submissions'], 'Marks have already been submitted.')
@@ -393,28 +393,51 @@ def apply_live_judge(s, action, d, uid):
         if current in official:
             require(not r['submissions'], 'Use an audited correction after any judge submits.')
             official.remove(current)
+            shared_retired.append(identifier)
+            # Delayed retries for the removed mistake must not add it again.
+            r['mark_generation'] = r.get('mark_generation', 0) + 1
+            r['cursor'] = next((a['cursor'] for a in reversed(official) if a.get('cursor') is not None), 0)
             if r.get('close_reason') == 'interventions' and official_interventions(r) < 3:
                 r.update(closed=False, close_reason=None)
         else:
             own.remove(current)
-        retired.append(identifier)
+            retired.append(identifier)
         return True
     require(action == 'mark_question', 'Unknown judging action.')
-    require(not r['closed'], 'The passage is closed.')
     kind = d.get('kind')
     require(isinstance(kind, str) and kind in DEDUCTIONS, 'Unknown deduction.')
-    require(kind not in MEMORY_ACTIONS or lead, 'Only the lead judge controls official memorisation deductions.')
-    require(len(own) + len(official) + len(retired) < 160, 'Marking limit reached for this passage.')
     cursor = d.get('cursor')
-    if cursor is not None:
+    shared = kind in MEMORY_ACTIONS
+    occurrence = 1
+    if shared or cursor is not None:
         lines = passage(s['decks'][pid][r['slot']])['lines']
         integer(cursor, 0, sum(map(len, lines))-1)
-    target = official if kind in MEMORY_ACTIONS else own
-    if cursor is not None and kind in MEMORY_ACTIONS:
-        require(not any(a.get('cursor') == cursor for a in official),
-                'An official deduction already exists for that word.')
-    target.append(dict(id=identifier, kind=kind, cost=s.get('deductions', DEDUCTIONS)[kind], cursor=cursor))
-    if kind in MEMORY_ACTIONS and cursor is not None:
+    if shared:
+        occurrence = integer(d.get('occurrence', 1), 1, 20)
+        generation = d.get('generation', 0)
+        require(type(generation) is int and generation == r.get('mark_generation', 0),
+                'A mistake was undone. Check the current passage and record it again if needed.')
+        # The word and occurrence identify an incident even across devices.
+        # Respond successfully to a second record of the same incident, even
+        # if the first record closed the passage. A conflicting classification
+        # needs Undo and an explicit reclassification, not a second deduction.
+        existing = next((a for a in official if a.get('cursor') == cursor and
+                         a.get('occurrence', 1) == occurrence), None)
+        if existing:
+            require(existing['kind'] == kind, 'This mistake already has a different deduction.')
+            return False
+        if occurrence > 1:
+            require(any(a.get('cursor') == cursor and a.get('occurrence', 1) == occurrence - 1
+                        for a in official), 'Record the previous mistake at this word first.')
+    require(not r['closed'], 'The passage is closed.')
+    require(len(own) + len(official) + len(retired) + len(shared_retired) < 160,
+            'Marking limit reached for this passage.')
+    target = official if shared else own
+    seq = r.get('mark_sequence', 0) + 1
+    r['mark_sequence'] = seq
+    target.append(dict(id=identifier, kind=kind, cost=s.get('deductions', DEDUCTIONS)[kind],
+                       cursor=cursor, occurrence=occurrence, sequence=seq))
+    if shared:
         r['cursor'] = cursor
     if official_interventions(r) >= 3:
         r.update(closed=True, close_reason='interventions')
@@ -446,7 +469,11 @@ def live_projection(s, role, *, judge=None):
         info['judge_submissions'] = list(r['submissions'])
     if judge is not None:
         key = str(judge)
-        actions = r['private_actions'].get(key, []) + (r['actions'] if judge == s['judge_ids'][0] else [])
-        info['my_question'] = dict(actions=actions, scores=live_scores(s, r, key),
-                                   submitted=key in r['submissions'], voice=r['submissions'].get(key))
+        personal = r['private_actions'].get(key, [])
+        actions = sorted(personal + r['actions'], key=lambda a: a.get('sequence', 0))
+        submitted = key in r['submissions']
+        eligible = [] if submitted else (personal if r['submissions'] else actions)
+        info['my_question'] = dict(actions=actions, scores=live_scores(s, r, key), submitted=submitted,
+                                   voice=r['submissions'].get(key), generation=r.get('mark_generation', 0),
+                                   undo_action_id=eligible[-1]['id'] if eligible else None)
     return info

@@ -286,6 +286,21 @@ class MultiplayerArenaTests(TransactionTestCase):
                 self.assertEqual(self.player(second['token']).get(play_url).status_code, 200)
                 self.assertEqual(Audit.objects.filter(event=game, action='close_projector').count(), 1)
 
+    def test_projector_link_ends_on_cancel_but_preserves_published_results(self):
+        rehearsal = self.create('quran')
+        view = self.player(self.command(rehearsal, 'issue', role='display')['token'])
+        path = f'/api/v1/dic/competitions/play/{rehearsal.pk}/'
+        self.assertEqual(view.get(path).status_code, 200)
+        self.command(rehearsal, 'end_early')
+        self.assertEqual(view.get(path).status_code, 404)
+
+        live = self.create('live')
+        display = self.player(self.command(live, 'issue', role='display')['token'])
+        path = f'/api/v1/dic/competitions/play/{live.pk}/'
+        self.command(live, 'end')
+        self.assertEqual(display.get(path).json()['phase'], 'finished')
+        self.assertEqual(display.get(path).json()['role'], 'display')
+
     def test_quest_steal_and_quran_projector_privacy(self):
         game = self.create('quest')
         display = self.player(self.command(game,'issue',role='display')['token'])

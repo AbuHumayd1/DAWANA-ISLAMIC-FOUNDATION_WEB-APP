@@ -1,11 +1,17 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
 
 from . import recitation
-from .models import Audit, Event
+from .models import Access, Audit, Event
 
 
 @override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
@@ -51,6 +57,34 @@ class LiveHifzTests(PortalFixtures, TestCase):
             return public
 
         projector = link('display')
+
+        def invite(judge_id):
+            issued = post(staff, path, 'issue', role='judge', judge_id=judge_id).data
+            desk = APIClient()
+            desk.credentials(HTTP_AUTHORIZATION='Bearer ' + issued['token'])
+            self.assertEqual(desk.get(desk_path).status_code, 200)
+            self.assertNotIn('sessionid', desk.cookies)
+            return desk, issued
+
+        invites = [invite(user.pk) for user in judges[:3]]
+        for (x, issued), judge_user in zip(invites, judges):
+            self.assertEqual(issued['judge_access_id'], staff.get(path).data['judge_access'][str(judge_user.pk)]['id'])
+            post(staff, path, 'issue', role='judge', judge_id=judge_user.pk, expected=400)
+            self.assertIn(x.get(path).status_code, (401, 403))
+            self.assertEqual(x.get(play).status_code, 404)
+            post(x, desk_path, 'call', expected=403)
+        second = Event.objects.create(edition=self.edition, kind='quran', name='Other isolated event',
+            created_by=host, state=recitation.setup([u.pk for u in judges[:3]]))
+        self.assertEqual(invites[0][0].get(f'/api/v1/dic/competitions/judges/{second.pk}/').status_code, 401)
+        expired_desk, expired = invites[0]
+        Access.objects.filter(pk=expired['judge_access_id']).update(created_at=timezone.now() - timedelta(hours=25))
+        self.assertEqual(expired_desk.get(desk_path).status_code, 401)
+        old_desk, old = invites[1]
+        post(staff, path, 'close_judge_invite', judge_id=judges[1].pk, access_id=old['judge_access_id'])
+        self.assertEqual(old_desk.get(desk_path).status_code, 401)
+        desks[:3] = [invite(judges[0].pk)[0], invite(judges[1].pk)[0], invites[2][0]]
+        post(staff, path, 'close_judge_invite', judge_id=judges[1].pk, access_id=old['judge_access_id'])
+        self.assertEqual(desks[1].get(desk_path).status_code, 200)
         self.assertEqual(APIClient().get(play).status_code, 404)
         self.assertEqual(desks[3].get(desk_path).status_code, 404)
         self.assertEqual(desks[0].get(path).status_code, 403)
@@ -77,24 +111,31 @@ class LiveHifzTests(PortalFixtures, TestCase):
             self.assertNotIn('passage', desks[1].get(desk_path).data['my_question'])
             if slot == 0:
                 marks = [('hesitation', 1), ('minor_tajweed', 1), ('major_tajweed', 1),
-                         ('self_correction', 0), ('judge_correction', 0), ('judge_correction', 0), ('judge_correction', 0)]
+                         ('self_correction', 0), ('judge_correction', 2), ('judge_correction', 2), ('judge_correction', 2)]
                 for index, (kind, desk) in enumerate(marks):
                     mark = f'synthetic-mark-{index:02}'
                     p = dict(action_id=mark, kind=kind, cursor=index, **details)
-                    if index == 4:
-                        post(desks[2], desk_path, 'mark_question', expected=403, **p)
                     post(desks[desk], desk_path, 'mark_question', **p)
                     post(desks[desk], desk_path, 'mark_question', **p)  # response retry
+                    if index in (4, 6):
+                        post(desks[0], desk_path, 'mark_question',
+                             **dict(p, action_id=f'second-judge-mark-{index}'))
                 self.assertTrue(desks[0].get(desk_path).data['closed'])
                 self.assertEqual(desks[0].get(desk_path).data['interventions'], 3)
                 self.assertEqual(desks[0].get(desk_path).data['my_question']['scores']['Memorisation'], 5.5)
-                self.assertEqual(desks[2].get(desk_path).data['my_question']['actions'], [])
+                self.assertEqual([a['kind'] for a in desks[2].get(desk_path).data['my_question']['actions']],
+                                 ['self_correction', 'judge_correction', 'judge_correction', 'judge_correction'])
+                self.assertEqual(desks[2].get(desk_path).data['my_question']['scores']['Tajweed'], 30)
+                self.assertEqual(desks[1].get(desk_path).data['my_question']['scores']['Tajweed'], 27)
                 post(desks[0], desk_path, 'undo_question', action_id='synthetic-mark-06', **details)
                 self.assertFalse(desks[0].get(desk_path).data['closed'])
+                post(desks[1], desk_path, 'mark_question', expected=400, kind='judge_correction',
+                     action_id='second-judge-mark-6', cursor=6, **details)
                 post(desks[0], desk_path, 'mark_question', kind='judge_correction',
-                     action_id='synthetic-mark-07', cursor=6, **details)
+                     action_id='synthetic-mark-07', cursor=5, occurrence=2, generation=1, **details)
             else:
-                post(desks[0], desk_path, 'complete_question', **details)
+                self.assertEqual(desks[1].get(desk_path).data['interventions'], 0)
+                post(desks[1], desk_path, 'complete_question', **details)
             self.assertNotIn('passage', projector.get(play).data)
             for voice, desk in zip((10, 9.5, 10), desks[:3]):
                 post(desk, desk_path, 'submit_question', voice=voice, **details)
@@ -108,3 +149,56 @@ class LiveHifzTests(PortalFixtures, TestCase):
         self.assertEqual(projector.get(play).data['results'][0]['score'], 92.54)
         self.assertEqual(Audit.objects.filter(event_id=pk, action='submit_question').count(), 12)
         self.assertEqual(Audit.objects.filter(event_id=pk, action='mark_question').count(), 8)
+
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
+class ConcurrentJudgeTests(PortalFixtures, TransactionTestCase):
+    def test_simultaneous_same_mistake_counts_once_and_third_closes(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest('PostgreSQL is required to verify row-lock concurrency.')
+        model = get_user_model()
+        host = model.objects.create_superuser(username='parallel-hifz-host', password='test-only')
+        judge_perm = Permission.objects.get(content_type__app_label='dic_competitions', codename='judge_event')
+        judges = []
+        for index in range(3):
+            judge = model.objects.create_user(username=f'parallel-hifz-{index}', is_staff=True)
+            judge.user_permissions.add(judge_perm)
+            judges.append(judge)
+        state = recitation.setup([judge.pk for judge in judges])
+        state['question_scoring'] = True
+        recitation.register(state, 'synthetic-entry', 'Synthetic', [30])
+        recitation.apply(state, 'call', {'entry': 'synthetic-entry'})
+        recitation.choose_question(state, 'synthetic-entry', 0)
+        recitation.open_selection(state, {'entry': 'synthetic-entry'})
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Concurrent marking',
+                                     created_by=host, state=state)
+        desk_path = f'/api/v1/dic/competitions/judges/{event.pk}/'
+        desks = [APIClient() for _ in judges]
+        for desk, judge in zip(desks, judges):
+            desk.force_login(judge)
+
+        def mark(desk, identifier, cursor):
+            return desk.post(desk_path, dict(action='mark_question', entry='synthetic-entry', slot=0,
+                             kind='judge_correction', cursor=cursor, action_id=identifier), format='json')
+
+        for cursor in range(2):
+            self.assertEqual(mark(desks[2], f'before-barrier-{cursor:02}', cursor).status_code, 200)
+        ready = Barrier(2)
+
+        def concurrent(i):
+            close_old_connections()
+            try:
+                ready.wait(timeout=10)
+                res = mark(desks[i], f'same-mistake-from-{i}', 2)
+                return res.status_code, res.data.get('interventions')
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(concurrent, range(2))), [(200, 3), (200, 3)])
+        event.refresh_from_db()
+        passage = event.state['rounds']['synthetic-entry'][0]
+        self.assertTrue(passage['closed'])
+        self.assertEqual(recitation.official_interventions(passage), 3)
+        self.assertEqual(recitation.live_scores(event.state, passage, str(judges[2].pk))['Memorisation'], 6.5)
+        self.assertEqual(Audit.objects.filter(event=event, action='mark_question').count(), 3)

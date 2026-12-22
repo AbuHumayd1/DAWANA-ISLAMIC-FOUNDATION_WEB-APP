@@ -8,12 +8,12 @@ export function OpenRegistration({roster,create,busy}){
     <h2>Camper sign-up</h2>
     <p>Campers choose their ajzā’ in the Camper Portal. Sign-up closes when you start the first recitation.</p>
     <h3>Choose three or four judges</h3>
-    <p>The first judge selected follows the recitation and records corrections for the panel.</p>
+    <p>Every assigned judge can record a correction. The panel shares one correction count.</p>
     {!roster.judges.length&&<p>No judges available. Assign judging access first.</p>}
     <div className="qr-panel">{roster.judges.map(j=><label key={j.id}>
       <input type="checkbox" checked={panel.includes(j.id)} disabled={busy||(!panel.includes(j.id)&&panel.length>=4)}
         onChange={e=>setPanel(e.target.checked?[...panel,j.id]:panel.filter(x=>x!==j.id))}/>
-      {j.name}{panel[0]===j.id?' · Lead judge':''}</label>)}</div>
+      {j.name}</label>)}</div>
     <details><summary>Competition details</summary>
       <label className="cc-field">Name<input value={name} onChange={e=>setName(e.target.value)}/></label>
       <p>1 juz · 4 × 10 lines<br/>2 or 3 ajzā’ · 6 × 15 lines</p>
@@ -23,7 +23,7 @@ export function OpenRegistration({roster,create,busy}){
   </section>
 }
 
-export function Passage({game,follow,publicView=false}){
+export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}){
   const p=game.passage
   if(!p)return null
   const words=p.lines.map((row,n)=>{
@@ -35,7 +35,7 @@ export function Passage({game,follow,publicView=false}){
     <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{!publicView&&' · '+p.start+' – '+p.end}</small>
     <div dir="rtl" lang="ar">{words.slice(start).map((row,n)=><div key={start+n}>{row.map(({text,index})=>{
       const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(!publicView&&index===game.cursor?'qr-current':'')
-      return follow?<button type="button" key={index} className={cls} onClick={()=>follow(index)}>{text}</button>:<span key={index} className={cls}>{text} </span>
+      return follow?<button type="button" key={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span key={index} className={cls}>{text} </span>
     })}</div>)}</div>
     <small>{game.closed?'Question complete':!publicView&&game.errors?.length?'Underlined words show confirmed corrections':'Ḥafṣ · Madinah layout'}</small>
   </section>
@@ -50,7 +50,7 @@ export function RecitationDesk({game:g,host,action,busy}){
   const finished=scored===g.judges
   const send=(name,data={})=>action(name,{entry:id,...data})
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)&&!g.question_scoring
-  const lead=!g.question_scoring&&!host&&g.is_lead&&g.passage&&!g.my_marks?.[id]
+  const legacyMarking=!g.question_scoring&&!host&&g.can_judge&&g.passage&&!g.my_marks?.[id]
   const passageKey = JSON.stringify([g.id,id,g.slot,g.passage?.start,g.passage?.end])
   const cursor = selectedWord?.passageKey === passageKey ? selectedWord.index : g.cursor
   return <section className="cc-card qr-desk">
@@ -87,7 +87,7 @@ export function RecitationDesk({game:g,host,action,busy}){
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
         <button className="cc-primary" key={slot} disabled={busy||g.used.includes(slot)} onClick={()=>send('pick',{slot})}>{slot+1}</button>)}</div></>}
       {(pick||host&&g.question_scoring&&!g.passage&&g.selected_slot==null)&&!g.used?.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
-      {lead&&<div className="qr-judging-workspace">
+      {legacyMarking&&<div className="qr-judging-workspace">
         <div className="qr-sticky"><strong>Question {g.slot+1} of {g.count}</strong><div className="qr-counts">
           <span><b>{g.interventions}/3</b> judge interventions</span>
           <span><b>{g.self_corrections || 0}</b> self-corrections</span>
@@ -105,7 +105,7 @@ export function RecitationDesk({game:g,host,action,busy}){
           <Passage key={passageKey} game={{...g,cursor}} follow={index=>setSelectedWord({passageKey,index})}/>
         </div>}
       </div>}
-      {!g.question_scoring&&(g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!lead&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The lead judge is following the recitation.'}</p>)}
+      {!g.question_scoring&&(g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!legacyMarking&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The judges are following the recitation.'}</p>)}
     </>}
     <small>Ḥafṣ text and layout adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · CC BY 4.0</small>
   </section>
@@ -143,25 +143,41 @@ function QuestionMarking({game,action,busy}) {
   const [selection,setSelection] = useState(null)
   const [voice,setVoice] = useState(null)
   const [sounded,setSounded] = useState(false)
+  const [repeat,setRepeat] = useState(null)
   const key = game.current_id+':'+game.slot
   const mark = game.my_question || {}
   const details = {entry:game.current_id,slot:game.slot}
-  const cursor = selection?.key===key ? selection.cursor : game.cursor
-  const last = mark.actions?.at(-1)
+  const word = selection?.key===key ? selection.cursor : null
+  const cursor = word ?? game.cursor
+  const sameWord = repeat?.key===key && repeat?.cursor===word
+  const undoId = mark.undo_action_id
   return <div className="qr-judging-workspace">
     <div className="qr-sticky">
       <strong>Question {game.slot+1} of {game.count}</strong>
-      <p>{game.interventions??0}/3 official interventions · {game.question_submissions??0}/{game.judges} marks submitted</p>
+      <p>Judge-corrected mistakes {game.interventions??0} of 3 · {game.question_submissions??0}/{game.judges} marks submitted</p>
       {Object.entries(mark.scores||{}).map(([name,points])=><div key={name}>{name}: {points}</div>)}
       {mark.submitted ? <p role="status">Your marks are submitted.</p> : <>
         <div className="cc-actions">
-          {!game.closed&&questionMarks.filter(([kind])=>game.is_lead||!['self_correction','judge_correction'].includes(kind)).map(([kind,label,value])=>
-            <button type="button" className="cc-button" disabled={busy} key={kind} onClick={()=>{action('mark_question',
-              {...details,kind,cursor:selection?.key===key?selection.cursor:undefined,action_id:crypto.randomUUID()});setSelection(null)}}>{label} (−{game.deductions?.[kind]??value})</button>)}
+          {!game.closed&&questionMarks.map(([kind,label,value])=>{
+            const shared = ['self_correction','judge_correction'].includes(kind)
+            const occurrence = sameWord ? Number(repeat.number) : 1
+            const validOccurrence = Number.isInteger(occurrence)&&occurrence>=(sameWord?2:1)&&occurrence<=20
+            return <button type="button" className="cc-button" disabled={busy||shared&&(word==null||!validOccurrence)} key={kind} onClick={()=>{
+              action('mark_question',{...details,kind,cursor:word??undefined,
+                ...(shared?{occurrence,generation:mark.generation??0}:{}),action_id:crypto.randomUUID()})
+              setSelection(null)
+              setRepeat(null)
+            }}>{label} (−{game.deductions?.[kind]??value})</button>
+          })}
           {!game.closed&&<button type="button" className="cc-button" onClick={()=>{ringBell();setSounded(true)}}>Signal bell</button>}
-          <button type="button" className="cc-button" disabled={busy||!last} onClick={()=>action('undo_question',{...details,action_id:last.id})}>Undo</button>
-          {!game.closed&&game.is_lead&&<button type="button" className="cc-primary" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
+          <button type="button" className="cc-button" disabled={busy||!undoId} onClick={()=>action('undo_question',{...details,action_id:undoId})}>Undo</button>
+          {!game.closed&&<button type="button" className="cc-primary" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
         </div>
+        {!game.closed&&<p>Tap the word where the mistake occurred before recording a correction.</p>}
+        {!game.closed&&word!=null&&<details key={key+':'+word}><summary>Separate mistake on this same word</summary>
+          <label className="cc-field">Occurrence number (2–20)<input type="number" min="2" max="20" step="1"
+            value={sameWord?repeat.number:''} onChange={e=>setRepeat(e.target.value?{key,cursor:word,number:e.target.value}:null)}/></label>
+        </details>}
         {!game.closed&&sounded&&<span className="cc-sr-only" role="status">Signal bell sounded.</span>}
         {game.closed&&<form onSubmit={e=>{e.preventDefault();action('submit_question',{...details,voice:Number(voice.value)})}}>
           <label className="cc-field">Voice (0–10)<input value={voice?.key===key?voice.value:''} onChange={e=>setVoice({key,value:e.target.value})} required type="number" min="0" max="10" step=".5"/></label>
@@ -169,6 +185,6 @@ function QuestionMarking({game,action,busy}) {
         </form>}
       </>}
     </div>
-    <div className="qr-judging-passage"><Passage game={{...game,cursor}} follow={index=>setSelection({key,cursor:index})}/></div>
+    <div className="qr-judging-passage"><Passage game={{...game,cursor}} selectedIndex={word} follow={!game.closed&&!mark.submitted?index=>{setSelection({key,cursor:index});setRepeat(null)}:undefined}/></div>
   </div>
 }

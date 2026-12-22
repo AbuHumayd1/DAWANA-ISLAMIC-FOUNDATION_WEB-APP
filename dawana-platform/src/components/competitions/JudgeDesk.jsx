@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { judgeRequest } from './competitionApi'
+import { clearJudgeInvite, judgeRequest, readJudgeInvite } from './competitionApi'
 import { MarkForm, RecitationDesk } from './Recitation'
 import './competition.css'
 import './competitionRedesign.css'
@@ -8,6 +8,8 @@ import './competitionRedesign.css'
 export default function JudgeDesk() {
   const {id} = useParams()
   const path = id+'/'
+  const [invite,setInvite] = useState(()=>readJudgeInvite(id))
+  const [inviteRejected,setInviteRejected] = useState(false)
   const [game,setGame] = useState(null)
   const [loading,setLoading] = useState(true)
   const [busy,setBusy] = useState(false)
@@ -16,8 +18,31 @@ export default function JudgeDesk() {
   const [retry,setRetry] = useState(0)
   const [pending,setPending] = useState(null)
   const inFlight = useRef(false)
+  const acceptedVersion = useRef(-1)
+  const inviteRef = useRef(invite)
+
+  useEffect(()=>{
+    function changeLink() {
+      if (!new URLSearchParams(window.location.hash.slice(1)).has('token')) return
+      const next = readJudgeInvite(id)
+      inviteRef.current = next
+      acceptedVersion.current = -1
+      setInvite(next)
+      setInviteRejected(false)
+      setGame(null)
+      setLoading(true)
+      setConnected(false)
+      setPending(null)
+      setError('')
+      setRetry(value=>value+1)
+    }
+    window.addEventListener('hashchange',changeLink)
+    return ()=>window.removeEventListener('hashchange',changeLink)
+  },[id])
 
   function accept(next) {
+    if (next.version < acceptedVersion.current) return
+    acceptedVersion.current = next.version
     setGame(previous=>previous && previous.version>next.version ? previous : next)
     setPending(previous => previous && (next.current_id!==previous.entry || next.slot!==previous.slot ||
       next.my_question?.actions.some(mark=>mark.id===previous.action_id)) ? null : previous)
@@ -28,23 +53,30 @@ export default function JudgeDesk() {
     let timer
     async function poll() {
       try {
-        const next = await judgeRequest(path, null, controller.signal)
-        if (controller.signal.aborted) return
+        const next = await judgeRequest(path, null, controller.signal, invite)
+        if (controller.signal.aborted || inviteRef.current!==invite) return
         accept(next)
         setConnected(true)
         timer = setTimeout(poll, next.question_scoring ? 650 : 1200)
       } catch (err) {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || inviteRef.current!==invite) return
         setConnected(false)
-        if ([401,403,404].includes(err.status)) setGame(null)
+        if ([401,403,404,410].includes(err.status)) {
+          setGame(null)
+          setPending(null)
+          if (invite) {
+            clearJudgeInvite(id)
+            setInviteRejected(true)
+          }
+        }
         else timer = setTimeout(poll, 2400)
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted&&inviteRef.current===invite) setLoading(false)
       }
     }
     poll()
     return ()=>{controller.abort();clearTimeout(timer)}
-  },[path,retry])
+  },[id,path,retry,invite])
 
   async function run(work) {
     if (inFlight.current) return
@@ -72,11 +104,14 @@ export default function JudgeDesk() {
       if(action==='mark_question') setPending(details)
       let next
       try {
-        next = await judgeRequest(path,{action,version:game.version,...details})
+        next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
       } catch (failure) {
+        if (inviteRef.current!==invite) return
         if (failure.status && failure.status < 500) setPending(null)
+        if (invite && [401,403,404,410].includes(failure.status)) setRetry(value=>value+1)
         throw failure
       }
+      if (inviteRef.current!==invite) return
       if(action==='mark_question') setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
@@ -93,7 +128,8 @@ export default function JudgeDesk() {
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}
     {pending&&<button className="cc-button" disabled={busy||!connected} onClick={()=>action('mark_question',pending)}>Retry unconfirmed mark</button>}
-    {loading ? <p role="status">Opening the judging desk…</p> : !game ?
+    {loading ? <p role="status">Opening the judging desk…</p> : !game && invite ?
+      <p role="status">{inviteRejected ? "This judging invitation is no longer valid. Ask the host for a new link." : "Reconnecting to the judging desk…"}</p> : !game ?
       <form className="cc-card" onSubmit={signIn}>
         <h2>Sign in to judge</h2>
         <label className="cc-field">Username or email<input name="username" autoComplete="username" required/></label>
@@ -107,10 +143,15 @@ export default function JudgeDesk() {
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
         <button className="cc-button" disabled={busy} onClick={()=>run(async ()=>{
-          await judgeRequest('logout/',{})
+          if (invite) {
+            clearJudgeInvite(id)
+            inviteRef.current = null
+            acceptedVersion.current = -1
+            setInvite(null)
+          } else await judgeRequest('logout/',{})
           setGame(null)
           setRetry(value=>value+1)
-        })}>Sign out</button>
+        })}>{invite ? "Leave judging desk" : "Sign out"}</button>
       </>}
   </main>
 }

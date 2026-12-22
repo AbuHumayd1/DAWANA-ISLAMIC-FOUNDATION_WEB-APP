@@ -5,8 +5,10 @@
 1. In Operations, open **Competition Centre**. Use **Schedule** to check start
    times in WAT and **Results** to reopen completed official competitions.
 2. Plug in the projector. On Windows, press **Win + P**, then select **Extend**.
-   In a session, click **Launch projector** and move the new window to the
-   projector. Click the fullscreen icon in that window. Leave the private
+   In a session, choose **Create projector link**. Open that link in a separate
+   window and move it to the projector, or use **Copy projector link** to
+   send it to the operator on a different computer. Click the fullscreen
+   button in that window. Leave the private
    controls on the laptop. Check **Projector connected** on the host screen.
 3. Try reading a projected question from the last row. Check Wi-Fi on two phones
    and keep instrument-free audio muted during recitation.
@@ -80,17 +82,17 @@ available for review.
 
 ## Qur’an Competition
 
-Use **Open camper sign-up** to let campers choose their ajzā’ in the Camper Portal. Select the lead judge first and choose any other judges. **Try with a sample contestant** opens a separate session.
-Use **Copy judge link** to share the Judges’ Desk with the panel. Each judge
-uses an individual active staff login with the competition Judge permission
-and a seat on the assigned panel. The Judge permission by itself grants access
-only to the assigned desk. Keep the Operations permission with the games
-master and staff who need it. The lead judge handles corrections, and each
-judge saves their own marks.
+Use **Open camper sign-up** to let campers choose their ajzā’ in the Camper Portal. Assign three or four judges. **Try with a sample contestant** opens a separate session.
+Use **Individual judge invitations** to give each assigned judge a separate,
+24-hour link to their Judges’ Desk. Each judge needs an active staff identity
+with the competition Judge permission but can use their invitation instead
+of signing in. All assigned judges can record corrections. Each judge saves
+their own private marks. Keep Operations access with the games master and
+authorised staff.
 
 Campers select their memorised ajzā’ in their portal. Use **Schedule** beside
 a contestant if they have an assigned time. Calling the first contestant closes
-registration. Verify passage boundaries with the lead judge on the camp muṣḥaf.
+registration. Verify passage boundaries with the judging panel on the camp muṣḥaf.
 
 | Category | Assigned passages |
 | --- | --- |
@@ -133,10 +135,11 @@ per class.
 
 ### Live Hifz between host, judges, participant and projector
 
-New guided live Hifz events use three or four assigned staff judges. The first assigned judge is the lead. Before an existing guided event starts, the games master can enable live Hifz and assign its panel. This replaces any existing projector link; reopen the projector after switching modes. Started events and their saved allocations/marks are not converted. The sample open-play flow stays separate.
+New guided live Hifz events use three or four assigned staff judges with equal marking permissions. Before an existing guided event starts, the games master can enable live Hifz and assign its panel. This replaces any existing projector link; reopen the projector after switching modes. Started events and their saved allocations/marks are not converted. The sample open-play flow stays separate.
 
 1. Check registrations, selected ajzā’ and availability. Choose passage regions before there are registrations in that category. The existing QPC Hafs/Uthmani data and approved ayah-aligned 10- and 15-line windows are used; the two documented line-metadata boundary anomalies remain excluded. There is no automatic reuse if the eligible windows run out. In particular, many entrants choosing the same Juz can exhaust it. The host checks existing decks before the first live call.
-2. Call a contestant. Use **Create participant link** to give that contestant their restricted display, and **Launch projector** for an independent window. Open the latter on the TV or extended display, not the private host tab. A participant link is renewed per contestant. Treat both links as private bearer capabilities; do not include them in public announcements or logs.
-3. The contestant taps a number. The host opens it. Only host, judges and projector see the verified passage. The projector leaves the passage when it closes; never mirror the Judges’ Desk. Results remain private until published by the host.
-4. The lead applies the shared memorisation deductions once, including the third judge intervention (deduct, then close; no automatic zero). Each judge records their own Tajweed/fluency deductions and enters a Voice mark. Each judge submits after the passage closes; all must submit before the next selection. Private criterion marks are averaged per contestant. Official memorisation retains its existing question-level starting-score formula. Submitted marks require an authorised, reasoned audit correction.
-5. Use the existing internet connection. Marking and submission state survive refresh; no WebSocket service, local network server or offline copy is required. A signal bell sounds on the judge’s own device. Test browser audio and the extended display on site.
+2. Under **Individual judge invitations**, create a separate link for each assigned judge. Send it privately to that judge only. The invitation opens only that judge’s desk for this competition; it does not grant access to Operations. Revoke an invitation if it is sent to the wrong person. Revoke the previous invitation before issuing a replacement.
+3. Call a contestant. Use **Open participant window** to give that contestant a number-only display, and **Create projector link** for the audience. Copy from the host controls, not the projector address bar. Open it on the TV or second computer, not the private host tab. **Close projector link** revokes access when the ceremony ends. Treat all three kinds of links as private bearer credentials; do not include them in public announcements or logs.
+4. The contestant taps a number. The host opens it. Only host, judges and projector see the verified passage. The projector leaves the passage when it closes; never mirror the Judges’ Desk. Results remain private until published by the host.
+5. Any assigned judge can select a word and record a shared memorisation deduction. Use the same word and occurrence number for the same mistake. Only use **Separate mistake on this same word** when a distinct mistake happens again at that word. The third distinct judge-corrected mistake deducts its marks and closes the passage even if the same judge recorded all three. The contestant keeps the remaining marks. Each judge records their own Tajweed/fluency deductions and enters a Voice mark. Each judge submits after the passage closes; all must submit before the next selection. Private criterion marks are averaged per contestant. Official memorisation retains its existing question-level starting-score formula. Submitted marks require an authorised, reasoned audit correction.
+6. Use the existing internet connection. Marking and submission state survive refresh; no WebSocket service, local network server or offline copy is required. A signal bell sounds on the judge’s own device. Test browser audio and the extended display on site.
