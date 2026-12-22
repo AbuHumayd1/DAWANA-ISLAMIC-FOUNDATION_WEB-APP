@@ -23,26 +23,50 @@ export function verifiedPassageMap(passage, referenceAyahs){
   }
   const first=offsets[0][1].split(':').map(Number), last=offsets.at(-1)[1].split(':').map(Number)
   const declared=first[0]===last[0]?{surah:first[0],fromAyah:first[1],toAyah:last[1]}:null
-  return {mapping,declared}
+  return {mapping,declared,words:words.map(word=>variants(word)[0]??'')}
 }
-// Explain every rejected observation without leaking model text or lowering
-// the existing canonical-confidence, error-rate or movement requirements.
-export function evaluateStreamingPosition(passageMap,event,current){
+// Explain rejected observations. Official confidence and movement rules remain
+// unchanged; private rehearsal has a narrowly scoped contextual evidence test.
+export function evaluateStreamingPosition(passageMap,event,current,{rehearsal=false}={}){
   const reject=reason=>({position:null,reason})
   if(event?.type!=='position')return reject('not-position')
   if(event.state!=='locked')return reject(['acquiring','ambiguous','lost'].includes(event.state)?event.state:'lost')
   if(event.hold)return reject('hold')
-  if(event.spanHold)return reject('span-hold')
   if(!Number.isSafeInteger(current)||current<0)return reject('position-jump')
   const observed=event.observed?.[0],ref=observed?.word
   if(!ref||!Number.isSafeInteger(ref.surah)||!Number.isSafeInteger(ref.ayah)||!Number.isSafeInteger(ref.word))return reject('outside-passage')
-  if(!Number.isFinite(observed.confidence)||observed.confidence<0.65)return reject('low-confidence')
-  if(!Number.isFinite(observed.per)||observed.per>0.25)return reject('high-per')
   const ayah=passageMap?.mapping.get(`${ref.surah}:${ref.ayah}`)
   if(!ayah||ref.word<1||ref.word>ayah.count)return reject('outside-passage')
   const pos=ayah.start+ref.word-1
+  // A span hold in Tilawa defers pronunciation accusations across parallel
+  // phrases; it is not itself a loss of the locked acoustic position. In a
+  // private, declared-passage rehearsal only, admit a uniquely located span.
+  // Never use expected words, alternatives, or infer intermediate positions.
+  const unique=rehearsal===true&&uniqueAcousticSpan(passageMap,event,pos)&&Number.isFinite(observed.per)&&observed.per>=0&&observed.per<=0.08
+  const contextual=unique&&pos>=current&&pos-current<=1
+  if(event.spanHold&&!(unique&&(contextual||observed.confidence>=0.90)))return reject('span-hold')
+  if(!Number.isFinite(observed.confidence)||observed.confidence>1||observed.confidence<(contextual?0.50:0.65))return reject('low-confidence')
+  if(!Number.isFinite(observed.per)||observed.per<0||observed.per>0.25)return reject('high-per')
   if(pos-current < -8||pos-current>16)return reject('position-jump')
   return {position:pos,reason:pos===current?'unchanged':'accepted'}
+}
+function uniqueAcousticSpan(map,event,position){
+  if(!map?.declared||event.observed.length!==1)return false
+  const span=event.observed[0]?.span
+  const index=word=>{
+    if(!word||!Number.isSafeInteger(word.surah)||!Number.isSafeInteger(word.ayah)||!Number.isSafeInteger(word.word))return null
+    const ayah=map.mapping.get(`${word.surah}:${word.ayah}`)
+    return ayah&&word.word>=1&&word.word<=ayah.count?ayah.start+word.word-1:null
+  }
+  const start=index(span?.start),end=index(span?.end)
+  if(start===null||end!==position||start>end)return false
+  const phrase=map.words.slice(start,end+1)
+  if(phrase.some(word=>!word))return false
+  let occurrences=0
+  for(let i=0;i<=map.words.length-phrase.length;i++){
+    if(phrase.every((word,j)=>map.words[i+j]===word)&&++occurrences>1)return false
+  }
+  return occurrences===1
 }
 export function lockedCanonicalPosition(passageMap,event,current){
   return evaluateStreamingPosition(passageMap,event,current).position
@@ -59,7 +83,7 @@ export function recognitionTiming(firstAudioAt,eventMs,callbackAt){
 
 // Keep official requests bounded; a local rehearsal has no server traffic.
 export function streamingMovementInterval(rehearsal){
-  return rehearsal===true?100:500
+  return rehearsal===true?0:500
 }
 
 // The SDK event clock is measured in delivered audio, not elapsed wall time.

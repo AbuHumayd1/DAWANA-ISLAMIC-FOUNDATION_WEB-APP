@@ -39,7 +39,7 @@ test('audits all 6236 verified Hafs ayahs against the pinned recogniser referenc
 })
 
 test('only local rehearsal accelerates movement; official cadence remains limited',()=>{
-  assert.equal(streamingMovementInterval(true),100)
+  assert.equal(streamingMovementInterval(true),0)
   for(const value of [undefined,false,null,1,'true'])assert.equal(streamingMovementInterval(value),500)
 })
 test('numeric timing rejects stale or invalid observations without relaxing alignment',()=>{
@@ -69,4 +69,21 @@ test('audio-clock anchoring avoids false wall-clock staleness but still rejects 
   assert.equal(captureRecognitionTiming(10160,captureAt,9800,captureAt+3200),null)
   assert.equal(captureRecognitionTiming(10160,captureAt,11000,captureAt+10),null)
   assert.equal(captureRecognitionTiming(10160,null,9800,captureAt),null)
+})
+
+test('rehearsal only accepts evidence-backed unique adjacent span, not ambiguous or predicted words',()=>{
+ const a={surah:1,ayah:1,word:1},b={surah:1,ayah:1,word:2}
+ const partial={type:'position',state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:.03}]}
+ assert.equal(evaluateStreamingPosition(map,partial,0).position,null)
+ assert.equal(evaluateStreamingPosition(map,partial,0,{rehearsal:true}).position,1)
+ assert.equal(evaluateStreamingPosition(map,{...partial,state:'ambiguous'},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,hold:'start'},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[...partial.observed,...partial.observed]},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],per:.12}]},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],span:{start:a,end:a}}]},0,{rehearsal:true}).position,null)
+})
+test('safety: identical spans inside declared passage cannot enable relaxed contextual gate',()=>{
+ const repeated=verifiedPassageMap({lines:[['بسم','الله','بسم','الله']],ayah_starts:[[0,'1:1']]},[{s:1,a:1,w:['بسم','الله','بسم','الله']}])
+ const a={surah:1,ayah:1,word:1},b={surah:1,ayah:1,word:2}
+ assert.equal(evaluateStreamingPosition(repeated,{type:'position',state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:0}]},0,{rehearsal:true}).position,null)
 })

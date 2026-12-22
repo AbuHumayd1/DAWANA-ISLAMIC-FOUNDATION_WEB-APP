@@ -157,9 +157,10 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
         // A result can arrive before the writer grant or between accepted write
         // and React's updated revision. Retain the newest candidate, then use
         // only a fresh, authorized view rather than dropping or reusing a revision.
+        if(diagnostic)publishDiagnostic({...diagnostic,kind:'candidate'})
         running.dispatcher.offer(position,diagnostic)
       }
-      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,getPosition:()=>{const now=latest.current;return (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking).position}}):
+      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,rehearsal:current.game.rehearsal===true,getPosition:()=>{const now=latest.current;return (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking).position}}):
         await openLocalArabicRecognition({isActive,onStop,onWords:words=>{
           const now=latest.current
           if(!isActive()||!now.game.passage||!now.game.tracking)return

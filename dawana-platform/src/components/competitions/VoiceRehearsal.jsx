@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Passage,TrackingControls} from './Recitation'
 import {getOfficial} from './competitionApi'
 import {REHEARSAL_ENTRY,applyRehearsalTracking,expireRehearsalTracking,initialRehearsalTracking,publicRehearsalTracking} from '../../services/voiceRehearsal'
@@ -28,7 +28,7 @@ export function VoiceRehearsal({onClose,initialPassage=null,onTrackingChange,onT
     },1000)
     return()=>clearInterval(timer)
   },[tracking.mode])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(passage&&onTrackingChange)onTrackingChange(publicRehearsalTracking(tracking))
   },[passage,tracking,onTrackingChange])
   function reset(){

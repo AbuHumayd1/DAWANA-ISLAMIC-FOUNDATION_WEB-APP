@@ -4,6 +4,7 @@ import verifiedHafs from '../../backend/dic_competitions/hafs/verses.json'
 import {VoiceRehearsal} from './components/competitions/VoiceRehearsal'
 import {Passage} from './components/competitions/Recitation'
 import {VoicePipelinePanel} from './components/competitions/VoicePipelinePanel'
+import {createWordMetrics} from './services/voiceWordMetrics'
 import {initialVoicePipeline,reduceVoicePipeline,noteActualVoicePosition} from './services/voicePipelineDiagnostics'
 import {PROTOCOL,MAX_AYAHS,MAX_WORDS,MAX_SAMPLES,indexVerifiedVerses,selectVerifiedPassage,
   rehearsalChannelName,previewProjectorToken,absolutePerformanceTime,snapshotPacket,parseSnapshot,
@@ -112,6 +113,8 @@ function Preview(){
   const [metrics,setMetrics]=useState(()=>createProjectorMetrics().summary())
   const [recognition,setRecognition]=useState({count:0,p95:null})
   const [heap,setHeap]=useState(null)
+  const [wordStats,setWordStats]=useState(null)
+  const wordMetrics=useRef(createWordMetrics())
   const passage=useMemo(()=>selectVerifiedPassage(source,selection),[selection])
   const bridge=useRef(null),metricsRef=useRef(null),diagnostics=useRef([]),latestDiagnostic=useRef(null)
   const latestSnapshot=useRef(null)
@@ -140,7 +143,6 @@ function Preview(){
     if(!force)latestDiagnostic.current=null
     metricsRef.current.sent(packet,matching)
     b.channel.postMessage(packet)
-    refreshMetrics()
   }
 
   const onTrackingChange=useCallback(tracking=>{
@@ -151,10 +153,17 @@ function Preview(){
       pipelineRef.current=noteActualVoicePosition(pipelineRef.current,tracking,Date.now(),wordCount,previousPosition)
     }
     latestSnapshot.current={selection,tracking,wordCount}
+    if(tracking.mode==='automatic'&&previousPosition!==tracking.position){
+      const position=tracking.position, at=absolutePerformanceTime(), tracker=wordMetrics.current
+      // Capture actual committed host frames, not every acoustic candidate.
+      requestAnimationFrame(()=>{if(latestSnapshot.current?.tracking.position===position)tracker.paint(position,at,absolutePerformanceTime())})
+    }
     emitSnapshot()
   },[selection,passage])
   const onTrackingDiagnostic=useCallback(event=>{
+    if(event?.kind==='candidate'){wordMetrics.current.candidate(event);return}
     if(event?.kind==='pipeline'){
+      if(event.reset===true)wordMetrics.current=createWordMetrics()
       pipelineRef.current=reduceVoicePipeline(pipelineRef.current,event,Date.now(),wordCountRef.current)
       return
     }
@@ -162,13 +171,12 @@ function Preview(){
        !Number.isFinite(event.recognitionMs)||event.recognitionMs<0||event.recognitionMs>30000)return
     diagnostics.current.push(event.recognitionMs)
     if(diagnostics.current.length>MAX_SAMPLES)diagnostics.current.shift()
-    setRecognition({count:diagnostics.current.length,p95:p95(diagnostics.current)})
     if(Number.isFinite(event.audioEventAt)&&Number.isFinite(event.callbackAt)){
       latestDiagnostic.current={position:event.position,audioEventAt:event.audioEventAt,callbackAt:event.callbackAt}
     }
   },[])
   function clearMetrics(){
-    metricsRef.current.clear();diagnostics.current=[];latestDiagnostic.current=null
+    metricsRef.current.clear();wordMetrics.current=createWordMetrics();setWordStats(null);diagnostics.current=[];latestDiagnostic.current=null
     setRecognition({count:0,p95:null});setObservation({correct:0,total:0,last:null});refreshMetrics()
   }
   function applyRange(next=draft){
@@ -207,7 +215,7 @@ function Preview(){
       if(event.data.type==='hello'){
         b.ready=true;setProjectorStatus('Connected · same laptop');emitSnapshot(true)
       }else if(event.data.type==='ack'){
-        metricsRef.current.ack(event.data,absolutePerformanceTime());refreshMetrics()
+        metricsRef.current.ack(event.data,absolutePerformanceTime())
       }
     }
     const url=new URL(window.location.href)
@@ -224,6 +232,8 @@ function Preview(){
       if(b?.popup?.closed){b.channel.close();bridge.current=null;setProjectorStatus('Projector closed')}
       else if(b)b.channel.postMessage(signal('ping'))
       refreshMetrics()
+      setWordStats(wordMetrics.current.summary())
+      setRecognition({count:diagnostics.current.length,p95:p95(diagnostics.current)})
       const raw=globalThis.performance?.memory?.usedJSHeapSize
       setHeap(Number.isFinite(raw)&&raw>=0?raw/(1024*1024):null)
     }
@@ -268,6 +278,14 @@ function Preview(){
         <div><small>Recognition callback p95</small><strong>{fmt(recognition.p95)}</strong></div>
         <div><small>Audio evidence → paint p95</small><strong>{fmt(metrics.p95.audioToPaint)}</strong></div>
       </div>
+      {wordStats&&<><div className="qr-preview-metric-grid">
+        <div><small>Evidence → host frame p95</small><strong>{fmt(wordStats.hostP95)}</strong></div>
+        <div><small>Host update interval p95</small><strong>{fmt(wordStats.gapP95)}</strong></div>
+        <div><small>Recognised positions / painted</small><strong>{wordStats.recognised} / {wordStats.painted}</strong></div>
+        <div><small>Forward word gaps</small><strong>{wordStats.skipped}</strong></div>
+        <div><small>Update gaps over 1 second</small><strong>{wordStats.stalls}</strong></div>
+        <div><small>Longest update gap</small><strong>{fmt(wordStats.longestGap)}</strong></div>
+      </div><p>Update gaps can include intentional pauses or long vowels. Recognition timestamps are acoustic evidence timestamps, not human-marked word onset. Use observer checks for accuracy.</p></>}
       <p>{metrics.count} retained paint samples · {metrics.pending} pending · {metrics.missed} expired/invalid · {recognition.count} recognition samples · {metrics.audioCount} matched audio-to-paint samples.</p>
       <p>Browser JS heap: {heap==null?'Unavailable in this browser':heap.toFixed(1)+' MB'} (not total RAM or CPU). Check Chrome Task Manager (Shift + Esc) or Windows Task Manager for actual process CPU and memory.</p>
       {open&&passage&&<section className="qr-observer-check"><h3>Optional observer word check</h3>
