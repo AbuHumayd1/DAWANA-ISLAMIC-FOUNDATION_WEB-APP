@@ -166,7 +166,8 @@ class TimetablePolicyTests(SimpleTestCase):
 
     def test_portal_filters_published_and_scoped_edition(self):
         from .timetable_api import ParticipantTimetableView
-        with patch('dic.camp_content.audience_rows',side_effect=lambda query,*args:query), patch('dic.timetable_api.portal_item', return_value=SimpleNamespace(participant=SimpleNamespace(),order=SimpleNamespace(edition=self.edition))), patch('dic.timetable_api.connection') as connection, patch('dic.timetable_api.TimetableEntry.objects') as entries:
+        # Freeze the Lagos camp-start boundary rather than relying on the CI runner's date.
+        with patch('dic.camp_content.audience_rows',side_effect=lambda query,*args:query), patch('dic.timetable_api.portal_item', return_value=SimpleNamespace(participant=SimpleNamespace(),order=SimpleNamespace(edition=self.edition))), patch('dic.timetable_api.connection') as connection, patch('dic.timetable_api.TimetableEntry.objects') as entries, patch('dic.timetable_api.timezone.now', return_value=datetime(2026, 12, 22, 22, 59, tzinfo=utc.utc)) as clock:
             self.edition.name = 'DIC 2026'
             connection.introspection.table_names.return_value = [TimetableEntry._meta.db_table]
             entries.filter.return_value.values_list.return_value = []
@@ -175,6 +176,14 @@ class TimetablePolicyTests(SimpleTestCase):
             entries.filter.assert_called_once_with(edition=self.edition, timetable_type='activities', status='published')
             self.assertEqual(response.data['entries'], [])
             self.assertEqual(response.data['state'], 'scheduled')
+            self.assertEqual(response.data['camp_state'], 'upcoming')
+            clock.return_value = datetime(2026, 12, 22, 23, 0, tzinfo=utc.utc)
+            response = ParticipantTimetableView().get(SimpleNamespace(query_params={'item_id': '9', 'edition': '999', 'date': '2026-12-23'}))
+            self.assertEqual(response.data['state'], 'unpublished')
+            self.assertEqual(response.data['camp_state'], 'in_camp')
+            self.assertEqual(response.data['date'], '2026-12-23')
+            self.assertEqual(response.data['entries'], [])
+            entries.filter.return_value.filter.assert_called_once_with(date=date(2026, 12, 23))
 
     def test_staff_preview_escapes_untrusted_descriptions(self):
         admin = TimetableEntryAdmin(TimetableEntry, AdminSite())
