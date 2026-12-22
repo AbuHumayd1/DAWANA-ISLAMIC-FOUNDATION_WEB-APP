@@ -102,9 +102,12 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       <div className="cc-stage-heading"><span className="cc-kicker">{status}</span><Clock game={game}/></div>
       {game.kind==='quest' && ['board','selection'].includes(game.phase) && <div className="cc-board" key={'board-'+game.match}>
         <h1>{game.phase==='selection' ? 'Number '+(game.selected+1)+' selected' : 'Choose your question'}</h1>
+        {game.phase==='selection' && host && !game.paused && <div className="cc-stage-host-action cc-reveal-question">
+          <button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'reveal_question'})}>Show question and start timer</button>
+        </div>}
         <div className="cc-tiles" style={{'--cc-columns':Math.min(5,game.tiles)}}>{Array.from({length:game.tiles},(_,i)=><button type="button" key={i} disabled={!canSelect || game.used.includes(i)}
           className={(game.used.includes(i)?'cc-used ':'')+(game.selected===i?'cc-picked':'')} onClick={()=>onAction?.({action:'select',tile:i,version:game.version})}>{game.used.includes(i)?'✓':String(i+1).padStart(2,'0')}</button>)}</div>
-        <p>{game.phase==='selection' ? 'Awaiting the games master’s confirmation.' : seat && !canSelect ? 'Waiting for the other house.' : game.teams?.[game.active]?.name+' selects a number.'}</p>
+        {(game.phase!=='selection' || !host) && <p>{game.phase==='selection' ? 'Waiting for the games master to show the question.' : seat && !canSelect ? 'Waiting for the other house.' : game.teams?.[game.active]?.name+' selects a number.'}</p>}
       </div>}
       {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><small>Match result</small><h1>{game.matches?.at(-1)?.winner?.name} advances</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p><p>Up next · {game.teams?.map(team=>team.name).join(' vs ')}</p></div>}
       {game.ended_early && <div className="cc-hero"><h1>Session ended</h1></div>}
@@ -120,10 +123,9 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
         </div>}
         {player && game.feedback && <p className="cc-feedback">{game.feedback.correct ? 'Correct' : 'Incorrect'} · +{game.feedback.points} · Rank {game.feedback.rank} · Streak {game.feedback.streak}</p>}
         {game.distribution && <div className="cc-statistics" aria-label="Answer distribution">{game.distribution.map((count,i)=><span key={i}>{'ABCD'[i]} · {count}</span>)}</div>}
-        {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
+        {game.phase==='reveal' && <p className="cc-lock">{game.kind==='quest' && question.correct!=null ? 'Correct answer: '+'ABCD'[question.correct] : 'Answer revealed'}</p>}
       </div>}
       {host&&!game.paused&&<div className="cc-stage-host-action">
-        {game.phase==='selection'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'reveal_question'})}>Show question and start timer</button>}
         {game.phase==='reveal'&&(!game.instant||game.used.length===game.tiles)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
         {game.phase==='between'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'start_match'})}>Start next match</button>}
         {['answer','steal_answer'].includes(game.phase)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>Score submitted answer</button>}
