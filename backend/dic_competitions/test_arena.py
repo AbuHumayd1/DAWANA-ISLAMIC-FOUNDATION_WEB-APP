@@ -193,7 +193,7 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.command(practice, 'pause')
         closure = self.command(practice, 'end_early')
         self.assertTrue(closure['ended_early'])
-        self.assertFalse(projector.get(session_url).json()['paused'])
+        self.assertEqual(projector.get(session_url).status_code, 404)
 
         blocked = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
         self.assertEqual(blocked.status_code, 400)
@@ -217,6 +217,35 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(self.command(game, 'submit', option=0)['scores'], [10, 0])
         existing = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
         self.assertEqual(existing.json()['id'], str(game.pk))
+        # Closing an official run releases the entire draw, including a question
+        # already shown to the audience. A previously issued link stays closed.
+        game.refresh_from_db()
+        legacy_state = game.state.copy()
+        self.assertTrue(self.command(game, 'end_early')['ended_early'])
+        game.refresh_from_db()
+        self.assertNotIn('board', game.state)
+        self.assertTrue(Audit.objects.filter(event=game, action='end_early').exists())
+        self.assertEqual(self.host.get(self.base + str(game.pk) + '/' + self.query).status_code, 404)
+        self.assertNotIn(str(game.pk), {row['id'] for row in self.host.get(self.base+self.query).json()['events']})
+        self.assertEqual(display.get(play_url).status_code, 404)
+        self.assertEqual(seat.post(play_url, dict(action='answer', tile=0, match=0, option=0), format='json').status_code, 404)
+        # Already closed tournaments from before this change still have board snapshots.
+        legacy = Event.objects.create(
+            edition=self.edition, kind='quest', name='Previously ended', created_by=official,
+            state={**legacy_state, 'phase': 'finished', 'ended_early': True},
+        )
+        self.assertEqual(self.host.get(self.base + str(legacy.pk) + '/' + self.query).status_code, 404)
+        roster = self.host.get(self.base.replace('events/', 'roster/')+self.query).json()
+        self.assertEqual(roster['readiness'][camp_class.name], dict(primary=140, general=98, camp=42, ties=7))
+        self.assertNotIn(str(camp_class.pk), roster['quests'])
+
+        restarted = self.host.post(self.base+self.query, {**payload, 'automatic': True}, format='json')
+        self.assertEqual(restarted.status_code, 201, restarted.data)
+        self.assertNotEqual(restarted.json()['id'], str(game.pk))
+        self.assertEqual(restarted.json()['scores'], [0, 0])
+        game = Event.objects.get(pk=restarted.json()['id'])
+        self.command(game, 'select', tile=0)
+        self.command(game, 'submit', option=0)
         # Completing the remaining board advances the winner and leaves the next
         # match waiting for the host rather than starting its timer immediately.
         for slot in range(1, 20):
