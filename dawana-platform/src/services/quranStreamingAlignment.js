@@ -25,15 +25,27 @@ export function verifiedPassageMap(passage, referenceAyahs){
   const declared=first[0]===last[0]?{surah:first[0],fromAyah:first[1],toAyah:last[1]}:null
   return {mapping,declared}
 }
-export function lockedCanonicalPosition(passageMap,event,current){
-  if(event?.type!=='position'||event.state!=='locked'||event.hold||event.spanHold||!Number.isSafeInteger(current)||current<0)return null
-  const observed=event.observed?.[0], ref=observed?.word
-  if(!ref||!Number.isSafeInteger(ref.surah)||!Number.isSafeInteger(ref.ayah)||!Number.isSafeInteger(ref.word)||
-     !Number.isFinite(observed.confidence)||observed.confidence<0.65||!Number.isFinite(observed.per)||observed.per>0.25)return null
+// Explain every rejected observation without leaking model text or lowering
+// the existing canonical-confidence, error-rate or movement requirements.
+export function evaluateStreamingPosition(passageMap,event,current){
+  const reject=reason=>({position:null,reason})
+  if(event?.type!=='position')return reject('not-position')
+  if(event.state!=='locked')return reject(['acquiring','ambiguous','lost'].includes(event.state)?event.state:'lost')
+  if(event.hold)return reject('hold')
+  if(event.spanHold)return reject('span-hold')
+  if(!Number.isSafeInteger(current)||current<0)return reject('position-jump')
+  const observed=event.observed?.[0],ref=observed?.word
+  if(!ref||!Number.isSafeInteger(ref.surah)||!Number.isSafeInteger(ref.ayah)||!Number.isSafeInteger(ref.word))return reject('outside-passage')
+  if(!Number.isFinite(observed.confidence)||observed.confidence<0.65)return reject('low-confidence')
+  if(!Number.isFinite(observed.per)||observed.per>0.25)return reject('high-per')
   const ayah=passageMap?.mapping.get(`${ref.surah}:${ref.ayah}`)
-  if(!ayah||ref.word<1||ref.word>ayah.count)return null
+  if(!ayah||ref.word<1||ref.word>ayah.count)return reject('outside-passage')
   const pos=ayah.start+ref.word-1
-  return pos-current>=-8&&pos-current<=16?pos:null
+  if(pos-current < -8||pos-current>16)return reject('position-jump')
+  return {position:pos,reason:pos===current?'unchanged':'accepted'}
+}
+export function lockedCanonicalPosition(passageMap,event,current){
+  return evaluateStreamingPosition(passageMap,event,current).position
 }
 
 // Diagnostic timestamps never relax the canonical matcher. Late/invalid

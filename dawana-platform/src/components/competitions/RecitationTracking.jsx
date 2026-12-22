@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {alignRecitedWords,installArabicPack,localSpeechAvailability,openLocalArabicRecognition} from '../../services/localRecitationTracking'
 
 import {streamingMovementInterval} from '../../services/quranStreamingAlignment'
+import {createMovementDispatcher} from '../../services/continuousTrackingDispatch'
 
 const AUTO_INTERVAL=900
 
@@ -35,6 +36,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   function stop(reason='',revoke=false){
     const running=control.current
     control.current=null
+    running?.dispatcher?.stop()
     running?.recognizer?.stop()
     if(revoke)release(running)
     if(live.current){setActive(false);setStatus(reason)}
@@ -104,38 +106,54 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
       await now.action('track_position',trackingDetails(now.game,'manual'))
     }
   }
-  async function start(provider='native'){
+  async function start(provider='native',sourceFile=null){
     const current=latest.current
-    if(!current.connected||current.busy||current.game.tracking.paused||control.current)return
+    if(!current.connected||current.busy||current.game.tracking.paused||control.current||(sourceFile&&!current.game.rehearsal))return
     if((provider==='native'?availability!=='available':!model.current)||document.hidden||!navigator.onLine)return
     // Safeguard: one explicit activation per browser and passage; no remembered
     // permission or background auto-start, even with a granted microphone.
     const session=crypto.randomUUID()
     const running={session,identity:current.identity,epoch:current.game.tracking.revision+1,
-      confirmed:false,inFlight:false,lastSend:0,recognizer:null}
+      confirmed:false,inFlight:false,recognizer:null,dispatcher:null}
     control.current=running
     setActive(true);setStatus('Waiting for local microphone permission…')
     try{
       const isActive=()=>control.current===running&&live.current&&!document.hidden
       const onStop=message=>{if(control.current===running)stop(message,true)}
-      const onPosition=async (position,diagnostic)=>{
-        const now=latest.current, state=now.game.tracking
-        if(!isActive()||!running.confirmed||!now.connected||now.identity!==running.identity||
-           state?.epoch!==running.epoch||state?.paused||now.game.closed)return
+      const publishDiagnostic=event=>{
+        if(live.current&&latest.current.game.rehearsal){try{onTrackingDiagnostic?.(event)}catch{}}
+      }
+      const getState=()=>{
+        const now=latest.current,state=now.game.tracking
+        return isActive()&&running.confirmed&&now.connected&&now.identity===running.identity&&
+          state?.epoch===running.epoch&&!state?.paused&&!now.game.closed&&!now.busy?state:null
+      }
+      running.dispatcher=createMovementDispatcher({isActive,getState,
+        interval:provider==='quran'?streamingMovementInterval(current.game.rehearsal):AUTO_INTERVAL,
+        send:async(position,state)=>{
+          const now=latest.current
+          running.inFlight=true
+          try{return await now.action('track_position',{entry:now.game.current_id,slot:now.game.slot,
+            tracking_revision:state.revision,mode:'auto_move',position,session})}
+          finally{running.inFlight=false}
+        },
+        onEvent:(kind,item)=>{
+          if(kind==='sending'&&item.diagnostic)publishDiagnostic(item.diagnostic)
+          if(kind==='accepted')publishDiagnostic({kind:'pipeline',reason:'accepted',position:item.position,lastUpdateAt:Date.now()})
+          else if(kind!=='sending')publishDiagnostic({kind:'pipeline',reason:kind})
+          if(kind==='write-rejected'&&control.current===running)stop('Position update was not confirmed. Check the passage and use manual tracking.',true)
+        }
+      })
+      const onPosition=(position,diagnostic)=>{
+        if(!isActive())return
         if(position==null){setStatus('Listening · holding position until a clear match');return}
         setStatus('Listening · matched passage')
-        if(position===state.position||running.inFlight||now.busy||Date.now()-running.lastSend<(provider==='quran'?streamingMovementInterval(now.game.rehearsal):AUTO_INTERVAL))return
-        running.inFlight=true;running.lastSend=Date.now()
-        // Rehearsal diagnostics are kept local; no timing is sent with official
-        // tracking actions. Report only a candidate that passes the same gate.
-        if(now.game.rehearsal&&diagnostic){try{onTrackingDiagnostic?.(diagnostic)}catch{/* Local metrics cannot interrupt tracking. */}}
-        // Only a canonical word index is sent, never audio, transcripts or assessments.
-        let confirmed=false
-        try{confirmed=await now.action('track_position',trackingDetails(now.game,'auto_move',{position,session}))}catch{/* A tracking transport failure must not affect judging. */}
-        finally{running.inFlight=false}
-        if(confirmed!==true&&control.current===running)stop('Position update was not confirmed. Check the passage and use manual tracking.',true)
+        // A result can arrive before the writer grant or between accepted write
+        // and React's updated revision. Retain the newest candidate, then use
+        // only a fresh, authorized view rather than dropping or reusing a revision.
+        running.dispatcher.offer(position,diagnostic)
       }
-      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,getPosition:()=>latest.current.game.tracking.position}):
+      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,getPosition:()=>latest.current.game.tracking.position}):
         await openLocalArabicRecognition({isActive,onStop,onWords:words=>{
           const now=latest.current
           if(!isActive()||!now.game.passage||!now.game.tracking)return
@@ -168,6 +186,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     {modelStatus==='loading'&&<button type="button" className="cc-button" onClick={cancelPrepare}>Cancel preparation</button>}
     {modelMessage&&<p role="status">{modelMessage}</p>}
     {modelStatus==='ready'&&!active&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused} onClick={()=>start('quran')}>Start Qur’an microphone tracking</button>}
+    {game.rehearsal&&modelStatus==='ready'&&!active&&<details><summary>Test the continuous audio pipeline with a local recitation file</summary><p>Private local-only check of the same audio worklet and inference queue. This tests continuous audio processing but not your microphone hardware.</p><label className="cc-field">Choose recitation audio<input type="file" accept="audio/*,.wav,.mp3,.ogg" disabled={busy||!connected||game.tracking.paused} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void start('quran',file)}}/></label></details>}
     {!availability&&<button type="button" className="cc-button" disabled={checking||!connected} onClick={check}>Check local Arabic support</button>}
     {availability==='unsupported'&&<p role="status">This browser does not support verified on-device speech recognition. Use manual tracking.</p>}
     {availability==='unavailable'&&<p role="status">The local Arabic language pack is unavailable. Use manual tracking.</p>}

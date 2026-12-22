@@ -2,7 +2,9 @@ import {createTilawa,prepareMicrophone,cacheStorage} from '@tilawa/core/web'
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
-import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming} from './quranStreamingAlignment'
+import {verifiedPassageMap,evaluateStreamingPosition,recognitionTiming} from './quranStreamingAlignment'
+import {createVoiceCapturePump} from './voiceCapturePump.js'
+import captureWorkletUrl from './voiceCaptureWorklet.js?url'
 
 export const MODEL_SHA='532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a'
 export const MODEL_FILE='https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx'
@@ -53,57 +55,118 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
     telemetry:false,wordVerifier:false,recordEvidence:false,signal,onProgress,storage})
   if(signal?.aborted||tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
   let active=null,disposed=false
-  async function open({passage,isActive,onPosition,onStop,getPosition}){
+  async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null}){
     if(disposed||active)throw new Error('Recognition engine is already in use.')
     const map=verifiedPassageMap(passage,reference.ayahs)
     if(!map)throw new Error('This passage cannot be mapped safely to the speech model; use manual tracking.')
-    // This synchronous helper obtains the audio context and requests microphone
-    // permission within the explicit user gesture, before awaiting anything.
-    const prepared=prepareMicrophone()
-    let session,mic,closed=false,watchdog,stream
-    let unsubscribe=()=>{},unended=()=>{}
-    const stop=(message=null)=>{
+    // Obtain the microphone in the explicit user gesture, before any await.
+    // Own the AudioWorklet lifecycle rather than the SDK's per-128-frame
+    // implicit queue. Use a single continuous session and bounded batch pump.
+    if(sourceFile&&(!Number.isFinite(sourceFile.size)||sourceFile.size>20*1024*1024))throw new Error('Choose a local audio test file under 20 MB.')
+    // Rehearsal-only test input uses the exact same AudioWorklet and inference
+    // pump, not a transcript or accelerated direct-audio shortcut.
+    const prepared=sourceFile?(()=>{const context=new AudioContext();void context.resume().catch(()=>{});return {context,stream:Promise.resolve(null),release(){void context.close().catch(()=>{})}}})():prepareMicrophone()
+    let session,source,tap,mute,pump,closed=false,watchdog,fileEndTimer,stream
+    let unsubscribe=()=>{},unended=()=>{},lastReport=0
+    let state={micStatus:'requesting',engineStatus:'starting',source:sourceFile?'file':'mic',
+      inputDb:null,received:0,processed:0,queued:0,dropped:0,recognitionEvents:0,
+      accepted:0,rejected:0,latestCandidate:null,confidence:null,per:null,
+      position:getPosition(),reason:null,sampleRate:null,rejectionReasons:{}}
+    const report=(updates={},force=false,reset=false)=>{
+      // Only numeric, bounded counters and enum/coordinate status. Audio
+      // never leaves the process or becomes part of a diagnostic.
+      state={...state,...updates}
+      const now=Date.now()
+      if(force||now-lastReport>=250){lastReport=now;try{onPipeline({kind:'pipeline',...state,...(reset?{reset:true}:{})})}catch{}}
+    }
+    const stop=(message=null,why='off')=>{
       if(closed)return
       closed=true
-      clearInterval(watchdog)
+      clearInterval(watchdog);clearTimeout(fileEndTimer)
       unsubscribe();unended()
+      if(tap){tap.port.onmessage=null;tap.port.close();try{tap.disconnect()}catch{}}
+      try{if(sourceFile)source?.stop();source?.disconnect();mute?.disconnect()}catch{}
+      pump?.stop('off')
       for(const track of stream?.getTracks()??[])track.stop()
       prepared.release()
       session?.dispose()
-      void mic?.stop().catch(()=>{})
       active=null
+      report({micStatus:message?'error':'stopped',engineStatus:message?'error':'stopped',reason:why,queued:0},true)
       if(message)onStop(message)
     }
     active=stop
+    report({},true,true)
     try{
       session=map.declared?tilawa.startMemorization(map.declared):tilawa.startFreeRecitation()
-      // Subscribe exclusively to locked observed positions. All checker,
-      // mistake and scoring outputs are ignored. Reject stale observations.
+      // A single session receives every chunk, including silence. The SDK
+      // emits actual inferred coordinates; never advance by time or checker.
       unsubscribe=session.subscribe(event=>{
         if(closed||!isActive()||event.type!=='position')return
         const callbackAt=performance.timeOrigin+performance.now()
         const firstAudioAt=session.startedAt?Date.parse(session.startedAt):NaN
         const timing=recognitionTiming(firstAudioAt,event.timeMs,callbackAt)
-        if(!timing){onPosition(null);return}
-        const position=lockedCanonicalPosition(map,event,getPosition())
-        // Only numeric timing from the engine's audio clock. This is not a
-        // human-annotated word onset, physical microphone or display measurement.
-        onPosition(position,position===null?null:{kind:'recognition',...timing,position})
+        const evaluation=timing?evaluateStreamingPosition(map,event,getPosition()):{position:null,reason:'stale-audio'}
+        const word=event.observed?.[0]?.word,obs=event.observed?.[0]
+        const candidate=word&&[word.surah,word.ayah,word.word].every(Number.isSafeInteger)?[word.surah,word.ayah,word.word].join(':'):null
+        const rejected=evaluation.position===null
+        const counts=rejected?{...state.rejectionReasons,[evaluation.reason]:(state.rejectionReasons[evaluation.reason]||0)+1}:state.rejectionReasons
+        report({recognitionEvents:state.recognitionEvents+1,
+          accepted:state.accepted+(rejected||evaluation.reason==='unchanged'?0:1),
+          rejected:state.rejected+(rejected?1:0),rejectionReasons:counts,
+          latestCandidate:candidate,confidence:Number.isFinite(obs?.confidence)?obs.confidence:null,
+          per:Number.isFinite(obs?.per)?obs.per:null,position:getPosition(),reason:evaluation.reason})
+        try{void Promise.resolve(onPosition(evaluation.position,evaluation.position===null?null:{kind:'recognition',...timing,position:evaluation.position})).catch(()=>{})}catch{}
       })
-      unended=session.onEnded(()=>stop('Recognition ended. Manual tracking remains available.'))
+      unended=session.onEnded(()=>stop('Recognition ended. Manual tracking remains available.','inference-error'))
       stream=await prepared.stream
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
-      for(const track of stream.getTracks())track.addEventListener('ended',()=>stop('Microphone disconnected. Use manual tracking.'),{once:true})
-      mic=await tilawa.listen(session,{prepared,vad:false,onError:()=>stop('Recognition failed. Use manual tracking.')})
-      if(closed||!isActive()){void mic.stop().catch(()=>{});stop();throw new Error('Microphone tracking cancelled.')}
-      // If a slow device accumulates audio rather than processing it live,
-      // stop recording instead of buffering stale audio or moving the projector.
+      const context=prepared.context
+      for(const track of stream?.getAudioTracks()??[]){
+        track.addEventListener('ended',()=>stop('Microphone disconnected. Use manual tracking.','microphone-ended'),{once:true})
+        track.addEventListener('mute',()=>report({micStatus:'muted',reason:'microphone-muted'},true))
+        track.addEventListener('unmute',()=>report({micStatus:'live',reason:null},true))
+      }
+      if(context.state==='suspended')await context.resume()
+      await context.audioWorklet.addModule(captureWorkletUrl)
+      if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
+      pump=createVoiceCapturePump({pushAudio:(samples,rate)=>session.pushAudio(samples,rate),
+        onState:data=>report({...data,reason:data.reason||state.reason}),
+        onFatal:reason=>stop(reason==='audio-overrun'?'This device cannot keep up with live audio. Use manual tracking.':'Recognition failed. Use manual tracking.',reason)})
+      if(sourceFile){
+        const decoded=await context.decodeAudioData(await sourceFile.arrayBuffer())
+        if(closed||!isActive()){stop();throw new Error('Audio test cancelled.')}
+        if(decoded.duration>180)throw new Error('Choose a rehearsal file under three minutes.')
+        // Two seconds of trailing silence allow the identical live pipeline
+        // to finish acoustic alignment before the test source disconnects.
+        const padded=context.createBuffer(decoded.numberOfChannels,decoded.length+2*decoded.sampleRate,decoded.sampleRate)
+        for(let i=0;i<decoded.numberOfChannels;i++)padded.copyToChannel(decoded.getChannelData(i),i)
+        source=context.createBufferSource();source.buffer=padded
+      }else source=context.createMediaStreamSource(stream)
+      tap=new AudioWorkletNode(context,'dawana-voice-capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]})
+      tap.port.onmessage=event=>{if(!closed&&isActive())pump.receive({...event.data,sampleRate:context.sampleRate})}
+      tap.onprocessorerror=()=>stop('Microphone audio processor failed. Use manual tracking.','capture-stalled')
+      mute=context.createGain();mute.gain.value=0
+      source.connect(tap);tap.connect(mute);mute.connect(context.destination)
+      report({micStatus:sourceFile?'file-test':stream.getAudioTracks().some(t=>t.muted)?'muted':'live',engineStatus:'listening',sampleRate:context.sampleRate},true)
+      if(sourceFile){
+        // Keep feeding short post-file silence for final acoustic alignment,
+        // then stop this test without guessing any final word.
+        source.onended=()=>{if(!closed)fileEndTimer=setTimeout(()=>{if(!closed){stop();onStop('Audio file rehearsal ended. Manual tracking remains available.')}},2000)}
+        source.start()
+      }
+      const connectedAt=Date.now()
       watchdog=setInterval(()=>{
         if(closed||!isActive()){stop();return}
-        if(session.startedAt&&Date.now()-Date.parse(session.startedAt)-session.now()>4000)stop('Recognition is not keeping up with live audio. Use manual tracking.')
+        const current=pump.snapshot(),now=Date.now()
+        const noAudio=now-(current.lastReceivedAt??connectedAt)
+        const stalled=current.queued>0&&now-(current.lastProcessedAt??current.startedAt??connectedAt)>5000
+        if(noAudio>8000){stop('Microphone stopped delivering audio. Check the device and restart tracking.','capture-stalled');return}
+        if(stalled){stop('Recognition cannot keep up with the microphone. Use manual tracking.','inference-error');return}
+        if(noAudio>2000){report({engineStatus:'stalled',reason:'capture-stalled'},true)}
+        else{report({...current,position:getPosition(),reason:current.reason||state.reason},true)}
       },1000)
       return {stop:()=>stop()}
-    }catch(e){stop();throw e}
+    }catch(e){stop('Could not open the local microphone. Manual tracking remains available.','inference-error');throw e}
   }
   return {open,dispose:()=>{if(disposed)return;disposed=true;active?.();return tilawa.dispose()}}
 }

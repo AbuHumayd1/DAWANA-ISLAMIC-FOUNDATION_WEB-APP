@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming,streamingMovementInterval} from './quranStreamingAlignment.js'
+import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming,streamingMovementInterval,evaluateStreamingPosition} from './quranStreamingAlignment.js'
 
 // Synthetic metadata only. Use the exact same tokens on each side to verify
 // bounds; real recitation and complete Hafs reference comparison are measured separately.
@@ -50,4 +50,12 @@ test('numeric timing rejects stale or invalid observations without relaxing alig
   assert.equal(recognitionTiming(NaN,0,1),null)
   assert.equal(recognitionTiming(0,Infinity,1),null)
   assert.equal(recognitionTiming(0,1000,990).recognitionMs,0)
+})
+
+test('diagnostics explain every alignment rejection without changing valid coordinates',()=>{
+ const word={surah:1,ayah:1,word:3}
+ assert.deepEqual(evaluateStreamingPosition(map,event(word),0),{position:2,reason:'accepted'})
+ assert.deepEqual(evaluateStreamingPosition(map,event(word),2),{position:2,reason:'unchanged'})
+ for(const [extra,reason] of [[{state:'acquiring'},'acquiring'],[{state:'lost'},'lost'],[{state:'ambiguous'},'ambiguous'],[{hold:'start'},'hold'],[{spanHold:true},'span-hold'],[{observed:[{word,confidence:.3,per:.01}]},'low-confidence'],[{observed:[{word,confidence:.9,per:.8}]},'high-per']])assert.equal(evaluateStreamingPosition(map,event(word,extra),0).reason,reason)
+ assert.equal(evaluateStreamingPosition(map,event({surah:2,ayah:1,word:1}),0).reason,'outside-passage')
 })

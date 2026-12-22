@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client'
 import verifiedHafs from '../../backend/dic_competitions/hafs/verses.json'
 import {VoiceRehearsal} from './components/competitions/VoiceRehearsal'
 import {Passage} from './components/competitions/Recitation'
+import {VoicePipelinePanel} from './components/competitions/VoicePipelinePanel'
+import {initialVoicePipeline,reduceVoicePipeline,noteActualVoicePosition} from './services/voicePipelineDiagnostics'
 import {PROTOCOL,MAX_AYAHS,MAX_WORDS,MAX_SAMPLES,indexVerifiedVerses,selectVerifiedPassage,
   rehearsalChannelName,previewProjectorToken,absolutePerformanceTime,snapshotPacket,parseSnapshot,
   ackPacket,createProjectorMetrics,p95} from './services/voiceRehearsalProjection'
@@ -113,7 +115,10 @@ function Preview(){
   const passage=useMemo(()=>selectVerifiedPassage(source,selection),[selection])
   const bridge=useRef(null),metricsRef=useRef(null),diagnostics=useRef([]),latestDiagnostic=useRef(null)
   const latestSnapshot=useRef(null)
+  const pipelineRef=useRef(initialVoicePipeline())
+  const wordCountRef=useRef(0)
   if(!metricsRef.current)metricsRef.current=createProjectorMetrics()
+  wordCountRef.current=passage?.lines.reduce((sum,row)=>sum+row.length,0)??0
 
   function refreshMetrics(){setMetrics(metricsRef.current.summary(absolutePerformanceTime()))}
   function emitSnapshot(force=false){
@@ -140,10 +145,19 @@ function Preview(){
 
   const onTrackingChange=useCallback(tracking=>{
     if(!passage)return
-    latestSnapshot.current={selection,tracking,wordCount:passage.lines.reduce((total,row)=>total+row.length,0)}
+    const previousPosition=latestSnapshot.current?.tracking.position
+    const wordCount=passage.lines.reduce((total,row)=>total+row.length,0)
+    if(Number.isInteger(previousPosition)&&previousPosition!==tracking.position){
+      pipelineRef.current=noteActualVoicePosition(pipelineRef.current,tracking,Date.now(),wordCount,previousPosition)
+    }
+    latestSnapshot.current={selection,tracking,wordCount}
     emitSnapshot()
   },[selection,passage])
   const onTrackingDiagnostic=useCallback(event=>{
+    if(event?.kind==='pipeline'){
+      pipelineRef.current=reduceVoicePipeline(pipelineRef.current,event,Date.now(),wordCountRef.current)
+      return
+    }
     if(event?.kind!=='recognition'||!Number.isInteger(event.position)||
        !Number.isFinite(event.recognitionMs)||event.recognitionMs<0||event.recognitionMs>30000)return
     diagnostics.current.push(event.recognitionMs)
@@ -162,13 +176,13 @@ function Preview(){
       setRangeError('Choose a valid range in one surah, no more than '+MAX_AYAHS+' āyāt or '+MAX_WORDS+' words.')
       return
     }
-    setRangeError('');latestDiagnostic.current=null
+    setRangeError('');latestDiagnostic.current=null;pipelineRef.current=initialVoicePipeline()
     latestSnapshot.current=null
     if(bridge.current?.ready){bridge.current.lastKey=null;bridge.current.channel.postMessage(signal('standby'))}
     setSelection({...next});setDraft({...next});setGeneration(value=>value+1);setExpectedWord('');setOpen(true)
   }
   function stopRehearsal(){
-    latestDiagnostic.current=null;latestSnapshot.current=null;setOpen(false)
+    latestDiagnostic.current=null;latestSnapshot.current=null;pipelineRef.current=initialVoicePipeline();setOpen(false)
     if(bridge.current?.ready){bridge.current.lastKey=null;bridge.current.channel.postMessage(signal('standby'))}
   }
   function recordObserver(){
@@ -238,8 +252,11 @@ function Preview(){
         <button type="button" className="cc-primary" onClick={openProjector}>Open local projector</button></div>
       <p>On Windows, press Win + P → Extend. Move the new window to the screen, then choose Fullscreen (or F11). Both windows must use the same browser profile and origin.</p>
     </section>
-    {open&&passage?<VoiceRehearsal key={selectionKey(selection)+':'+generation} initialPassage={passage} onClose={stopRehearsal}
-      onTrackingChange={onTrackingChange} onTrackingDiagnostic={onTrackingDiagnostic}/>:<button className="cc-primary" type="button" onClick={()=>setOpen(true)}>Open rehearsal again</button>}
+    {open&&passage?<div className="qr-preview-live-grid">
+      <VoiceRehearsal key={selectionKey(selection)+':'+generation} initialPassage={passage} onClose={stopRehearsal}
+        onTrackingChange={onTrackingChange} onTrackingDiagnostic={onTrackingDiagnostic}/>
+      <VoicePipelinePanel key={'diagnostics:'+selectionKey(selection)+':'+generation} pipelineRef={pipelineRef} passage={passage}/>
+    </div>:<button className="cc-primary" type="button" onClick={()=>setOpen(true)}>Open rehearsal again</button>}
     <details className="cc-card qr-desk qr-preview-metrics" open>
       <summary>Private diagnostics · {metrics.count} painted updates</summary>
       <p>Measured on this laptop only. Paint means the next rendered-frame opportunity, not physical screen or microphone onset.</p>
