@@ -212,7 +212,6 @@
 }
 .cc-competition-hub a:focus-visible,.cc-competition-hub a:hover { outline:2px solid var(--dic-gold); outline-offset:2px }
 .cc-competition-hub strong { font:650 1.25rem/1.12 var(--dic-head) }
-.cc-quest-draw h2 { margin-bottom:.25rem }
 .cc-quest-draw p { margin:.25rem 0 .85rem }
 .cc-bracket {
   display:grid;
@@ -233,8 +232,6 @@
 .cc-fixture > div { display:flex; justify-content:space-between; gap:.5rem }
 .cc-fixture strong { font-family:var(--dic-numbers) }
 .cc-fixture-winner { font-weight:800 }
-.cc-quest-class h3 { margin:0; font-size:1.22rem }
-.cc-quest-class p { margin:.2rem 0 .7rem }
 .cc-quest-classes .cc-quest-class .cc-primary { width:auto; margin:0 }
 .cc-quest-class button,.cc-stage-host-action button { min-height:44px }
 .cc-stage-host-action {
@@ -263,6 +260,9 @@
   letter-spacing:-.035em;
 }
 .cc-competition-hub { margin-top:.8rem }
+@media(min-width:1100px){
+  .cc-competition-hub { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
 .cc-competition-hub a strong {
   font-family:var(--dic-head);
   font-weight:600;
@@ -270,5 +270,41 @@
 }
 .cc-workspace-head h2 { font-weight:640; line-height:1.12 }
 .cc-action-hint { max-width:64ch; color:var(--text-muted); line-height:1.5 }
-.cc-quest-class .cc-actions + small { display:block; margin-top:.6rem }
 .cc-centre .cc-event > button:not(.cc-primary) { align-self:center }
+
+.cc-quest-classes {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));
+  align-items:stretch;
+}
+.cc-quest-classes .cc-quest-class {
+  display:flex;
+  flex-direction:column;
+  padding:clamp(1rem,2.4vw,1.6rem);
+  border-top:2px solid var(--dic-gold);
+}
+.cc-quest-class h3 {
+  margin:0;
+  font:650 clamp(1.25rem,2vw,1.6rem)/1.12 var(--dic-head);
+  letter-spacing:-.02em;
+}
+.cc-quest-class p { margin:.55rem 0 1.1rem }
+.cc-quest-class .cc-actions { display:grid; margin-top:auto }
+.cc-quest-classes .cc-quest-class .cc-actions button { width:100%; min-height:44px }
+.cc-quest-draw > summary {
+  min-height:44px;
+  align-content:center;
+  font:650 1.25rem/1.2 var(--dic-head);
+}
+.cc-quest-draw[open] > summary { margin-bottom:.4rem }
+.cc-quest-workspace .cc-arena[data-role="host"] { box-shadow:none }
+.cc-quest-workspace .cc-arena[data-role="host"] .cc-board h1 { font-size:clamp(1.5rem,3vw,2.4rem) }
+.cc-quest-workspace .cc-arena[data-role="host"] .cc-tiles button {
+  min-height:44px;
+  font-size:clamp(1rem,2.2vw,1.65rem);
+}
+.cc-quest .cc-reveal-question { margin:0 0 .8rem }
+.cc-centre .cc-quest-workspace .cc-arena .cc-reveal-question button {
+  background:var(--dic-gold);
+  border-color:var(--dic-gold);
+  color:var(--dic-midnight);
+}
