@@ -2,14 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8')
-test('promotional showcase is muted, inline, looping, visibility and reduced-motion aware',()=>{
+test('promotional showcase is muted, inline, explicit-play only and visibility-aware',()=>{
  const player=read('../components/media/PromoShowcaseVideo.jsx')
  assert.match(player,/useState\(true\)/)
- assert.match(player,/muted=\{muted\} loop playsInline/)
+ assert.match(player,/muted=\{muted\} playsInline preload="none"/)
+ assert.doesNotMatch(player,/<video[^>]*\b(?:loop|autoPlay|src=)\b/)
+ assert.match(player,/function toggle\(\)[\s\S]*?video\.src=src;setStarted\(true\)[\s\S]*?video\.play\(\)/)
+ assert.doesNotMatch(player,/useEffect\(\(\)=>\{[^}]*\.play\(/)
  assert.doesNotMatch(player,/<video[^>]*\bcontrols\b/)
  assert.match(player,/IntersectionObserver/)
- assert.match(player,/intersectionRatio>=\.5/)
- assert.match(player,/prefers-reduced-motion/)
+ assert.match(player,/intersectionRatio<\.5/)
  assert.match(player,/visibilitychange/)
  assert.match(player,/video\.pause\(\)/)
  assert.match(player,/aria-label=\{\(playing\?'Pause ':'Play '\)/)
@@ -25,6 +27,8 @@ test('public campaigns share the promotional player without removing ordinary pl
  assert.match(dic,/<PromoShowcaseVideo/)
  assert.match(archive,/isHighlight && item\.source_kind==='promotions'/)
  assert.match(archive,/<PromoShowcaseVideo/)
- assert.match(archive,/<video controls/)
+ assert.match(archive,/<video controls=\{requested\} ref=\{player\} preload="none"/)
+ assert.match(archive,/function play\(\)[\s\S]*?video\.src = playback[\s\S]*?video\.play\(\)/)
+ assert.doesNotMatch(archive,/<video[^>]*\bsrc=/)
  assert.match(read('../pages/Media.jsx'),/<video controls/)
 })

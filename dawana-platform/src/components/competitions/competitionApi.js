@@ -68,3 +68,36 @@ export async function judgeRequest(suffix, body, signal, invite) {
   if (response.status===204) return null
   return readApiResponse(response)
 }
+
+// One cache per polling effect (event, scope and invitation). A network error
+// invalidates the cache so that reconnection always obtains a full snapshot.
+// POSTs are still sent immediately and reconciled by existing version guards.
+export function createStatePoll(get) {
+  let previous = null
+  return async function poll(path) {
+    const revision = previous?.sync_revision || 'full'
+    try {
+      const next = await get(path + (path.includes('?') ? '&' : '?') + 'sync=' + encodeURIComponent(revision))
+      if (next.unchanged === true) {
+        if (!previous || next.sync_revision !== previous.sync_revision || !Number.isFinite(next.server_time) ||
+            (Number.isFinite(previous.version) && (!Number.isFinite(next.version) || next.version < previous.version))) {
+          throw new Error('Competition state changed. Reconnecting.')
+        }
+        previous = {...previous, server_time: next.server_time,
+          ...('version' in next ? {version: next.version} : {})}
+      } else previous = next
+      return previous
+    } catch (failure) {
+      previous = null
+      throw failure
+    }
+  }
+}
+
+// Never slow active timed/recitation rounds. Hidden waiting/finished screens
+// need fewer polls and immediately resume when visible.
+export function competitionPollDelay(delay, game) {
+  return typeof document !== 'undefined' && document.hidden &&
+    ['ready','lobby','finished','draft'].includes(game?.phase)
+    ? Math.max(delay, 4000) : delay
+}

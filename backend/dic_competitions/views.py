@@ -15,6 +15,7 @@ from rest_framework.authentication import BaseAuthentication, SessionAuthenticat
 from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.renderers import JSONRenderer
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
@@ -27,6 +28,32 @@ from .camper_points import freeze_kahoot_points
 from . import engine, recitation
 from .models import Access, Audit, Event, Question
 from .rehearsal import make_open_play_state
+
+
+def sync_response(request, state):
+    """Opt-in role-specific conditional polling; never bypass authentication or deadline handling.
+
+    A revision is a digest of the actual authorized projection (not merely the
+    event version: access/connection metadata can change independently).
+    Always send current server time and event version, even if the visible
+    projection has not changed. Private-only writes do not resend public state.
+    No intermediary or browser caching of sensitive representations.
+    """
+    known = request.query_params.get('sync')
+    if request.method != 'GET' or known is None:
+        return Response(state)
+    # Draft Quest/number-only participant omit a clock in legacy projections.
+    server_time = state.get('server_time', timezone.now().timestamp())
+    material = {key: value for key, value in state.items() if key not in ('server_time', 'version')}
+    revision = hashlib.sha256(JSONRenderer().render(material)).hexdigest()
+    if known.isascii() and secrets.compare_digest(known, revision):
+        response = Response({'sync_revision': revision, 'unchanged': True,
+                             'server_time': server_time,
+                             **({'version': state['version']} if 'version' in state else {})})
+    else:
+        response = Response({**state, 'server_time': server_time, 'sync_revision': revision})
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 def enabled():
@@ -728,7 +755,7 @@ class EventView(CompetitionOfficial):
                                   if key == result['current_id']}
             for key in ('results', 'scored', 'registration', 'lead_id'):
                 result.pop(key, None)
-        return Response(result)
+        return sync_response(request, result)
 
     @transaction.atomic
     def post(self, request, pk):
@@ -1281,7 +1308,7 @@ class PlayView(PublicCompetition):
             raise NotFound('This contestant link has expired.')
         event = refresh_deadline(event)
         require_open_quest(event)
-        return Response(valid_event_state(event, access.role, access))
+        return sync_response(request, valid_event_state(event, access.role, access))
 
     @transaction.atomic
     def post(self, request, pk):
