@@ -111,30 +111,37 @@ function QuestClasses({roster, busy, open, create}) {
   const available = houses.length===8&&houses.filter(h=>h.gender==='female').length===4&&houses.filter(h=>h.gender==='male').length===4
   const pairings = available ? [0,2,4,6].map(start=>houses.slice(start,start+2)) : []
   return <>
-    <Card title="Opening draw" className="cc-quest-draw">
-      <p>These pairings apply to every class. Match winners advance automatically.</p>
-      {available?<QuestBracket pairs={pairings}/>:<p role="status">The draw needs four active boys’ houses and four active girls’ houses.</p>}
-    </Card>
     <div className="cc-quest-classes">
       {classes.map(item=>{
         const event = roster.quests?.[item.id]
         const counts = roster.readiness?.[item.name]
         const perMatch = roster.quest_questions || 20
-        const ready = counts && counts.general>=perMatch*49/10 && counts.camp>=perMatch*21/10 && counts.ties>=7
+        const shortfalls = counts && [
+          [perMatch * 49 / 10 - counts.general, 'general'],
+          [perMatch * 21 / 10 - counts.camp, 'camp'],
+          [7 - counts.ties, 'tie-breaker'],
+        ].filter(([remaining]) => remaining > 0).map(([remaining, source]) => remaining + ' ' + source)
+        const ready = shortfalls?.length === 0
+        const bankStatus = counts ? ready ? 'Ready to play' : 'Questions needed · ' + shortfalls.join(', ') : 'Question bank unavailable'
         const existing = event && event.phase!=='draft'
         return <article className="cc-card cc-quest-class" key={item.id}>
           <h3>{item.name}</h3>
-          <p>{existing?(event.phase==='finished'?'Results ready':event.paused?'Official match paused':'Official tournament open'):ready?'Questions ready':`Official play needs ${perMatch*7} approved questions per class, plus tie-breakers.`}</p>
+          <p>{existing ? (event.phase==='finished'?'Tournament complete':event.paused?'Match paused':'Tournament in progress') : bankStatus}</p>
           <div className="cc-actions">
             <Btn primary disabled={busy||(!existing&&(!available||!ready))}
               onClick={()=>existing?open(event.id):create(item,false)}>
               {existing?(event.phase==='finished'?'View results':event.paused?'Return to paused match':'Open official match'):'Start tournament'}
             </Btn>
             <Btn disabled={busy||!available} onClick={()=>create(item,true)}>Play separate match</Btn>
-          </div><small>Separate games use the class bank and keep their own scores.</small>
+          </div>
         </article>
       })}
     </div>
+    <details className="cc-card cc-quest-draw" open={!available || undefined}>
+      <summary>Opening draw</summary>
+      <p>The same house pairings apply to each class. Match winners advance automatically.</p>
+      {available ? <QuestBracket pairs={pairings}/> : <p role="status">The draw needs four active boys’ houses and four active girls’ houses.</p>}
+    </details>
   </>
 }
 
@@ -275,8 +282,8 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,launchProjec
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
         <Btn onClick={()=>run(()=>navigator.clipboard.writeText(joinLink(game.pin)))}>Copy invite link</Btn>
       </div>}
-      <details><summary>{game.kind==='quest'?'Team links and optional audio':'Session links'}</summary><div className="cc-actions">
-      {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} laptop link</Btn>)}
+      <details><summary>{game.kind==='quest'?'House links and audio':'Session links'}</summary><div className="cc-actions">
+      {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} team link</Btn>)}
       {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
       </div></details>
@@ -399,12 +406,19 @@ export default function CompetitionCentre({user}){
     async function poll(){
       let delay=1500
       try{const result=await getOfficial(eventPath(id),{signal:controller.signal});if(result.question_scoring)delay=650;if(!stopped)setGame(g=>!g||result.version>=g.version?{...result,receivedAt:Date.now()}:g)}
-      catch(e){if(!stopped)setError(e.message)}
+      catch(e){
+        if(stopped)return
+        setError(e.message)
+        if(e.status===404 && tab==='quest'){
+          setGame(null)
+          return
+        }
+      }
       if(!stopped)timer=setTimeout(poll,delay)
     }
     poll()
     return()=>{stopped=true;clearTimeout(timer);controller.abort()}
-  },[id])
+  },[id,tab])
   const [projectorOnline,setProjectorOnline] = useState(false)
   useEffect(()=>{
     if (!id || !('BroadcastChannel' in window)) return
@@ -500,9 +514,9 @@ export default function CompetitionCentre({user}){
     </section>:<>
       <div className="cc-workspace-head">
         <div>
-          <h2>{names[tab]}</h2>
+          <h2>{tab==='quest' && game?.class_label ? game.class_label : names[tab]}</h2>
           <p>{game?.open_play?(tab==='quest'?'Separate match · Class question bank.':'Sample recitation · Separate results.'):
-            ({quest:'70% general knowledge · 30% camp materials.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
+            ({quest:id?'DIC Quest tournament':'Choose a class to run its tournament or play a separate match.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
         </div>
         <div className="cc-actions">
           {host&&!id&&!creating&&tab==='quran'&&judge&&
@@ -516,7 +530,10 @@ export default function CompetitionCentre({user}){
           {id&&game&&host&&game.kind!=='live'&&!['draft','finished'].includes(game.phase)&&
             <Btn disabled={busy} onClick={async()=>{
               const label = game.open_play ? 'this game' : game.kind==='quest' ? 'the official tournament' : 'the official competition'
-              if (window.confirm('End '+label+' without announcing a winner? Progress will be kept for review.') && await action('end_early')) {
+              const message = game.kind === 'quest'
+                ? 'End ' + label + '? This clears its progress and closes the team and projector links.'
+                : 'End ' + label + ' without announcing a winner? Progress will be kept for review.'
+              if (window.confirm(message) && await action('end_early')) {
                 change(tab)
                 await load()
               }
@@ -534,7 +551,7 @@ export default function CompetitionCentre({user}){
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
-        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?<p>Loading competition…</p>:host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
+        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} launchProjector={launchProjector} projectorOnline={projectorOnline} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}
   </div>
 }
