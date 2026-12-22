@@ -46,7 +46,8 @@ players. Use a new ranked session when it should count toward camper points.
 Click **Open lobby**, launch the projector and let participants use the PIN
 and QR code. Classroom players join through **Camper Portal → My Day**.
 Check the names and count, then click **Start game**. One tap sends an answer.
-Classic reveals answers when time expires or all lobby players have answered.
+Classic keeps individual correctness and scores private until the host reveals
+the result after the countdown expires or all lobby players have answered.
 Show the leaderboard before advancing. Sprint runs on one schedule with no
 per-question reveal. The default is 120 seconds of play. Speed points use the
 same server formula as Classic.
@@ -73,8 +74,14 @@ questions. The 30-second direct question is worth 10 points and the
 Launch the projector. Have the active house call a number and select it on the
 host board, or share its optional contestant link. When a contestant picks on
 their device, use **Show question and start timer**. The house can answer on
-its own device or say the answer and have the host tap it. Scoring, steals and
-turn changes are automatic. At the end of the board, show the match result or
+its own device or say the answer and have the host tap it. A selection pauses
+the clock and highlights the option in champagne without evaluating it. Ask
+the house whether the answer is final, then select **Confirm & Reveal Answer**.
+Use **Allow Answer Change** to reopen the selection with its remaining time.
+An incorrect direct answer transfers the opportunity to the opposing house;
+the correct option stays hidden until that attempt is resolved. Scores change
+only on confirmation (or an unanswered timeout), and the host advances with
+**Next Question**. At the end of the board, show the match result or
 open a tie-breaker. Use **Start next match** when both houses are ready.
 **End match** closes a separate match. **End tournament** ends the official
 class tournament early without naming a winner. Recorded progress remains
@@ -146,7 +153,7 @@ New guided live Hifz events use three or four individually assigned judges, incl
 
 ### Camp-day registration, named judges and reading position
 
-For live Hifz, the host may open **Camper sign-up** before assigning judges. Campers use the Camper Portal to choose their registered ajzā’; category totals are visible to the host. Registration may be closed and reopened before the first recitation. Starting the official recitation requires three or four eligible assigned judges and a valid passage allocation; starting closes sign-up. Existing registration, allocation, and scoring records are retained.
+For live Hifz, the host may open **Camper sign-up** before assigning judges. Campers use the Camper Portal to choose their registered ajzā’; category totals are visible to the host. In **Registered contestants**, search by name or participant number, filter by category, house or Camp Class, and export each category as CSV. Register eligible paid campers or correct their memorised Juz’ before the first recitation using **Register or edit a camper**; corrections keep their existing identity and are audited. Registration may be closed and reopened before the first recitation. Starting the official recitation requires three or four eligible assigned judges and a valid passage allocation; starting closes sign-up. Existing registration, allocation, and scoring records are retained.
 
 The host may use existing authorised staff judges or configure named judging slots (no staff account or password needed). Save and generate individual invitations in Manage judges, then copy each complete invitation privately to the intended judge. It expires after 24 hours; revoke or replace it if necessary. A named slot is not an Operations account. The recent-connection indicator is advisory; judge submissions are authoritative. Do not distribute the general Judges’ Desk address instead of an individual invitation.
 

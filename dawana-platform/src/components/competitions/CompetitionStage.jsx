@@ -30,12 +30,12 @@ export function Clock({ game }) {
     const timer = setInterval(() => setTime(Date.now()), 100)
     return () => clearInterval(timer)
   }, [])
-  if (game.deadline == null && !game.paused) return null
-  const left = game.paused ? game.remaining : game.deadline - (game.server_time + Math.max(0, time - (game.receivedAt || time))/1000)
+  if (game.deadline == null && !game.paused && game.pending_remaining == null) return null
+  const left = game.pending_remaining ?? (game.paused ? game.remaining : game.deadline - (game.server_time + Math.max(0, time - (game.receivedAt || time))/1000))
   if (left == null) return null
   const seconds = Math.max(0, Math.ceil(left))
   return <div className={'cc-clock '+(seconds <= 5 ? 'cc-urgent' : '')} aria-label={seconds+' seconds remaining'}>
-    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused ? 'PAUSED' : 'SECONDS'}</small>
+    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused || game.pending_remaining != null ? 'PAUSED' : 'SECONDS'}</small>
   </div>
 }
 
@@ -51,9 +51,11 @@ export function Options({ game, select, disabled, selected }) {
   return <div className="cc-options">
     {game.question?.options.map((option,i) => {
       const revealed = game.phase === 'reveal'
-      const wrong = revealed && selected === i && game.question.correct !== i
+      const pending = ['answer','steal_answer'].includes(game.phase)
+      const confirmedWrong = game.kind==='quest' && game.attempts?.some(attempt=>attempt.option===i && !attempt.correct)
+      const wrong = (confirmedWrong && !(pending && selected===i)) || (revealed && selected === i && game.question.correct !== i)
       return <button key={i} type="button" disabled={disabled || !select} onClick={() => select?.(i)}
-        className={'cc-option '+(revealed && game.question.correct === i ? 'cc-correct' : '')+(selected===i ? ' cc-selected' : '')+(wrong ? ' cc-incorrect' : '')}>
+        className={'cc-option '+(revealed && game.question.correct === i ? 'cc-correct' : '')+(selected===i && !wrong && !revealed ? ' cc-selected' : '')+(wrong ? ' cc-incorrect' : '')}>
         <span>{'ABCD'[i]}</span><strong>{option}</strong>{wrong && <b aria-label="Incorrect">×</b>}{revealed && game.question.correct === i && <b aria-label="Correct">✓</b>}
       </button>
     })}
@@ -70,7 +72,7 @@ function Results({ rows, quran=false }) {
 export default function CompetitionStage({ game, role, onAction, connected=true, submitting=false }) {
   const [selected, setSelected] = useState(null)
   const stageRef = useRef(null)
-  const key = game ? [game.id, game.match, game.index, game.selected, game.active].join(':') : ''
+  const key = game ? [game.id, game.match, game.index, game.selected, game.active, game.answer_generation].join(':') : ''
   useEffect(() => setSelected(null), [key])
   if (!game) return <div className="cc-stage cc-loading"><img src="/dawana-official-logo.png" alt="Dawana"/><h1>Connecting to DIC…</h1></div>
   const seat = role === 'seat'
@@ -81,10 +83,10 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   const canSelect = connected && !submitting && (host || seat && game.active===game.seat) && game.phase === 'board' && !game.paused
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
-  const status = game.ended_early ? 'SESSION ENDED' : game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'STEAL LOCKED',answer:'ANSWER LOCKED',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
+  const status = game.ended_early ? 'SESSION ENDED' : game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'AWAITING CONFIRMATION',answer:'AWAITING CONFIRMATION',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
   const selectAnswer = option => {
     setSelected(option)
-    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index})
+    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index,answer_generation:game.answer_generation})
   }
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
@@ -116,7 +118,8 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
-        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.selected_answer ?? selected}/>
+        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : null) : game.selected_answer ?? selected}/>
+        {game.kind==='quest' && ['answer','steal_answer'].includes(game.phase) && <p className="cc-lock" role="status">Awaiting confirmation</p>}
         {game.kind==='live' && !player && game.phase==='question' && <p>{game.answered} / {game.players} answered</p>}
         {(player || seat) && <div className="cc-feedback" aria-live="polite">
           {submitting ? 'Saving answer…' : game.submitted && game.phase!=='reveal' ? '✓ Answer saved' : ''}
@@ -126,9 +129,10 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
         {game.phase==='reveal' && <p className="cc-lock">{game.kind==='quest' && question.correct!=null ? 'Correct answer: '+'ABCD'[question.correct] : 'Answer revealed'}</p>}
       </div>}
       {host&&!game.paused&&<div className="cc-stage-host-action">
-        {game.phase==='reveal'&&(!game.instant||game.used.length===game.tiles)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
+        {game.phase==='reveal'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
         {game.phase==='between'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'start_match'})}>Start next match</button>}
-        {['answer','steal_answer'].includes(game.phase)&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>Score submitted answer</button>}
+        {['answer','steal_answer'].includes(game.phase)&&<><button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>Confirm &amp; Reveal Answer</button><button type="button" className="cc-button" disabled={submitting} onClick={()=>onAction({action:'reopen_answer'})}>Allow Answer Change</button></>}
+        {['question','steal'].includes(game.phase)&&game.deadline!=null&&game.server_time>=game.deadline&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>{game.phase==='question'?'Transfer to Opposing House':'Reveal Answer'}</button>}
       </div>}
       {game.kind==='live' && game.podium && <div className="cc-hero">
         <h1>{game.podium.length ? 'The podium' : 'Time is up'}</h1>

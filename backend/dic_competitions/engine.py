@@ -117,6 +117,8 @@ def quest_submit(state, option, seat, now):
     require(not state['paused'] and state['phase'] in ('question', 'steal') and active_seat(state) == seat, 'No answer opportunity for this seat.')
     require(now <= state['deadline'], 'Time has expired.')
     state['answer'] = option
+    state['pending_remaining'] = max(0, state['deadline'] - now)
+    state['deadline'] = None
     state['phase'] = 'answer' if state['phase'] == 'question' else 'steal_answer'
 
 
@@ -139,12 +141,20 @@ def quest_action(state, action, data, now):
         require(phase == 'selection', 'Select a number first.')
         state['used'].append(state['selected'])
         state['question'] = state['board'][state['selected']]
-        state.update(phase='question', answer=None, attempt=[])
+        state.update(phase='question', answer=None, attempt=[], answer_generation=0)
+        state.pop('pending_remaining', None)
         start_clock(state, state['direct_seconds'], now)
     elif action == 'submit':
         quest_submit(state, data.get('option'), active_seat(state), now)
-        if state.get('instant'):
-            quest_action(state, 'resolve', {}, now)
+    elif action == 'reopen_answer':
+        require(phase in ('answer', 'steal_answer'), 'No pending answer to change.')
+        remaining = state.pop('pending_remaining', None)
+        # Older pending states retained their running deadline.
+        if remaining is None:
+            remaining = max(0, (state.get('deadline') or now) - now)
+        state.update(phase='question' if phase == 'answer' else 'steal', answer=None,
+                     answer_generation=state.get('answer_generation', 0) + 1)
+        start_clock(state, remaining, now)
     elif action == 'resolve':
         require(phase in ('question', 'steal', 'answer', 'steal_answer'), 'No open answer opportunity.')
         submitted = phase in ('answer', 'steal_answer')
@@ -152,6 +162,7 @@ def quest_action(state, action, data, now):
         seat = active_seat(state)
         correct = submitted and state['answer'] == state['question']['correct']
         steal = phase in ('steal', 'steal_answer')
+        state.pop('pending_remaining', None)
         state['attempt'].append(dict(seat=seat, option=state['answer'] if submitted else None, correct=correct))
         if correct:
             state['scores'][seat] += state['steal'] if steal else state['direct']
@@ -160,7 +171,7 @@ def quest_action(state, action, data, now):
             start_clock(state, state['steal_seconds'], now)
         else:
             state['history'].append(dict(question=state['question']['id'], attempts=deepcopy(state['attempt']), scores=list(state['scores'])))
-            state.update(phase='reveal', deadline=None, reveal_until=now + 4 if state.get('instant') else None)
+            state.update(phase='reveal', deadline=None, reveal_until=None)
     elif action == 'next':
         require(phase == 'reveal', 'Resolve all answer opportunities first.')
         state.update(question=None, answer=None, selected=None, deadline=None)
@@ -241,7 +252,9 @@ def live_action(state, action, now):
             state.update(phase='question', question=state['bank'][state['index']], answers={})
             start_clock(state, state['seconds'], now)
     elif action == 'resolve':
-        require(state['phase'] == 'question' and now >= state['deadline'], 'Wait for the timer to end.')
+        require(state['phase'] == 'question' and (now >= state['deadline'] or
+                state.get('format') == 'classic' and state['players'] and len(state['answers']) == len(state['players'])),
+                'Wait until everyone answers or the timer ends.')
         for player, answer in state['answers'].items():
             state['players'][player]['score'] += answer['points']
         state['history'].append(dict(question=state['question']['id'], answers=deepcopy(state['answers'])))
@@ -290,7 +303,14 @@ def projection(state, kind, role, now, access=None):
         result.update(preliminaries=state.get('preliminaries', False), teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
                       active=active_seat(state), tiles=len(state['board']), used=state['used'], selected=state['selected'],
                       tie_breaker=len(state['board']) > state['round_size'] and len(state['used']) >= state['round_size'],
-                      matches=state['matches'], winner=state.get('winner'), submitted=state['phase'] in ('answer', 'steal_answer'))
+                      matches=state['matches'], winner=state.get('winner'), submitted=state['phase'] in ('answer', 'steal_answer'),
+                      answer_generation=state.get('answer_generation', 0))
+        if result['submitted']:
+            result['pending_remaining'] = state.get('pending_remaining', max(0, (state.get('deadline') or now) - now))
+            result['deadline'] = None
+            result['pending_answer'] = state['answer']
+            if role != 'seat':
+                result['selected_answer'] = state['answer']
         if role != 'host':
             def safe(team):
                 return {k: team[k] for k in ('id', 'name', 'colour')}
@@ -318,8 +338,8 @@ def projection(state, kind, role, now, access=None):
             result['question'] = dict(prompt=question['prompt'], options=question['options'])
             if role == 'host' or state['phase'] == 'reveal':
                 result['question']['correct'] = question['correct']
-            if state['phase'] == 'reveal':
-                result['attempts'] = state['attempt']
+            if state['phase'] in ('steal', 'steal_answer', 'reveal'):
+                result['attempts'] = state.get('attempt', [])
     elif kind == 'live':
         result.update(index=state['index'], count=len(state['bank']), players=len(state['players']),
                       answered=len(state['answers']))
@@ -388,14 +408,10 @@ def advance_arena(state, kind, now):
     if state.get('paused'):
         return False
     if kind == 'quest' and state.get('instant'):
-        if (state['phase'] == 'reveal' and len(state['used']) < len(state['board'])
-                and now >= state.get('reveal_until', float('inf'))):
-            quest_action(state, 'next', {}, now)
-            return True
         if state['phase'] in ('question', 'steal') and now >= state['deadline']:
             quest_action(state, 'resolve', {}, now)
             return True
-    if kind != 'live' or not state.get('format') or state['phase'] != 'question':
+    if kind != 'live' or state.get('format') != 'sprint' or state['phase'] != 'question':
         return False
     changed = False
     while state['phase'] == 'question':
@@ -439,7 +455,7 @@ def live_command(state, action, now):
             state['phase'] = 'reveal'
         start_arena_question(state, now)
     else:
-        require(action == 'end' or (state['format'] == 'classic' and action in ('pause', 'resume')),
+        require(action == 'end' or (state['format'] == 'classic' and action in ('pause', 'resume', 'resolve')),
                 'This action is unavailable for this game.')
         live_action(state, action, now)
         if action == 'end':

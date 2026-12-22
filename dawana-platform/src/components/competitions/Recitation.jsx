@@ -55,13 +55,111 @@ function TrackingControls({game,action,busy,selectedWord}){
   </div>
 }
 
-export function RecitationDesk({game:g,host,action,busy}){
+const CATEGORY_LABELS = ['One Juz’ — جزء واحد', 'Two Juz’ — جزآن', 'Three Juz’ — ثلاثة أجزاء']
+
+function categoryExport(category, rows){
+  // Prefix spreadsheet formula characters, including after leading whitespace.
+  const cell = value => {
+    const str = String(value ?? '')
+    return '"' + (/^[\s]*[=+@-]/.test(str) || /^[\t\r\n]/.test(str) ? "'"+str : str).replaceAll('"','""') + '"'
+  }
+  const lines = [['Participant number','Full name','House','Camp Class','Category','Status'], ...rows.map(e=>[
+    e.participant_number,e.name,e.house_name,e.class_name,category,e.status,
+  ])].map(row=>row.map(cell).join(',')).join('\r\n')
+  const url=URL.createObjectURL(new Blob(['\uFEFF',lines],{type:'text/csv;charset=utf-8'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='hifz-category-'+category.replace(/[^a-z0-9]+/gi,'-')+'.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+export function ContestantManagement({game:g,roster,action,busy}){
+  const [search,setSearch]=useState('')
+  const [house,setHouse]=useState('')
+  const [campClass,setCampClass]=useState('')
+  const [category,setCategory]=useState('')
+  const [editing,setEditing]=useState(false)
+  const [camper,setCamper]=useState('')
+  const [parts,setParts]=useState(['','',''])
+  const [eligibleSearch,setEligibleSearch]=useState('')
+  const categories=g.categories??[]
+  const campers=roster?.campers??[]
+  const entries=(g.entries??[]).map(entry=>{
+    const info=campers.find(c=>c.id===entry.id)??{}
+    const completed=g.judges>0&&(g.scored?.[entry.id]??0)>=g.judges
+    const status=completed?'Completed':g.absent?.includes(entry.id)?'Absent':g.current_id===entry.id?'Currently competing':g.phase==='ready'?'Registered':'Awaiting turn'
+    return {...info,...entry,status}
+  })
+  const matchesText=(entry,value)=>[entry.name,entry.participant_number].some(field=>String(field??'').toLocaleLowerCase().includes(value.trim().toLocaleLowerCase()))
+  const allGroups=[...categories,'Unassigned']
+  const groups=allGroups.map((key,index)=>({key,label:CATEGORY_LABELS[index]&&index<categories.length?CATEGORY_LABELS[index]:key,
+    rows:entries.filter(entry=>key==='Unassigned'?!categories.includes(entry.category):entry.category===key)}))
+  const filtered=rows=>rows.filter(entry=>matchesText(entry,search)&&(!house||String(entry.house)===house)&&(!campClass||String(entry.academic_class)===campClass))
+  const ready=g.phase==='ready'&&!g.paused
+  const active=entries.some(entry=>entry.status==='Currently competing')
+  const selectCamper=id=>{
+    const existing=entries.find(entry=>entry.id===id)
+    setCamper(id);setParts([0,1,2].map(n=>String(existing?.parts?.[n]??'')));setEditing(true)
+  }
+  const eligible=campers.filter(c=>c.id===camper||matchesText(c,eligibleSearch))
+  const houseOptions=[...new Map(campers.filter(c=>c.house!=null).map(c=>[c.house,c.house_name])).entries()]
+  return <section className="qr-roster" aria-label="Contestant management">
+    <h2>Registered contestants</h2>
+    <div className="qr-roster-totals"><div><strong>{entries.length}</strong><small>Total registered</small></div>
+      {groups.filter(group=>group.key!=='Unassigned'||group.rows.length).map(group=><div key={group.key}><strong>{group.rows.length}</strong><small>{group.label}</small></div>)}
+    </div>
+    {ready&&g.question_scoring&&<details open={editing} onToggle={event=>setEditing(event.currentTarget.open)}>
+      <summary>Register or edit a camper</summary>
+      <form className="qr-roster-form" onSubmit={async event=>{
+        event.preventDefault()
+        if(await action('save_contestant',{entry:camper,parts:parts.filter(Boolean).map(Number)})){
+          setCamper('');setParts(['','','']);setEditing(false);setEligibleSearch('')
+        }
+      }}>
+        <label className="cc-field">Find eligible camper<input value={eligibleSearch} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
+        <label className="cc-field">Paid camper<select required value={camper} onChange={event=>selectCamper(event.target.value)}><option value="">Choose camper</option>
+          {eligible.map(c=><option key={c.id} value={c.id}>{c.name}{c.participant_number?' · '+c.participant_number:''}</option>)}</select></label>
+        <div className="cc-fields">{parts.map((part,index)=><label className="cc-field" key={index}>Juz {index+1}{index?' (optional)':''}
+          <select required={index===0} value={part} onChange={event=>setParts(previous=>previous.map((value,n)=>n===index?event.target.value:value))}><option value="">Choose Juz</option>
+          {Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}</select>
+        </label>)}</div>
+        <button className="cc-primary" disabled={busy||!camper||!parts[0]}>{entries.some(e=>e.id===camper)?'Save category correction':'Register contestant'}</button>
+      </form>
+    </details>}
+    <div className="cc-fields qr-roster-filters">
+      <label className="cc-field">Search contestants<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Name or participant number"/></label>
+      <label className="cc-field">Category<select value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{groups.map(group=><option key={group.key} value={group.key}>{group.label}</option>)}</select></label>
+      <label className="cc-field">House<select value={house} onChange={event=>setHouse(event.target.value)}><option value="">All houses</option>{houseOptions.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+      <label className="cc-field">Camp Class<select value={campClass} onChange={event=>setCampClass(event.target.value)}><option value="">All classes</option>{(roster?.classes??[]).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    </div>
+    {groups.filter(group=>!category||category===group.key).map(group=><details open key={group.key}>
+      <summary>{group.label} · {group.rows.length}</summary>
+      {group.rows.length>0&&<button type="button" className="cc-button" onClick={()=>categoryExport(group.key,group.rows)}>Export category CSV</button>}
+      {!filtered(group.rows).length&&<p>No matching contestants.</p>}
+      {filtered(group.rows).map(entry=><div key={entry.id} className="qr-row">
+        <div className="qr-roster-identity"><strong>{entry.name}</strong><small>{entry.participant_number||'Participant number not issued'} · {entry.house_name||'House not assigned'} · {entry.class_name||'Class not assigned'}</small>
+        <small>{entry.status}{entry.parts?.length?' · Juz '+entry.parts.join(', '):''}</small></div>
+        <div className="cc-actions">
+          {ready&&g.question_scoring&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
+          {entry.status==='Absent'?<button className="cc-button" disabled={busy||g.paused||g.phase==='finished'} onClick={()=>action('restore',{entry:entry.id})}>Restore</button>:
+            ['Registered','Awaiting turn'].includes(entry.status)&&group.key!=='Unassigned'&&<button className="cc-primary" disabled={busy||active||g.paused||g.phase==='finished'||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
+              if(!g.registration||window.confirm('Close camper sign-up and start '+entry.name+'’s recitation?'))action('call',{entry:entry.id})
+            }}>Start recitation</button>}
+        </div>
+      </div>)}
+    </details>)}
+  </section>
+}
+
+export function RecitationDesk({game:g,host,action,busy,roster}){
   const [practiceParts,setPracticeParts] = useState([30])
   const [selectedWord,setSelectedWord] = useState(null)
-  if(!g.guided||g.paused||g.phase==='finished')return null
+  if(!g.guided)return null
+  if(g.paused||g.phase==='finished')return host&&!g.rehearsal?<section className="cc-card qr-desk"><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></section>:null
   const id=g.current_id
   const scored=g.scored?.[id]||0
-  const finished=scored===g.judges
+  const finished=g.judges>0&&scored===g.judges
   const send=(name,data={})=>action(name,{entry:id,...data})
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)&&!g.question_scoring
   const legacyMarking=!g.question_scoring&&!host&&g.can_judge&&g.passage&&!g.my_marks?.[id]
@@ -82,15 +180,9 @@ export function RecitationDesk({game:g,host,action,busy}){
     {host&&!g.rehearsal&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
     {host&&!g.rehearsal&&g.phase==='ready'&&g.question_scoring&&![3,4].includes(g.judges)&&<p role="status">Assign three or four judges before starting recitation.</p>}
-    {host&&(!id||finished)&&g.categories.map(category=>{
-      const entries=g.entries.filter(e=>e.category===category)
-      if(!entries.length&&(!host||g.phase!=='ready'||g.rehearsal))return null
-      return <details open key={category}><summary>{category} · {entries.length}</summary>
-        {entries.map(e=><div key={e.id} className="qr-row"><span>{e.name} · Juz {e.parts.join(', ')}</span>
-          {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
-            if(!g.registration||window.confirm('Close camper sign-up and start '+e.name+'’s recitation?'))action('call',{entry:e.id})
-          }}>Start recitation</button>}{}</div>)}</details>
-    })}
+    {host&&!g.rehearsal&&(id&&!finished?<details><summary>Contestant queue</summary><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></details>:<ContestantManagement game={g} roster={roster} action={action} busy={busy}/>)}
+    {host&&g.rehearsal&&(!id||finished)&&g.entries.map(e=><div className="qr-row" key={e.id}><span>{e.name} · Juz {e.parts.join(', ')}</span>
+      {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.judges>0&&g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>action('call',{entry:e.id})}>Start recitation</button>}</div>)}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {host&&g.question_scoring&&<>
         {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :

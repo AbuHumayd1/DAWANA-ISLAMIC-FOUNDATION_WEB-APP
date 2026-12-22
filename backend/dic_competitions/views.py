@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 from dic.participant_api import PortalView
 from dic.feedback_services import portal_item
 from dic.allocation import paid_participants
-from dic.models import AcademicAssignment, AcademicClass, CampEdition, House, HouseAllocation
+from dic.models import AcademicAssignment, AcademicClass, CampEdition, CampEnrollment, House, HouseAllocation
 from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition_from_request
 from .camper_points import freeze_kahoot_points
 from . import engine, recitation
@@ -295,12 +295,9 @@ def persist(event, action, actor=None, details=None):
 
 def refresh_deadline(event):
     state = event.state
-    timed = ((event.kind == 'live' and state.get('format') and state['phase'] == 'question')
+    timed = ((event.kind == 'live' and state.get('format') == 'sprint' and state['phase'] == 'question')
              or (event.kind == 'quest' and state.get('instant') and state['phase'] in ('question', 'steal')))
     deadline = state.get('deadline') if timed else None
-    if (event.kind == 'quest' and state.get('instant') and state['phase'] == 'reveal'
-            and len(state['used']) < len(state['board'])):
-        deadline = state.get('reveal_until')
     if deadline is None or state.get('paused') or timezone.now().timestamp() < deadline:
         return event
     with transaction.atomic():
@@ -461,8 +458,13 @@ class RosterView(CompetitionOfficial):
         paid = list(paid_participants(e).values('pk', 'full_name'))
         allocations = dict(HouseAllocation.objects.filter(edition=e, status='allocated').values_list('participant_id', 'house_id'))
         assigned = dict(AcademicAssignment.objects.filter(edition=e, academic_class__active=True).values_list('participant_id', 'academic_class_id'))
+        numbers = dict(CampEnrollment.objects.filter(edition=e).values_list('participant_id', 'participant_number'))
+        house_names = dict(House.objects.filter(edition=e).values_list('pk', 'name'))
+        class_names = {c['id']: c['name'] for c in classes}
         campers = [dict(id=str(p['pk']), name=p['full_name'], academic_class=assigned.get(p['pk']),
-                        house=allocations.get(p['pk'])) for p in paid]
+                        house=allocations.get(p['pk']), participant_number=numbers.get(p['pk']),
+                        house_name=house_names.get(allocations.get(p['pk'])),
+                        class_name=class_names.get(assigned.get(p['pk']))) for p in paid]
         judges = [dict(id=u.pk, name=u.get_full_name() or u.get_username()) for u in get_user_model().objects.filter(is_active=True, is_staff=True) if perm(u, 'judge_event')]
         quests = {}
         for event in Event.objects.filter(edition=e, kind='quest').filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
@@ -1392,8 +1394,10 @@ class PlayView(PublicCompetition):
                     transition(engine.quest_action, s, 'select', d, now)
             elif a == 'answer':
                 valid(d.get('tile') == s['selected'] and d.get('match') == s['match'], 'That question is no longer active.')
+                valid(d.get('answer_generation', 0) == s.get('answer_generation', 0),
+                      'The host reopened the answer. Select again.')
                 if s.get('instant'):
-                    saved = next((attempt for attempt in s['attempt'] if attempt['seat'] == access.seat), None)
+                    saved = next((attempt for attempt in s.get('attempt', []) if attempt['seat'] == access.seat), None)
                     if saved and saved['option'] == d.get('option'):
                         return Response(valid_event_state(event, 'seat', access))
                 # Response loss can safely be retried for the same locked answer.
