@@ -48,10 +48,12 @@ export function CompetitionPlay({ projector = false }) {
   const pending=useRef(null)
   useEffect(()=>{try{pending.current=JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey])
   const inFlight=useRef(false)
+  const closed=useRef(false)
   useEffect(()=>{
     if(token){store(tokenKey,token); if(window.location.hash)history.replaceState(null,'',window.location.pathname)}
   },[tokenKey,token])
   useEffect(()=>{
+    closed.current=false
     if(!token){setError('Open your contestant, projector or audience join link.');return}
     let stopped=false, timer
     const controller=new AbortController()
@@ -82,30 +84,42 @@ export function CompetitionPlay({ projector = false }) {
           }
           if (!inFlight.current) setError(pending.current ? 'Connection recovered. Retry your answer while time remains.' : '')
         }
-      }catch(e){if(!stopped){setConnected(false);setError(e.message)}}
+      } catch(e) {
+        if(stopped)return
+        setConnected(false)
+        setError(e.message)
+        if(e.status===404){
+          closed.current=true
+          setGame(null)
+          pending.current=null
+          store(pendingKey,'null')
+          return
+        }
+      }
       if(!stopped)timer=setTimeout(poll,interval)
     }
     poll()
     return ()=>{stopped=true;controller.abort();clearTimeout(timer)}
   },[id,token,pendingKey,projector])
   async function action(body){
-    if(inFlight.current || projector)return
+    if(inFlight.current || closed.current || projector)return
     inFlight.current=true
     setBusy(true);setError('')
     pending.current=body
     store(pendingKey,JSON.stringify(body))
     try {
       const next=await publicGame('/play/'+id+'/',token,body)
+      if(closed.current)return
       setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g)
       pending.current=null
       store(pendingKey,'null')
-    }catch(e){setError(e.message+' — check the saved state before retrying.')}
+    }catch(e){if(!closed.current)setError(e.message+' — check the saved state before retrying.')}
     finally{inFlight.current=false;setBusy(false)}
   }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
     {projector&&game?.kind==='quran'&&document.fullscreenEnabled&&<button className="cc-button qr-projector-fullscreen" type="button" onClick={()=>{const change=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();change.catch(failure=>setError(failure.message))}}>Toggle fullscreen</button>}
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
-    <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>
+    {(game || !error) && <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>}
   </div>
 }
