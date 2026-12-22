@@ -48,12 +48,23 @@ def sync_response(request, state):
     server_time = state.get('server_time', timezone.now().timestamp())
     material = {key: value for key, value in state.items() if key not in ('server_time', 'version')}
     revision = hashlib.sha256(JSONRenderer().render(material)).hexdigest()
+    base_revision = None
+    received_base = request.query_params.get('tracking_base', '')
+    if state.get('kind') == 'quran' and state.get('guided') and 'tracking' in state:
+        # Reading position changes frequently during recitation. Digest the
+        # rest of this SAME authorized projection separately, so unchanged
+        # passages and private mark history need not be sent for every word.
+        base = {key: value for key, value in material.items() if key != 'tracking'}
+        base_revision = hashlib.sha256(JSONRenderer().render(base)).hexdigest()
+    clock = {'server_time': server_time, **({'version': state['version']} if 'version' in state else {})}
     if known.isascii() and secrets.compare_digest(known, revision):
-        response = Response({'sync_revision': revision, 'unchanged': True,
-                             'server_time': server_time,
-                             **({'version': state['version']} if 'version' in state else {})})
+        response = Response({'sync_revision': revision, 'unchanged': True, **clock})
+    elif base_revision and received_base.isascii() and secrets.compare_digest(received_base, base_revision):
+        response = Response({'sync_revision': revision, 'tracking_base': base_revision, 'tracking_only': True,
+                             'tracking': state['tracking'], **clock})
     else:
-        response = Response({**state, 'server_time': server_time, 'sync_revision': revision})
+        response = Response({**state, **clock, 'sync_revision': revision,
+                             **({'tracking_base': base_revision} if base_revision else {})})
     response['Cache-Control'] = 'no-store'
     return response
 
@@ -779,8 +790,15 @@ class EventView(CompetitionOfficial):
             lead = assigned_judge(event, request.user) and bool(s.get('judge_ids')) and request.user.pk == s['judge_ids'][0]
             if not (host or lead):
                 raise PermissionDenied('Only the host or lead judge can move the shared reading position.')
-            transition(recitation.apply_tracking, s, d)
-            persist(event, a, request.user, {k: d[k] for k in ('entry', 'slot', 'mode', 'position') if k in d})
+            if transition(recitation.apply_tracking, s, d, request.user.pk):
+                persist(event, a, request.user, {k: d[k] for k in ('entry', 'slot', 'mode', 'position') if k in d})
+            if d.get('mode') == 'auto_move':
+                current = s['rounds'][s['current']][-1]
+                response = Response(dict(id=str(event.pk), entry=s['current'], slot=current['slot'],
+                                         version=event.version, tracking_only=True,
+                                         tracking=recitation.tracking_state(current)))
+                response['Cache-Control'] = 'no-store'
+                return response
             return self.get(request, pk)
         if event.kind == 'quran' and s.get('question_scoring'):
             if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
@@ -793,6 +811,9 @@ class EventView(CompetitionOfficial):
                 if not assigned_judge(event, request.user):
                     raise PermissionDenied('You are not assigned to this competition.')
                 if transition(recitation.apply_live_judge, s, a, d, request.user.pk):
+                    active = s.get('rounds', {}).get(s.get('current'), [])
+                    if active and active[-1]['closed']:
+                        recitation.revoke_automatic_tracking(s)
                     persist(event, a, request.user, {k: d[k] for k in (
                         'entry', 'slot', 'action_id', 'kind', 'cursor', 'occurrence', 'voice') if k in d})
                 return self.get(request, pk)
@@ -804,6 +825,8 @@ class EventView(CompetitionOfficial):
             valid(d.get('version') == event.version, 'The question changed. Check the current passage.')
             transition(recitation.apply, s, a, d)
             current = s['rounds'][s['current']][-1]
+            if current['closed']:
+                recitation.revoke_automatic_tracking(s)
             persist(event, a, request.user, {'entry':s['current'], 'slot':current['slot'],
                                            'cursor':current['cursor'], 'actions':current['actions']})
             return self.get(request, pk)
@@ -1067,6 +1090,8 @@ class EventView(CompetitionOfficial):
                     valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(pk)).exclude(state__phase='finished').exists(),
                           'Finish the Kahoot intermission before resuming.')
                 transition(engine.pause if a == 'pause' else engine.resume, s, now)
+                if a == 'pause' and s.get('guided'):
+                    recitation.revoke_automatic_tracking(s)
             elif a == 'update_setup':
                 valid(not s.get('guided'), 'The portal manages this competition.')
                 valid(s['phase'] == 'ready' and not s['marks'], 'Competition setup is locked once recitation begins.')

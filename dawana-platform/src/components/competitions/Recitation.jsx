@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
+import {AutomaticTracking} from './RecitationTracking'
 
 export function OpenRegistration({roster,create,busy}){
   const [name,setName]=useState('Qur’an Competition')
@@ -30,8 +31,9 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
     return row.map((text,j)=>({text,index:offset+j}))
   })
   const start=0
+  const ayah=position==null?null:p.ayah_starts?.findLast(([offset])=>offset<=position)?.[1]
   return <section className={'qr-passage'+(follow?' qr-operate':'')}>
-    <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{(game.question_total??game.count)?' of '+(game.question_total??game.count):''}{!publicView&&' · '+p.start+' – '+p.end}</small>
+    <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{(game.question_total??game.count)?' of '+(game.question_total??game.count):''}{!publicView&&' · '+p.start+' – '+p.end}{ayah&&' · Āyah '+ayah}</small>
     <div dir="rtl" lang="ar">{words.slice(start).map((row,n)=><div key={start+n}>{row.map(({text,index})=>{
       const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(index===position?'qr-current ':'')+(!publicView&&follow&&index===selectedIndex?'qr-selected':'')
       return follow?<button ref={index===position?activeWord:undefined} type="button" key={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span ref={index===position?activeWord:undefined} key={index} className={cls}>{text} </span>
@@ -40,20 +42,28 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   </section>
 }
 
-function TrackingControls({game,action,busy,selectedWord}){
+function TrackingControls({game,action,busy,selectedWord,connected=true}){
+  const manualStop=useRef(()=>{})
   if(!game.tracking||game.closed)return null
   const {position,paused,revision}=game.tracking
   const last=game.passage.lines.reduce((sum,row)=>sum+row.length,0)-1
-  const send=(mode,next)=>action('track_position',{entry:game.current_id,slot:game.slot,
-    tracking_revision:revision,mode,...(next!=null?{position:next}:{})})
-  return <div className="qr-tracking cc-actions" aria-label="Manual recitation tracking">
-    <small>Reading position · {paused?'Paused':'Manual'}</small>
-    <button className="cc-button" type="button" disabled={busy||paused||position===0} onClick={()=>send('move',position-1)}>Previous word</button>
-    <button className="cc-button" type="button" disabled={busy||paused||position===last} onClick={()=>send('move',position+1)}>Next word</button>
-    {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
-    <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
+  const send=(mode,next)=>{
+    manualStop.current()
+    return action('track_position',{entry:game.current_id,slot:game.slot,
+      tracking_revision:revision,mode,...(next!=null?{position:next}:{})})
+  }
+  return <div className="qr-tracking-panel">
+    <div className="qr-tracking cc-actions" aria-label="Manual recitation tracking">
+      <small>Reading position · {paused?'Paused':game.tracking.mode==='automatic'?'Automatic':'Manual'}</small>
+      <button className="cc-button" type="button" disabled={busy||paused||position===0} onClick={()=>send('move',position-1)}>Previous word</button>
+      <button className="cc-button" type="button" disabled={busy||paused||position===last} onClick={()=>send('move',position+1)}>Next word</button>
+      {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
+      <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
+    </div>
+    {game.question_scoring&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop}/>}
   </div>
 }
+
 
 const CATEGORY_LABELS = ['One Juz’ — جزء واحد', 'Two Juz’ — جزآن', 'Three Juz’ — ثلاثة أجزاء']
 
@@ -152,7 +162,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
   </section>
 }
 
-export function RecitationDesk({game:g,host,action,busy,roster}){
+export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   const [practiceParts,setPracticeParts] = useState([30])
   const [selectedWord,setSelectedWord] = useState(null)
   if(!g.guided)return null
@@ -187,14 +197,14 @@ export function RecitationDesk({game:g,host,action,busy,roster}){
       {host&&g.question_scoring&&<>
         {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :
           <p>{g.passage&&!g.closed ? 'Recitation in progress' : 'Waiting for the contestant to select a question.'}</p>}
-        {g.passage&&<><TrackingControls game={g} action={action} busy={busy}/><Passage game={g}
+        {g.passage&&<><TrackingControls game={g} action={action} busy={busy} connected={connected}/><Passage game={g}
           follow={!g.closed&&!g.tracking?.paused&&g.tracking&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}
           selectedIndex={null}/></>}
         {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} judges submitted</p>}
       </>}
-      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy}/>}
+      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected}/>}
       {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
-        <TrackingControls game={g} action={action} busy={busy}/>
+        <TrackingControls game={g} action={action} busy={busy} connected={connected}/>
         <Passage game={g} selectedIndex={null} follow={g.tracking&&!g.tracking.paused&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}/>
       </>}
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
@@ -215,7 +225,7 @@ export function RecitationDesk({game:g,host,action,busy,roster}){
         </div>
         {!g.closed&&<div className="qr-judging-passage">
           <p>Tap a word once to select it, then choose the correction.</p>
-          {g.is_lead&&<TrackingControls game={g} busy={busy} action={action} selectedWord={selectedWord?.passageKey===passageKey?cursor:null}/>}
+          {g.is_lead&&<TrackingControls game={g} busy={busy} action={action} connected={connected} selectedWord={selectedWord?.passageKey===passageKey?cursor:null}/>}
           <Passage key={passageKey} game={{...g,cursor}} follow={index=>setSelectedWord({passageKey,index})}/>
         </div>}
       </div>}
@@ -253,7 +263,7 @@ function ringBell() {
   tone.onended=()=>audio.close()
   tone.start(); tone.stop(audio.currentTime+.26)
 }
-function QuestionMarking({game,action,busy}) {
+function QuestionMarking({game,action,busy,connected}) {
   const [selection,setSelection] = useState(null)
   const [voice,setVoice] = useState(null)
   const [sounded,setSounded] = useState(false)
@@ -316,6 +326,6 @@ function QuestionMarking({game,action,busy}) {
         </form>}
       </>}
     </div>
-    <div className="qr-judging-passage">{game.is_lead&&<TrackingControls game={game} action={action} busy={busy} selectedWord={word}/>}<Passage game={{...game,cursor}} selectedIndex={word} follow={!game.closed&&!mark.submitted?index=>{setSelection({key,cursor:index});setRepeat(null)}:undefined}/></div>
+    <div className="qr-judging-passage">{game.is_lead&&<TrackingControls game={game} action={action} busy={busy} connected={connected} selectedWord={word}/>}<Passage game={{...game,cursor}} selectedIndex={word} follow={!game.closed&&!mark.submitted?index=>{setSelection({key,cursor:index});setRepeat(null)}:undefined}/></div>
   </div>
 }

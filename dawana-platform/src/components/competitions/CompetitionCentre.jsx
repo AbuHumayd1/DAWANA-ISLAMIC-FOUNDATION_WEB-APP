@@ -526,6 +526,7 @@ export default function CompetitionCentre({user}){
   const [roster,setRoster]=useState(null)
   const [events,setEvents]=useState([])
   const [game,setGame]=useState(null)
+  const [trackingConnected,setTrackingConnected]=useState(false)
   const [links,setLinks]=useState([])
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
@@ -545,7 +546,7 @@ export default function CompetitionCentre({user}){
   }
   useEffect(()=>{load().catch(e=>setError(e.message))},[host,judge,tab])
   useEffect(()=>{
-    setGame(null); setLinks([]);setEditingSetup(false)
+    setGame(null); setLinks([]);setEditingSetup(false);setTrackingConnected(false)
     if(!id)return
     let stopped=false,timer
     const controller=new AbortController()
@@ -558,6 +559,7 @@ export default function CompetitionCentre({user}){
         const result=await fetchState(eventPath(id))
         if(result.question_scoring)delay=650
         delay=competitionPollDelay(delay,result)
+        if(!stopped)setTrackingConnected(true)
         if(!stopped)setGame(g=>{
           if(g && result.version<g.version)return g
           // Keep the locally completed issuance or revocation when an older GET returns.
@@ -568,6 +570,7 @@ export default function CompetitionCentre({user}){
       }
       catch(e){
         if(stopped)return
+        setTrackingConnected(false)
         setError(e.message)
         if(e.status===404 && tab==='quest'){
           setGame(null)
@@ -593,7 +596,17 @@ export default function CompetitionCentre({user}){
     } catch { /* The link remains available until the host leaves this page. */ }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play')setLinks([]);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
+  async function action(action,extra={}){
+    if(action==='track_position'&&extra.mode==='auto_move'){
+      try {
+        const next=await postOfficial(eventPath(id),{action,version:game.version,...extra})
+        if(next.tracking_only===true)setGame(g=>g&&g.id===next.id&&g.current_id===next.entry&&
+          g.slot===next.slot&&g.version<=next.version?{...g,tracking:next.tracking,version:next.version}:g)
+        else return false
+        return true
+      }catch{return false}
+    }
+    return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play')setLinks([]);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
   function issue(role,seat){
     const view=role==='participant'?window.open('', 'dic-hifz-participant-'+id, 'popup,width=580,height=760'):null
     run(async()=>{
@@ -706,7 +719,7 @@ export default function CompetitionCentre({user}){
       {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>openEvent(e.id)}>{e.ended_early?'View closed session':e.phase==='finished'?'View results':e.phase==='lobby'?'Open lobby':e.phase==='ready'?'Open competition':'Resume game'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Create a new game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
       {id&&game?.kind==='live'&&game.phase==='finished'&&game.parent&&<Btn primary onClick={()=>openEvent(game.parent,events.find(e=>e.id===game.parent)?.kind||'quest')}>Return to paused competition</Btn>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
-      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host} roster={roster}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
+      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host} roster={roster} connected={trackingConnected}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
         {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} acceptGame={next=>setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}

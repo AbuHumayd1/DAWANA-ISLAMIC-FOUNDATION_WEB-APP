@@ -4,6 +4,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 from secrets import SystemRandom
+from time import time
 
 from .engine import require, integer
 
@@ -13,6 +14,7 @@ LEAD_ACTIONS = ('follow', 'self_correction', 'judge_correction', 'undo', 'comple
 rng = SystemRandom()
 # quran-meta 7.1.0 and the bundled layout place these on opposite sides of a juz boundary.
 EXCLUDED = {'3:92', '9:93'}
+AUTO_TRACKING_LEASE_SECONDS = 120
 
 
 @lru_cache(maxsize=1)
@@ -137,10 +139,15 @@ def passage(pair):
     first,last = pair
     data = verses()
     rows = {}
-    for _,_,_,lines in data[first:last+1]:
+    ayah_starts = []
+    offset = 0
+    for _,reference,_,lines in data[first:last+1]:
+        ayah_starts.append([offset, reference])
         for index,words in lines:
             rows.setdefault(index, []).extend(words)
-    return dict(start=data[first][1], end=data[last][1], lines=list(rows.values()))
+            offset += len(words)
+    return dict(start=data[first][1], end=data[last][1], lines=list(rows.values()),
+                ayah_starts=ayah_starts)
 
 
 def setup(judges):
@@ -258,13 +265,17 @@ def apply(s, action, d):
 
 
 def tracking_state(r):
-    # Tracking is a separate channel from scoring and never exposes errors.
+    # Never project a microphone session reference or actor. The reading
+    # position is a separate channel from scoring.
     current = r.get('tracking', {})
-    return dict(position=current.get('position', 0), paused=current.get('paused', False),
-                revision=current.get('revision', 0))
+    result = dict(position=current.get('position', 0), paused=current.get('paused', False),
+                  revision=current.get('revision', 0))
+    if current.get('mode') == 'automatic' and current.get('lease_until', 0) > time():
+        result.update(mode='automatic', epoch=current['epoch'])
+    return result
 
 
-def apply_tracking(s, d):
+def apply_tracking(s, d, actor=None):
     pid = s.get('current')
     require(s.get('guided') and s['phase'] == 'reciting' and not s.get('paused') and
             pid and pid == d.get('entry') and s['rounds'][pid], 'No active passage.')
@@ -272,20 +283,70 @@ def apply_tracking(s, d):
     require(type(d.get('slot')) is int and d['slot'] == r['slot'] and not r['closed'],
             'The question changed or closed.')
     current = tracking_state(r)
+    raw = r.get('tracking', {})
     revision = d.get('tracking_revision')
     require(type(revision) is int and revision == current['revision'],
             'The reading position changed. Check the current passage.')
     mode = d.get('mode')
-    require(mode in ('move', 'pause', 'resume'), 'Choose a tracking action.')
-    if mode == 'move':
+    require(mode in ('move', 'pause', 'resume', 'manual', 'start_auto', 'auto_move', 'stop_auto'),
+            'Choose a tracking action.')
+    # Local recognition sends only a bounded word index, never speech or text.
+    if mode in ('start_auto', 'auto_move', 'stop_auto'):
+        require(set(d) <= {'action', 'version', 'phase', 'index', 'generation', 'entry',
+                           'slot', 'tracking_revision', 'mode', 'position', 'session'},
+                'Send a reading position only.')
+        session = d.get('session')
+        require(actor is not None and isinstance(session, str) and len(session) == 36 and
+                session.isascii() and all(c in '0123456789abcdef-' for c in session),
+                'Invalid automatic tracking session.')
         require(not current['paused'], 'Resume tracking first.')
-        lines = passage(s['decks'][pid][r['slot']])['lines']
-        current['position'] = integer(d.get('position'), 0, sum(map(len, lines))-1)
+        if mode == 'start_auto':
+            current.update(mode='automatic', epoch=revision + 1, session=session, actor=str(actor),
+                           lease_until=time()+AUTO_TRACKING_LEASE_SECONDS)
+        else:
+            require(current.get('mode') == 'automatic' and raw.get('session') == session and
+                    raw.get('actor') == str(actor), 'Automatic tracking expired, stopped or was taken over.')
+            if mode == 'stop_auto':
+                current.pop('mode')
+                current.pop('epoch')
+            else:
+                lines = passage(s['decks'][pid][r['slot']])['lines']
+                position = integer(d.get('position'), 0, sum(map(len, lines))-1)
+                require(-8 <= position-current['position'] <= 16,
+                        'Automatic position is too far away. Use manual tracking.')
+                if position == current['position']:
+                    return False
+                current.update(position=position, session=session, actor=str(actor),
+                               lease_until=time()+AUTO_TRACKING_LEASE_SECONDS)
     else:
-        current['paused'] = mode == 'pause'
+        # Any manual move, pause or takeover revokes the automatic writer.
+        current.pop('mode', None)
+        current.pop('epoch', None)
+        if mode == 'move':
+            require(not current['paused'], 'Resume tracking first.')
+            lines = passage(s['decks'][pid][r['slot']])['lines']
+            current['position'] = integer(d.get('position'), 0, sum(map(len, lines))-1)
+        elif mode in ('pause', 'resume'):
+            current['paused'] = mode == 'pause'
     current['revision'] += 1
     r['tracking'] = current
     return True
+
+
+def revoke_automatic_tracking(s):
+    # End/pause revokes any old microphone writer, even if a judge later
+    # reopens the passage by undoing an intervention.
+    pid = s.get('current')
+    rounds = s.get('rounds', {}).get(pid, [])
+    if not rounds:
+        return
+    r = rounds[-1]
+    current = tracking_state(r)
+    if r.get('tracking', {}).get('mode') == 'automatic':
+        current.pop('mode', None)
+        current.pop('epoch', None)
+        current['revision'] += 1
+        r['tracking'] = current
 
 
 def project(s, role):

@@ -39,3 +39,22 @@ test('a stale compact event version cannot advance an in-memory projection', asy
   assert.equal((await poll('/scope/')).version,10)
   assert.deepEqual(paths,['/scope/?sync=full','/scope/?sync=abc','/scope/?sync=full'])
 })
+
+test('tracking-only delta merges only into the same authorized cached projection', async()=>{
+  const paths=[]
+  const replies=[
+    {version:3,sync_revision:'aaa',tracking_base:'host-base',server_time:1,passage:{lines:[['word']]},tracking:{position:0},my_question:{scores:{Voice:10}}},
+    {version:4,sync_revision:'bbb',tracking_base:'host-base',tracking_only:true,server_time:2,tracking:{position:2}},
+    {version:5,sync_revision:'ccc',tracking_base:'wrong-role',tracking_only:true,server_time:3,tracking:{position:4}},
+    {version:6,sync_revision:'ddd',server_time:4,phase:'finished'}
+  ]
+  const poll=createStatePoll(async path=>{paths.push(path);return replies.shift()})
+  await poll('/private/')
+  const moved=await poll('/private/')
+  assert.deepEqual(moved.tracking,{position:2})
+  assert.deepEqual(moved.my_question,{scores:{Voice:10}})
+  assert.ok(moved.passage)
+  await assert.rejects(poll('/private/'))
+  assert.equal((await poll('/private/')).phase,'finished')
+  assert.deepEqual(paths,['/private/?sync=full','/private/?sync=aaa&tracking_base=host-base','/private/?sync=bbb&tracking_base=host-base','/private/?sync=full'])
+})

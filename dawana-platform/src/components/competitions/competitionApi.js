@@ -77,7 +77,9 @@ export function createStatePoll(get) {
   return async function poll(path) {
     const revision = previous?.sync_revision || 'full'
     try {
-      const next = await get(path + (path.includes('?') ? '&' : '?') + 'sync=' + encodeURIComponent(revision))
+      const query = 'sync=' + encodeURIComponent(revision) + (previous?.tracking_base ?
+        '&tracking_base=' + encodeURIComponent(previous.tracking_base) : '')
+      const next = await get(path + (path.includes('?') ? '&' : '?') + query)
       if (next.unchanged === true) {
         if (!previous || next.sync_revision !== previous.sync_revision || !Number.isFinite(next.server_time) ||
             (Number.isFinite(previous.version) && (!Number.isFinite(next.version) || next.version < previous.version))) {
@@ -85,6 +87,14 @@ export function createStatePoll(get) {
         }
         previous = {...previous, server_time: next.server_time,
           ...('version' in next ? {version: next.version} : {})}
+      } else if(next.tracking_only===true){
+        if(!previous?.tracking_base||next.tracking_base!==previous.tracking_base||
+           !next.sync_revision||!next.tracking||!Number.isFinite(next.server_time)||
+           !Number.isFinite(next.version)||next.version<previous.version){
+          throw new Error('Competition tracking changed. Reconnecting.')
+        }
+        previous={...previous,tracking:next.tracking,server_time:next.server_time,
+          version:next.version,sync_revision:next.sync_revision}
       } else previous = next
       return previous
     } catch (failure) {

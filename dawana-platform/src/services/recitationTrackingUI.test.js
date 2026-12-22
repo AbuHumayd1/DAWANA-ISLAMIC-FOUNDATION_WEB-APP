@@ -1,0 +1,39 @@
+import test,{before,after} from 'node:test'
+import assert from 'node:assert/strict'
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {createServer} from 'vite'
+
+let server,ui
+before(async()=>{
+  server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false},appType:'custom'})
+  ui=await server.ssrLoadModule('/src/components/competitions/Recitation.jsx')
+})
+after(async()=>{await server?.close()})
+const game={id:'event',kind:'quran',guided:true,question_scoring:true,phase:'reciting',
+  current_id:'participant',current:{name:'Synthetic contestant'},entries:[],categories:[],scored:{},
+  judges:3,used:[0],slot:0,count:4,closed:false,private_scoring:true,tracking:{position:2,paused:false,revision:0},
+  passage:{start:'1:1',end:'1:1',ayah_starts:[[0,'1:1']],lines:[['بِسۡمِ','ٱللَّهِ','ٱلرَّحۡمَٰنِ','ٱلرَّحِيمِ']]},
+  my_question:{scores:{Memorisation:12.5,Tajweed:7.5,Fluency:2.5},actions:[]}}
+const render=(host,isLead=false,overrides={})=>renderToStaticMarkup(createElement(ui.RecitationDesk,
+  {game:{...game,is_lead:isLead,...overrides},host,busy:false,action(){}}))
+test('host and lead see manual and explicitly off experimental controls; other judges do not',()=>{
+  for(const html of [render(true),render(false,true)]){
+    assert.match(html,/Experimental voice tracking · Off/)
+    assert.match(html,/Check local Arabic support/)
+    assert.match(html,/Previous word/)
+    assert.match(html,/Next word/)
+    assert.match(html,/Pause tracking/)
+    assert.doesNotMatch(html,/Start experimental microphone tracking/)
+    assert.match(html,/Āyah 1:1/)
+  }
+  const privateDesk=render(false,false)
+  assert.doesNotMatch(privateDesk,/Experimental voice tracking|Check local Arabic support|Previous word/)
+  assert.match(privateDesk,/Private assessment/)
+})
+test('projector renders verified current word and ayah, never microphone controls',()=>{
+  const html=renderToStaticMarkup(createElement(ui.Passage,{game,publicView:true}))
+  assert.match(html,/Āyah 1:1/)
+  assert.match(html,/qr-current/)
+  assert.doesNotMatch(html,/Experimental voice tracking|Microphone|Check local Arabic support|judges submitted/)
+})
