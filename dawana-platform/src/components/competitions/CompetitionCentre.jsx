@@ -252,7 +252,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   </Card>
 }
 
-function HostControls({game,action,issue,links,roster,run,onNewLive,createProjectorLink,projectorUrl,busy}){
+function HostControls({game,action,issue,links,roster,run,onNewLive,createProjectorLink,closeProjectorLink,projectorUrl,busy}){
   const [projectorCopied,setProjectorCopied]=useState(false)
   const [audio,setAudio]=useState('')
   const [correction,setCorrection]=useState({seat:0,score:0,reason:''})
@@ -277,8 +277,14 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
             setProjectorCopied(true)
           })}>Copy projector link</Btn>
           <a className="cc-button" href={projectorUrl} target="_blank" rel="noreferrer">Open projector</a>
-        </> : <Btn primary disabled={busy} onClick={createProjectorLink}>Create projector link</Btn>}
+        </> : !game.projector_access_id && !game.ended_early &&
+          <Btn primary disabled={busy} onClick={createProjectorLink}>Create projector link</Btn>}
+        {game.projector_access_id && <Btn disabled={busy} onClick={async()=>{
+          if (await closeProjectorLink()) setProjectorCopied(false)
+        }}>Close projector link</Btn>}
       </div>
+      {game.projector_access_id && !projectorUrl &&
+        <p>A projector link is active. Close it to create a new one.</p>}
       {projectorUrl && <Field label="Share this link with the projector operator">
         <input readOnly value={projectorUrl} onFocus={event=>event.target.select()}/>
       </Field>}
@@ -431,12 +437,12 @@ export default function CompetitionCentre({user}){
     return()=>{stopped=true;clearTimeout(timer);controller.abort()}
   },[id,tab])
   const [projector,setProjector] = useState(null)
-  const projectorUrl = projector?.id === id ? projector?.url : null
+  const projectorUrl = projector?.id === id && projector?.accessId === game?.projector_access_id ? projector?.url : null
   useEffect(()=>{
     if (!id) return
     try {
-      const url = sessionStorage.getItem('dic-host-projector:' + id)
-      if (url) setProjector({id,url})
+      const saved = JSON.parse(sessionStorage.getItem('dic-host-projector:' + id))
+      if (saved?.id === id) setProjector(saved)
     } catch { /* The link remains available until the host leaves this page. */ }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
@@ -459,10 +465,21 @@ export default function CompetitionCentre({user}){
   }
   function createProjectorLink() {
     return run(async()=>{
-      const {token} = await postOfficial(eventPath(id), {action:'issue',role:'display'})
-      const url = gameLink(id,token,true)
-      setProjector({id,url})
-      try { sessionStorage.setItem('dic-host-projector:' + id,url) } catch { /* Keep the link in memory. */ }
+      const {token,projector_access_id:accessId} = await postOfficial(eventPath(id), {action:'issue',role:'display'})
+      const link = {id,accessId,url:gameLink(id,token,true)}
+      setProjector(link)
+      setGame(current=>current?.id===id?{...current,projector_access_id:accessId}:current)
+      try { sessionStorage.setItem('dic-host-projector:' + id,JSON.stringify(link)) } catch { /* Keep the link in memory. */ }
+    })
+  }
+  function closeProjectorLink() {
+    return run(async()=>{
+      const {projector_access_id} = await postOfficial(eventPath(id), {
+        action:'close_projector',access_id:game.projector_access_id,
+      })
+      setProjector(current=>current?.id===id?null:current)
+      setGame(current=>current?.id===id?{...current,projector_access_id}:current)
+      try { sessionStorage.removeItem('dic-host-projector:' + id) } catch { /* The server revoked the link. */ }
     })
   }
   function change(t){setInitialParent('');setCreating(false);setError('');navigate(t?base+'/'+t:base)}
@@ -543,7 +560,7 @@ export default function CompetitionCentre({user}){
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
-        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} projectorUrl={projectorUrl} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
+        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}
   </div>
 }
