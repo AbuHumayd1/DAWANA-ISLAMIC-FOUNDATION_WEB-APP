@@ -257,6 +257,37 @@ def apply(s, action, d):
     r['closed'] = not cost or sum(e['cost']==2 for e in r['actions'])==3
 
 
+def tracking_state(r):
+    # Tracking is a separate channel from scoring and never exposes errors.
+    current = r.get('tracking', {})
+    return dict(position=current.get('position', 0), paused=current.get('paused', False),
+                revision=current.get('revision', 0))
+
+
+def apply_tracking(s, d):
+    pid = s.get('current')
+    require(s.get('guided') and s['phase'] == 'reciting' and not s.get('paused') and
+            pid and pid == d.get('entry') and s['rounds'][pid], 'No active passage.')
+    r = s['rounds'][pid][-1]
+    require(type(d.get('slot')) is int and d['slot'] == r['slot'] and not r['closed'],
+            'The question changed or closed.')
+    current = tracking_state(r)
+    revision = d.get('tracking_revision')
+    require(type(revision) is int and revision == current['revision'],
+            'The reading position changed. Check the current passage.')
+    mode = d.get('mode')
+    require(mode in ('move', 'pause', 'resume'), 'Choose a tracking action.')
+    if mode == 'move':
+        require(not current['paused'], 'Resume tracking first.')
+        lines = passage(s['decks'][pid][r['slot']])['lines']
+        current['position'] = integer(d.get('position'), 0, sum(map(len, lines))-1)
+    else:
+        current['paused'] = mode == 'pause'
+    current['revision'] += 1
+    r['tracking'] = current
+    return True
+
+
 def project(s, role):
     private = role in ('host','judge')
     pid = s['current']
@@ -265,7 +296,7 @@ def project(s, role):
         out['absent'] = s.get('absent', [])
     if private:
         out['registration'] = s['registration']
-        out['lead_id'] = s['judge_ids'][0]
+        out['lead_id'] = next(iter(s['judge_ids']), None)
         out['scored'] = {k:len(v) for k,v in s['marks'].items()}
     if not pid or s['phase']=='finished':
         return out
@@ -277,6 +308,8 @@ def project(s, role):
         out.update(closed=r['closed'],cursor=r['cursor'],slot=r['slot'],
                    passage=passage(s['decks'][pid][r['slot']]),
                    errors=[e['cursor'] for e in r['actions'] if e['cost']])
+        if not r['closed'] and role in ('host', 'judge', 'display'):
+            out['tracking'] = tracking_state(r)
         if private:
             out.update(interventions=sum(e['cost']==2 for e in r['actions']),
                        self_corrections=sum(e['cost']==1 for e in r['actions']),

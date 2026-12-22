@@ -41,7 +41,7 @@ export default function CamperQuran({ participant }) {
             <button key={n} type="button" aria-label={'Juz '+n} aria-pressed={parts.includes(n)}
               disabled={busy||(!parts.includes(n)&&parts.length===3)}
               onClick={()=>setParts(parts.includes(n)?parts.filter(x=>x!==n):[...parts,n].sort((a,b)=>a-b))}>{n}</button>)}</div>
-          {!!parts.length&&<p>{parts.length===1?'4 questions · 10 lines each':'6 questions · 15 lines each'}</p>}
+          {!!parts.length&&<p>{parts.length===1?'One Juz’ · 4 questions · 10 lines each':parts.length===2?'Two Ajzā’ · 6 questions · 15 lines each':'Three Ajzā’ · 6 questions · 15 lines each'}</p>}
           <div className="cp-q-buttons">
             {(!info.parts.length||changed)&&<button disabled={!parts.length||busy} onClick={()=>request(true)}>{info.parts.length?'Save changes':'Register'}</button>}
             {!!info.parts.length&&<button disabled={busy} onClick={()=>{if(window.confirm('Withdraw from the Qur’an competition?'))request(true,true)}}>Withdraw</button>}

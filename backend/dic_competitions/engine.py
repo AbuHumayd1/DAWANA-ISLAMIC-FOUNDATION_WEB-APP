@@ -258,7 +258,7 @@ def quran_results(state):
     rows = []
     for entry in state['entries']:
         marks = state['marks'].get(entry['id'], {})
-        if len(marks) >= state['judges']:
+        if marks and len(marks) >= state['judges']:
             scores = [sum(mark.values()) for mark in marks.values()]
             total = sum(scores)/len(scores)
             if state.get('guided'):

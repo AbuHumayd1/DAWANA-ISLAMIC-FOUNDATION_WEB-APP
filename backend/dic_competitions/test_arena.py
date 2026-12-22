@@ -318,4 +318,5 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.command(rec,'pick',entry='practice',slot=0)
         visible = projector.get(f'/api/v1/dic/competitions/play/{rec.pk}/').json()
         self.assertEqual(visible['question_number'],1)
-        self.assertFalse({'passage','results','marks','entries'} & visible.keys())
+        self.assertEqual(len(visible['passage']['lines']), 10)
+        self.assertFalse({'errors','cursor','results','marks','entries'} & visible.keys())

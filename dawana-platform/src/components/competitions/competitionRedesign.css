@@ -308,3 +308,103 @@
   border-color:var(--dic-gold);
   color:var(--dic-midnight);
 }
+
+/* Competition management uses the same type scale and surfaces as Operations Executive.
+   Audience stages retain their own distance-readable presentation. */
+.cc-centre {
+  --dic-head:var(--font-heading,Manrope,Inter,system-ui,sans-serif);
+  --dic-numbers:var(--font-body,Inter,system-ui,sans-serif);
+  font:400 .875rem/1.5 var(--font-body,Inter,system-ui,sans-serif);
+  padding:clamp(.5rem,1.5vw,1.25rem);
+  gap:.875rem;
+}
+.cc-centre :is(h1,h2,h3) { letter-spacing:-.015em; }
+.cc-centre .cc-centre-title {
+  padding:.75rem 0;
+  margin:0;
+  background:transparent;
+  border-radius:0;
+  border-bottom:1px solid var(--line);
+  color:var(--heading);
+}
+.cc-centre .cc-centre-title h1,.cc-centre .cc-centre-nav h1,.cc-join h1 {
+  font:600 clamp(1.45rem,2.5vw,2.125rem)/1.15 var(--dic-head);
+  letter-spacing:-.02em;
+  margin:0;
+}
+.cc-centre .cc-centre-title p { color:var(--text-muted);font-size:.875rem; }
+.cc-centre .cc-centre-title img { width:40px;height:40px;padding:0;background:transparent;border-radius:0; }
+.cc-centre .cc-workspace-head h2 {font:600 1.375rem/1.2 var(--dic-head);}
+.cc-centre .cc-card { padding:clamp(.8rem,1.5vw,1.15rem);border-radius:10px;box-shadow:none; }
+.cc-centre .cc-card h2 {font:600 1.0625rem/1.25 var(--dic-head);margin:0 0 .75rem;}
+.cc-centre .cc-card h3,.cc-centre .cc-quest-class h3,.cc-centre .cc-quest-draw > summary {
+  font:600 1rem/1.3 var(--dic-head);
+}
+.cc-centre .cc-card p,.cc-centre .cc-card li {font-size:.875rem;line-height:1.5;}
+.cc-centre .cc-card details {margin-top:.65rem;padding-top:.65rem;}
+.cc-centre .cc-card form,.cc-centre .cc-fields,.cc-centre .cc-columns,.cc-centre .cc-control-grid {gap:.65rem;}
+.cc-centre .cc-field > span {font-size:.8125rem;font-weight:600;}
+.cc-centre :is(.cc-button,.cc-primary) {
+  display:inline-flex;align-items:center;justify-content:center;text-align:center;
+  min-height:44px;border-radius:7px;padding:.55rem .8rem;
+  font-family:var(--font-body,Inter,system-ui,sans-serif);font-size:.875rem;font-weight:600;
+  max-width:100%;white-space:normal;overflow-wrap:anywhere;
+}
+.cc-centre a.cc-button {text-decoration:none;}
+.cc-centre .cc-primary {background:var(--brand-solid,#103e30);color:var(--on-brand,#fff);border-color:var(--brand-solid,#103e30);}
+.cc-centre .cc-primary:not(:disabled):hover {background:#1d5d44;color:#fff;}
+.cc-centre .cc-primary:disabled {background:var(--panel-soft);color:var(--text-muted);border-color:var(--line);}
+.cc-centre .cc-actions {gap:.4rem;}
+.cc-centre .cc-competition-hub {gap:.6rem;margin-top:0;}
+.cc-centre .cc-competition-hub a {
+  min-height:56px;padding:.75rem .9rem;border-radius:9px;
+  background:var(--panel);color:var(--heading);
+}
+.cc-centre .cc-competition-hub a:nth-child(-n+3) {border-inline-start:3px solid var(--dic-gold);}
+.cc-centre .cc-competition-hub a strong {font:600 1rem/1.3 var(--dic-head);}
+.cc-centre .cc-event-list,.cc-centre .cc-quest-classes {gap:.65rem;}
+.cc-centre .cc-quest-class {padding:.9rem;}
+.cc-centre .cc-quest-class p {margin:.4rem 0 .7rem;}
+.cc-centre .cc-bank-list {max-height:none;overflow:visible;}
+.cc-centre .cc-bank-list article {border-radius:8px;padding:.65rem;}
+.cc-centre .cc-session-access {min-width:0;}
+.cc-centre .cc-session-access .cc-link {
+  display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;max-width:100%;
+  margin:.6rem 0;
+}
+.cc-centre .cc-session-access .cc-link b {flex:1 0 100%;}
+.cc-centre .cc-session-access .cc-link input {flex:1 1 12rem;width:auto;}
+.cc-centre .cc-judge-invites li {border-color:var(--line);}
+.cc-centre .cc-session-access :is(.cc-judge-invites,details) {width:100%;}
+.cc-centre .cc-session-access :is(.cc-actions, .cc-link) > * {min-width:0;}
+.cc-centre .cc-arena[data-role="host"],
+.cc-centre .cc-arena[data-role="host"] .cc-stage-main {gap:.75rem;}
+.cc-centre .cc-arena[data-role="host"] :is(.cc-board,.cc-hero,.cc-question,.cc-lobby) h1 {
+  font:600 clamp(1.25rem,2.4vw,1.8rem)/1.25 var(--dic-head);
+}
+.cc-centre .cc-arena[data-role="host"] .cc-hero {padding:.75rem 0;}
+.cc-centre .cc-arena[data-role="host"] .cc-stage-header img {width:36px;height:36px;}
+.cc-centre .cc-arena[data-role="host"] .cc-stage-header .cc-brand b {font-size:1rem;}
+.cc-centre .cc-arena[data-role="host"] .cc-tiles button {min-height:44px;}
+.cc-join {font-family:var(--font-body,Inter,system-ui,sans-serif);}
+.cc-join form {border-radius:12px;gap:.8rem;padding:clamp(1rem,4vw,1.7rem);}
+.cc-join img {height:44px;width:44px;}
+.cc-join .cc-primary {min-height:44px;padding:.7rem;font-weight:600;}
+.cc-centre :is(button,a,input,select,textarea,summary):focus-visible {outline:2px solid var(--dic-gold);outline-offset:2px;}
+@media(max-width:720px){
+  .cc-centre :is(input:not([type=checkbox]),select,textarea),.cc-join input {font-size:16px;}
+  .cc-centre .cc-centre-title h1,.cc-centre .cc-centre-nav h1 {font-size:1.5rem;}
+  .cc-centre .cc-card {padding:.8rem;}
+  .cc-centre .cc-control-grid,.cc-centre .cc-columns {grid-template-columns:minmax(0,1fr);}
+}
+.cc-page-links {display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;min-width:0;}
+.cc-centre-nav .cc-page-links a {display:inline-flex;align-items:center;min-height:44px;padding:.45rem .65rem;font-weight:600;font-size:.8125rem;text-decoration:none;border-radius:7px;color:var(--heading);}
+.cc-centre-nav .cc-page-links a[aria-current="page"] {background:var(--panel-green);color:var(--heading);box-shadow:inset 0 -2px var(--dic-gold);}
+@media(max-width:720px){.cc-page-links {width:100%;}.cc-centre-nav .cc-page-links a {min-height:44px;}}
+/* Independent judging and joining screens are outside the Operations wrapper. */
+.qr-judge-page,.cc-join {
+  --font-body:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-heading:Manrope,Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --dic-head:var(--font-heading);
+  --dic-numbers:var(--font-body);
+}

@@ -1,0 +1,89 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
+from .models import Audit, Event
+from . import recitation
+
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
+class NamedJudgeTests(PortalFixtures, TestCase):
+    def test_passwordless_named_judges_are_event_scoped_and_revocable(self):
+        users = get_user_model()
+        host = users.objects.create_superuser(username='named-host', password='test-only')
+        count = users.objects.count()
+        staff = APIClient()
+        staff.force_login(host)
+        state = recitation.setup([])
+        state['question_scoring'] = True
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Named judge test', created_by=host, state=state)
+        path = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        desk_path = f'/api/v1/dic/competitions/judges/{event.pk}/'
+
+        def action(name, status=200, **fields):
+            r = staff.post(path, dict(action=name, **fields), format='json')
+            self.assertEqual(r.status_code, status, r.data)
+            return r.data
+
+        for name in ['Aminah', 'Bilal', 'Maryam']:
+            action('add_judge_slot', name=name)
+        action('add_judge_slot', status=400, name='aminah')
+        self.assertEqual(users.objects.count(), count)
+        event.refresh_from_db()
+        ids = event.state['judge_ids']
+        self.assertEqual(ids, [-1, -2, -3])
+        clients = []
+        invites = []
+        for slot in ids:
+            invite = action('issue', role='judge', judge_id=slot)
+            client = APIClient()
+            client.credentials(HTTP_AUTHORIZATION='Bearer ' + invite['token'])
+            r = client.get(desk_path)
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(r.data['judge_name'], event.state['judge_slots'][str(slot)])
+            self.assertNotIn('sessionid', client.cookies)
+            self.assertNotIn('judge_slots', r.data)
+            self.assertEqual(client.post(desk_path, {'action':'add_judge_slot', 'name':'untrusted'}, format='json').status_code, 403)
+            self.assertIn(client.get(path).status_code, (401,403))
+            clients.append(client)
+            invites.append(invite)
+        action('close_judge_invite', judge_id=ids[0], access_id=invites[0]['judge_access_id'])
+        self.assertEqual(clients[0].get(desk_path).status_code, 401)
+        self.assertEqual(clients[1].get(desk_path).status_code, 200)
+        action('remove_judge_slot', judge_id=ids[1])
+        self.assertEqual(clients[1].get(desk_path).status_code, 401)
+        action('add_judge_slot', name='Khadijah')
+        event.refresh_from_db()
+        self.assertEqual(event.state['judge_ids'], [-1,-3,-4])
+        self.assertTrue(Audit.objects.filter(event=event, action='add_judge_slot', details__judge_slot=-4).exists())
+        # Three independent named judges can complete the same passage while
+        # retaining distinct private marks and an audit identity without users.
+        judges = []
+        for slot in event.state['judge_ids']:
+            if slot == -3:
+                judges.append(clients[2])
+                continue
+            invite = action('issue', role='judge', judge_id=slot)
+            client = APIClient()
+            client.credentials(HTTP_AUTHORIZATION='Bearer ' + invite['token'])
+            judges.append(client)
+        event.refresh_from_db()
+        recitation.register(event.state, 'synthetic', 'Synthetic contestant', [30])
+        recitation.apply(event.state, 'call', {'entry': 'synthetic'})
+        recitation.choose_question(event.state, 'synthetic', 0)
+        recitation.open_selection(event.state, {'entry': 'synthetic'})
+        event.save(update_fields=['state'])
+        details = dict(entry='synthetic', slot=0)
+        def mark(client, operation, **extra):
+            result = client.post(desk_path, dict(action=operation, **details, **extra), format='json')
+            self.assertEqual(result.status_code, 200, result.data)
+            return result.data
+        mark(judges[0], 'mark_question', kind='minor_tajweed', action_id='private-tajweed-001', cursor=0)
+        self.assertEqual(judges[1].get(desk_path).data['my_question']['scores']['Tajweed'], 30)
+        for cursor in range(3):
+            mark(judges[0], 'mark_question', kind='judge_correction', action_id=f'named-correction-00{cursor}', cursor=cursor)
+        self.assertTrue(judges[2].get(desk_path).data['closed'])
+        for client in judges:
+            mark(client, 'submit_question', voice=10)
+        self.assertEqual(staff.get(path).data['question_submissions'], 3)
+        self.assertEqual(Audit.objects.filter(event=event, action='submit_question', actor__isnull=True).count(), 3)

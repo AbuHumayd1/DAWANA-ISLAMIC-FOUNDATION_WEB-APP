@@ -96,7 +96,7 @@ class PortalRecitation(PortalFixtures,TestCase):
         action('restore')
         action('call')
         self.assertNotIn('passage',display())
-        self.assertEqual(register(parts=[2]).status_code,404)
+        self.assertEqual(register(parts=[2]).status_code,400)
         action('pick',slot=3)
         action('absent',400)
         action('judge',400,marks=rec.CRITERIA)
@@ -111,7 +111,7 @@ class PortalRecitation(PortalFixtures,TestCase):
         self.assertFalse(action('undo')['closed'])
         action('judge_correction')
         view=display()
-        self.assertEqual(view['errors'],[2]*4)
+        self.assertFalse({'errors','cursor','passage','tracking'} & view.keys())
         for key in ['decks','entries','memory','remaining_marks','marks','actions','criteria','rounds','current_id']:
             self.assertNotIn(key,view)
         action('pick',400,slot=3)
