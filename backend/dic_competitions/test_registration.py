@@ -5,6 +5,7 @@ from rest_framework.test import APIClient
 
 from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
 from .models import Event
+from dic.models import CampEnrollment
 
 
 @override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
@@ -47,6 +48,16 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
         self.assertEqual(response.data['entries'][0]['parts'], [30])
         self.assertEqual(response.data['results'], [])
         initial_deck = Event.objects.get(pk=pk).state['decks'][entry]
+        CampEnrollment.objects.create(participant=self.item.participant, edition=self.edition,
+                                      source_item=self.item, participant_number='SYNTHETIC-QA-001')
+        roster = staff.get('/api/v1/dic/operations/competitions/roster/' + edition)
+        self.assertEqual(roster.status_code, 200, roster.data)
+        person = next(row for row in roster.data['campers'] if row['id'] == entry)
+        self.assertEqual(person['participant_number'], 'SYNTHETIC-QA-001')
+        self.assertIn('house_name', person)
+        self.assertIn('class_name', person)
+        self.assertNotIn('participant_number', response.data['entries'][0])
+        self.assertIn(APIClient().get('/api/v1/dic/operations/competitions/roster/' + edition).status_code, (401, 403))
         self.assertIn('three or four', str(command('call', 400, entry=entry).data))
         self.assertTrue(staff.get(path).data['registration'])
         command('registration', open=False)
@@ -59,6 +70,12 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
         self.assertEqual(register(other, [1,2]).status_code, 200)
         self.assertEqual(len(staff.get(path).data['entries']), 2)
         self.assertEqual(Event.objects.get(pk=pk).state['decks'][entry], initial_deck)
+        corrected = command('save_contestant', entry=entry, parts=[29, 30])
+        self.assertEqual(len(corrected.data['entries']), 2)
+        self.assertEqual(next(e for e in corrected.data['entries'] if e['id'] == entry)['category'], '2 Ajzā’')
+        command('save_contestant', entry=entry, parts=[29, 30])
+        self.assertEqual(len(staff.get(path).data['entries']), 2)
+        self.assertEqual(Event.objects.get(pk=pk).audit_set.filter(action='save_contestant').count(), 2)
 
         permission = Permission.objects.get(content_type__app_label='dic_competitions',
                                              codename='judge_event')
@@ -86,4 +103,5 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
         self.assertEqual(opened.data['current_id'], entry)
         self.assertEqual(len(opened.data['entries']), 2)
         command('registration', 400, open=True)
+        command('save_contestant', 400, entry=entry, parts=[30])
         self.assertEqual(register(other, [1,2]).status_code, 400)

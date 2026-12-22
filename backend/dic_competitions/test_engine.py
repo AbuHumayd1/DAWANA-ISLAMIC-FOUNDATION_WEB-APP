@@ -32,6 +32,33 @@ class CompetitionRulesTests(unittest.TestCase):
         with self.assertRaises(RuleError):
             quest_action(s, 'resolve', {}, 133)
 
+    def test_pending_confirmation_pauses_and_reopens_without_auto_scoring(self):
+        from .engine import advance_arena
+        s = tournament()
+        s['instant'] = True
+        quest_action(s, 'select', {'tile': 0}, 100)
+        quest_action(s, 'submit', {'option': 0}, 105)
+        self.assertEqual(s['phase'], 'answer')
+        self.assertEqual(s['scores'], [0, 0])
+        self.assertIsNone(s['deadline'])
+        self.assertEqual(s['pending_remaining'], 25)
+        self.assertFalse(advance_arena(s, 'quest', 1000))
+        public = projection(s, 'quest', 'display', 1000)
+        self.assertEqual(public['selected_answer'], 0)
+        self.assertNotIn('correct', public['question'])
+        quest_action(s, 'reopen_answer', {}, 1000)
+        self.assertEqual(s['deadline'], 1025)
+        self.assertEqual(s['answer_generation'], 1)
+        quest_action(s, 'submit', {'option': 1}, 1002)
+        quest_action(s, 'resolve', {}, 2000)
+        self.assertEqual(s['scores'], [10, 0])
+        self.assertFalse(advance_arena(s, 'quest', 3000))
+        self.assertEqual(s['phase'], 'reveal')
+        with self.assertRaises(RuleError):
+            quest_action(s, 'resolve', {}, 3000)
+        quest_action(s, 'next', {}, 3001)
+        self.assertEqual(s['phase'], 'board')
+
     def test_pause_preserves_deadline_and_denies_answers(self):
         s = tournament()
         quest_select(s, 0, 0)

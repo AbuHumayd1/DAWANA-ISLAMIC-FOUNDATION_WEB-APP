@@ -156,3 +156,16 @@
   .qr-judge-page .qr-sticky:has(.qr-official-controls) .cc-actions button {font-size:.8rem;padding:.45rem;line-height:1.3;min-width:0;}
   .qr-judge-page .qr-sticky:has(.qr-official-controls) .cc-actions .cc-primary {grid-column:1/-1;}
 }
+
+.qr-roster {display:grid;gap:.85rem;min-width:0}
+.qr-roster h2 {font-size:1.2rem;margin:0}
+.qr-roster-totals {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.5rem}
+.qr-roster-totals>div {display:grid;gap:.2rem;border:1px solid #90ab9e55;border-radius:.6rem;padding:.65rem}
+.qr-roster-totals strong {font-size:1.4rem}
+.qr-roster-filters,.qr-roster-form {display:grid;gap:.55rem;min-width:0}
+.qr-roster-filters {grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+.qr-roster details>summary {padding:.7rem 0}
+.qr-roster-identity {display:grid;gap:.25rem;min-width:0;overflow-wrap:anywhere}
+.qr-roster-identity small {opacity:.9}
+.qr-roster :is(input,select,button) {min-height:44px;max-width:100%}
+.qr-roster details>button {margin:.3rem 0}

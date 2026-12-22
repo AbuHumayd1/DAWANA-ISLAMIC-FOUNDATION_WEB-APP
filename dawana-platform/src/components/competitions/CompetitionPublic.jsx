@@ -73,7 +73,7 @@ export function CompetitionPlay({ projector = false }) {
         if(!stopped){
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
-          const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile)
+          const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile && (next.answer_generation ?? 0)===(p.answer_generation ?? 0))
           const saved = sameTurn && next.submitted && next.selected_answer===p.option
           const obsolete = p && (p.action==='select' ? next.phase!=='board' : !sameTurn || !['question','steal','answer','steal_answer'].includes(next.phase))
           if (saved || obsolete) {
