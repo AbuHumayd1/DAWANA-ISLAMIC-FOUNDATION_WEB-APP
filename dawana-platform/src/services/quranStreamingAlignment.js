@@ -35,3 +35,17 @@ export function lockedCanonicalPosition(passageMap,event,current){
   const pos=ayah.start+ref.word-1
   return pos-current>=-8&&pos-current<=16?pos:null
 }
+
+// Diagnostic timestamps never relax the canonical matcher. Late/invalid
+// audio evidence is discarded before it can move a rehearsal or official view.
+export function recognitionTiming(firstAudioAt,eventMs,callbackAt){
+  if(![firstAudioAt,eventMs,callbackAt].every(Number.isFinite)||eventMs<0)return null
+  const audioEventAt=firstAudioAt+eventMs,delay=callbackAt-audioEventAt
+  if(delay>3000||delay < -250)return null
+  return {recognitionMs:Math.max(0,delay),audioEventAt,callbackAt}
+}
+
+// Keep official requests bounded; a local rehearsal has no server traffic.
+export function streamingMovementInterval(rehearsal){
+  return rehearsal===true?100:500
+}

@@ -2,7 +2,7 @@ import {createTilawa,prepareMicrophone,cacheStorage} from '@tilawa/core/web'
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
-import {verifiedPassageMap,lockedCanonicalPosition} from './quranStreamingAlignment'
+import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming} from './quranStreamingAlignment'
 
 export const MODEL_SHA='532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a'
 export const MODEL_FILE='https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx'
@@ -81,9 +81,14 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
       // mistake and scoring outputs are ignored. Reject stale observations.
       unsubscribe=session.subscribe(event=>{
         if(closed||!isActive()||event.type!=='position')return
-        const elapsed=session.startedAt?Date.now()-Date.parse(session.startedAt):0
-        if(!Number.isFinite(event.timeMs)||elapsed-event.timeMs>3000){onPosition(null);return}
-        onPosition(lockedCanonicalPosition(map,event,getPosition()))
+        const callbackAt=performance.timeOrigin+performance.now()
+        const firstAudioAt=session.startedAt?Date.parse(session.startedAt):NaN
+        const timing=recognitionTiming(firstAudioAt,event.timeMs,callbackAt)
+        if(!timing){onPosition(null);return}
+        const position=lockedCanonicalPosition(map,event,getPosition())
+        // Only numeric timing from the engine's audio clock. This is not a
+        // human-annotated word onset, physical microphone or display measurement.
+        onPosition(position,position===null?null:{kind:'recognition',...timing,position})
       })
       unended=session.onEnded(()=>stop('Recognition ended. Manual tracking remains available.'))
       stream=await prepared.stream

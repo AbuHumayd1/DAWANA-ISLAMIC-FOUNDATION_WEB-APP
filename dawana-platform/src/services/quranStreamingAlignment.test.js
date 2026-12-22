@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {verifiedPassageMap,lockedCanonicalPosition} from './quranStreamingAlignment.js'
+import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming,streamingMovementInterval} from './quranStreamingAlignment.js'
 
 // Synthetic metadata only. Use the exact same tokens on each side to verify
 // bounds; real recitation and complete Hafs reference comparison are measured separately.
@@ -36,4 +36,18 @@ test('audits all 6236 verified Hafs ayahs against the pinned recogniser referenc
   for(const item of canonical){const id=item[1];if(!verifiedPassageMap({lines:item[3].map(row=>row[1]),ayah_starts:[[0,id]]},[refs.get(id)]))rejected.push(id)}
   assert.equal(canonical.length,6236)
   assert.deepEqual(rejected,['2:72','10:15','15:7','16:90','20:130','24:11','28:30','30:8','30:16','35:43','42:51','52:21','56:23','70:38','74:52','80:37'])
+})
+
+test('only local rehearsal accelerates movement; official cadence remains limited',()=>{
+  assert.equal(streamingMovementInterval(true),100)
+  for(const value of [undefined,false,null,1,'true'])assert.equal(streamingMovementInterval(value),500)
+})
+test('numeric timing rejects stale or invalid observations without relaxing alignment',()=>{
+  assert.deepEqual(recognitionTiming(1700000000000,1000,1700000001600),{audioEventAt:1700000001000,callbackAt:1700000001600,recognitionMs:600})
+  assert.equal(recognitionTiming(0,1000,4001),null)
+  assert.equal(recognitionTiming(0,1000,700),null)
+  assert.equal(recognitionTiming(0,-1,1),null)
+  assert.equal(recognitionTiming(NaN,0,1),null)
+  assert.equal(recognitionTiming(0,Infinity,1),null)
+  assert.equal(recognitionTiming(0,1000,990).recognitionMs,0)
 })

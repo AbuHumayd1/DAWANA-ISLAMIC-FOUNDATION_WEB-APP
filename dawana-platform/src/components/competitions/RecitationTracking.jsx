@@ -1,12 +1,15 @@
 import {useEffect,useRef,useState} from 'react'
 import {alignRecitedWords,installArabicPack,localSpeechAvailability,openLocalArabicRecognition} from '../../services/localRecitationTracking'
 
+import {streamingMovementInterval} from '../../services/quranStreamingAlignment'
+
 const AUTO_INTERVAL=900
+
 const passageIdentity=g=>JSON.stringify([g.id,g.current_id,g.slot,g.passage?.start,g.passage?.end])
 const trackingDetails=(g,mode,extra={})=>({entry:g.current_id,slot:g.slot,
   tracking_revision:g.tracking.revision,mode,...extra})
 
-export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
+export function AutomaticTracking({game,action,busy,connected=true,manualStop,onTrackingDiagnostic}){
   const [availability,setAvailability]=useState(null)
   const [status,setStatus]=useState('')
   const [checking,setChecking]=useState(false)
@@ -115,14 +118,17 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
     try{
       const isActive=()=>control.current===running&&live.current&&!document.hidden
       const onStop=message=>{if(control.current===running)stop(message,true)}
-      const onPosition=async position=>{
+      const onPosition=async (position,diagnostic)=>{
         const now=latest.current, state=now.game.tracking
         if(!isActive()||!running.confirmed||!now.connected||now.identity!==running.identity||
            state?.epoch!==running.epoch||state?.paused||now.game.closed)return
         if(position==null){setStatus('Listening · holding position until a clear match');return}
         setStatus('Listening · matched passage')
-        if(position===state.position||running.inFlight||now.busy||Date.now()-running.lastSend<(provider==='quran'?500:AUTO_INTERVAL))return
+        if(position===state.position||running.inFlight||now.busy||Date.now()-running.lastSend<(provider==='quran'?streamingMovementInterval(now.game.rehearsal):AUTO_INTERVAL))return
         running.inFlight=true;running.lastSend=Date.now()
+        // Rehearsal diagnostics are kept local; no timing is sent with official
+        // tracking actions. Report only a candidate that passes the same gate.
+        if(now.game.rehearsal&&diagnostic){try{onTrackingDiagnostic?.(diagnostic)}catch{/* Local metrics cannot interrupt tracking. */}}
         // Only a canonical word index is sent, never audio, transcripts or assessments.
         let confirmed=false
         try{confirmed=await now.action('track_position',trackingDetails(now.game,'auto_move',{position,session}))}catch{/* A tracking transport failure must not affect judging. */}

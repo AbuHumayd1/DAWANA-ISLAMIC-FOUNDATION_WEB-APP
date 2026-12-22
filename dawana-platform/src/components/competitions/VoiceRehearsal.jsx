@@ -3,7 +3,7 @@ import {Passage,TrackingControls} from './Recitation'
 import {getOfficial} from './competitionApi'
 import {REHEARSAL_ENTRY,applyRehearsalTracking,expireRehearsalTracking,initialRehearsalTracking,publicRehearsalTracking} from '../../services/voiceRehearsal'
 
-export function VoiceRehearsal({onClose,initialPassage=null}){
+export function VoiceRehearsal({onClose,initialPassage=null,onTrackingChange,onTrackingDiagnostic}){
   const [passage,setPassage]=useState(initialPassage)
   const [failure,setFailure]=useState('')
   const [tracking,setTracking]=useState(initialRehearsalTracking)
@@ -28,6 +28,9 @@ export function VoiceRehearsal({onClose,initialPassage=null}){
     },1000)
     return()=>clearInterval(timer)
   },[tracking.mode])
+  useEffect(()=>{
+    if(passage&&onTrackingChange)onTrackingChange(publicRehearsalTracking(tracking))
+  },[passage,tracking,onTrackingChange])
   function reset(){
     const next={...initialRehearsalTracking(),revision:latest.current.revision+1}
     latest.current=next;setTracking(next);setRehearsalGeneration(value=>value+1)
@@ -43,18 +46,18 @@ export function VoiceRehearsal({onClose,initialPassage=null}){
   }
   const game=passage&&{
     id:'voice-rehearsal-'+rehearsalGeneration,current_id:REHEARSAL_ENTRY,slot:0,
-    current:{name:'Al-Fātiḥah · Private rehearsal'},phase:'reciting',question_scoring:true,
+    current:{name:passage.start+' – '+passage.end+' · Private rehearsal'},phase:'reciting',question_scoring:true,
     automatic_tracking_enabled:true,rehearsal:true,question_number:1,question_total:1,
     passage,tracking:publicRehearsalTracking(tracking)
   }
   return <section className="cc-card qr-desk" aria-label="Private microphone rehearsal">
     <div className="qr-rehearsal-heading"><div><h2>Microphone rehearsal</h2>
-      <p>Private practice on this device. No contestants, competition sessions, scores or official projector are connected.</p></div>
+      <p>Private practice on this device. No contestants, official competition sessions, scores or official projector are connected.</p></div>
       <button type="button" className="cc-button" onClick={onClose}>Close rehearsal</button></div>
     {failure&&<p role="alert">{failure}</p>}
     {!game&&!failure&&<p role="status">Opening verified rehearsal passage…</p>}
     {game&&<>
-      <TrackingControls key={game.id} game={game} action={act} busy={false} connected={true}/>
+      <TrackingControls key={game.id} game={game} action={act} busy={false} connected={true} onTrackingDiagnostic={onTrackingDiagnostic}/>
       <Passage game={game} selectedIndex={null} follow={!game.tracking.paused?position=>act('track_position',{
         entry:REHEARSAL_ENTRY,slot:0,tracking_revision:game.tracking.revision,mode:'move',position
       }):undefined}/>
