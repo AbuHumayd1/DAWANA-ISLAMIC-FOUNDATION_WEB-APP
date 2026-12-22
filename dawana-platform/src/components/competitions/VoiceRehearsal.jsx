@@ -57,7 +57,7 @@ export function VoiceRehearsal({onClose,initialPassage=null,onTrackingChange,onT
     {failure&&<p role="alert">{failure}</p>}
     {!game&&!failure&&<p role="status">Opening verified rehearsal passage…</p>}
     {game&&<>
-      <TrackingControls key={game.id} game={game} action={act} busy={false} connected={true} onTrackingDiagnostic={onTrackingDiagnostic}/>
+      <TrackingControls key={game.id} game={game} action={act} busy={false} connected={true} onTrackingDiagnostic={onTrackingDiagnostic} getLocalTracking={()=>publicRehearsalTracking(latest.current)}/>
       <Passage game={game} selectedIndex={null} follow={!game.tracking.paused?position=>act('track_position',{
         entry:REHEARSAL_ENTRY,slot:0,tracking_revision:game.tracking.revision,mode:'move',position
       }):undefined}/>

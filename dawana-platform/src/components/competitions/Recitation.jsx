@@ -42,7 +42,7 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   </section>
 }
 
-export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic}){
+export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic,getLocalTracking}){
   const manualStop=useRef(()=>{})
   if(!game.tracking||game.closed)return null
   const {position,paused,revision}=game.tracking
@@ -60,7 +60,7 @@ export function TrackingControls({game,action,busy,selectedWord,connected=true,o
       {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
       <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
     </div>
-    {game.question_scoring&&game.automatic_tracking_enabled===true&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop} onTrackingDiagnostic={onTrackingDiagnostic}/>}
+    {game.question_scoring&&game.automatic_tracking_enabled===true&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop} onTrackingDiagnostic={onTrackingDiagnostic} getLocalTracking={getLocalTracking}/>}
   </div>
 }
 

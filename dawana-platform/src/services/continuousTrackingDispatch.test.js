@@ -30,3 +30,14 @@ test('a genuine failed write cannot silently retry or create more movements',asy
  d.offer(1);await delay(5);d.offer(2);await delay(10)
  assert.equal(calls,1);assert.ok(events.includes('write-rejected'))
 })
+
+test('synchronous local controller advances multiple candidates without waiting for React paint',async()=>{
+ let current={revision:1,position:0},rendered={...current},calls=[]
+ const d=createMovementDispatcher({getState:()=>current,interval:10,isActive:()=>true,
+  send:async(position,state)=>{calls.push([position,state.revision]);current={position,revision:state.revision+1};return true}})
+ try{
+  d.offer(1);await delay(20);d.offer(2);await delay(20);d.offer(3);await delay(20)
+  assert.deepEqual(calls,[[1,1],[2,2],[3,3]])
+  assert.equal(current.position,3);assert.equal(rendered.position,0)
+ }finally{d.stop()}
+})

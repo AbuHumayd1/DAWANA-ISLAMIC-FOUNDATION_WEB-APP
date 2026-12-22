@@ -10,7 +10,7 @@ const passageIdentity=g=>JSON.stringify([g.id,g.current_id,g.slot,g.passage?.sta
 const trackingDetails=(g,mode,extra={})=>({entry:g.current_id,slot:g.slot,
   tracking_revision:g.tracking.revision,mode,...extra})
 
-export function AutomaticTracking({game,action,busy,connected=true,manualStop,onTrackingDiagnostic}){
+export function AutomaticTracking({game,action,busy,connected=true,manualStop,onTrackingDiagnostic,getLocalTracking}){
   const [availability,setAvailability]=useState(null)
   const [status,setStatus]=useState('')
   const [checking,setChecking]=useState(false)
@@ -23,14 +23,15 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const latest=useRef(null)
   const live=useRef(true)
   const identity=passageIdentity(game)
-  latest.current={game,action,busy,connected,identity}
+  latest.current={game,action,busy,connected,identity,getLocalTracking}
 
   function release(running){
     const now=latest.current
     if(running?.confirmed&&now?.connected&&!now.busy&&!running.inFlight&&
        now.identity===running.identity&&!now.game.closed&&!now.game.paused&&
-       now.game.tracking?.epoch===running.epoch){
-      void now.action('track_position',trackingDetails(now.game,'stop_auto',{session:running.session}))
+       (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking)?.epoch===running.epoch){
+      const tracking=now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking
+      void now.action('track_position',trackingDetails({...now.game,tracking},'stop_auto',{session:running.session}))
     }
   }
   function stop(reason='',revoke=false){
@@ -102,8 +103,9 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   async function manual(){
     stop('Microphone stopped. Manual controls are available.')
     const now=latest.current
-    if(now?.connected&&!now.busy&&now.game.tracking?.mode==='automatic'){
-      await now.action('track_position',trackingDetails(now.game,'manual'))
+    const tracking=now?.game?.rehearsal&&now.getLocalTracking?now.getLocalTracking():now?.game?.tracking
+    if(now?.connected&&!now.busy&&tracking?.mode==='automatic'){
+      await now.action('track_position',trackingDetails({...now.game,tracking},'manual'))
     }
   }
   async function start(provider='native',sourceFile=null){
@@ -124,11 +126,15 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
         if(live.current&&latest.current.game.rehearsal){try{onTrackingDiagnostic?.(event)}catch{}}
       }
       const getState=()=>{
-        const now=latest.current,state=now.game.tracking
+        const now=latest.current
+        // The private local controller's synchronous ref is authoritative.
+        // React may paint later while continuous audio inference is active.
+        // Official sessions still use the server-returned tracking revision.
+        const state=now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking
         return isActive()&&running.confirmed&&now.connected&&now.identity===running.identity&&
           state?.epoch===running.epoch&&!state?.paused&&!now.game.closed&&!now.busy?state:null
       }
-      running.dispatcher=createMovementDispatcher({isActive,getState,
+      running.dispatcher=createMovementDispatcher({isActive,getState,clock:()=>performance.now(),
         interval:provider==='quran'?streamingMovementInterval(current.game.rehearsal):AUTO_INTERVAL,
         send:async(position,state)=>{
           const now=latest.current
@@ -153,7 +159,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
         // only a fresh, authorized view rather than dropping or reusing a revision.
         running.dispatcher.offer(position,diagnostic)
       }
-      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,getPosition:()=>latest.current.game.tracking.position}):
+      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,getPosition:()=>{const now=latest.current;return (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking).position}}):
         await openLocalArabicRecognition({isActive,onStop,onWords:words=>{
           const now=latest.current
           if(!isActive()||!now.game.passage||!now.game.tracking)return

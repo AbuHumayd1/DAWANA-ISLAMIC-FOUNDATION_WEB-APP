@@ -30,7 +30,7 @@ export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},
       minRevision=state.revision+1
       notify('accepted',item)
     }catch{if(!closed&&isActive()){notify('write-rejected',item);stop()}}
-    finally{inFlight=false;if(pending&&!closed)schedule(10)}
+    finally{inFlight=false;if(pending&&!closed)void flush()}
   }
   function offer(position,diagnostic=null){
     if(closed||!isActive()||!Number.isSafeInteger(position)||position<0)return
