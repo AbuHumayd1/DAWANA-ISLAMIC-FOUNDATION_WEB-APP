@@ -136,27 +136,32 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 for index, (kind, desk) in enumerate(marks):
                     mark = f'synthetic-mark-{index:02}'
                     p = dict(action_id=mark, kind=kind, cursor=index, **details)
-                    post(desks[desk], desk_path, 'mark_question', **p)
-                    post(desks[desk], desk_path, 'mark_question', **p)  # response retry
+                    official = kind in recitation.MEMORY_ACTIONS
+                    operation = 'official_intervention' if official else 'mark_question'
+                    target = desks[0] if official else desks[desk]
+                    post(target, desk_path, operation, **p)
+                    post(target, desk_path, operation, **p)  # response retry
                     if index in (4, 6):
-                        post(desks[0], desk_path, 'mark_question',
+                        post(desks[1], desk_path, operation, expected=403,
                              **dict(p, action_id=f'second-judge-mark-{index}'))
+                        post(target, desk_path, operation,
+                             **dict(p, action_id=f'same-official-mark-{index}'))
                 self.assertTrue(desks[0].get(desk_path).data['closed'])
                 self.assertEqual(desks[0].get(desk_path).data['interventions'], 3)
                 self.assertEqual(desks[0].get(desk_path).data['my_question']['scores']['Memorisation'], 5.5)
-                self.assertEqual([a['kind'] for a in desks[2].get(desk_path).data['my_question']['actions']],
-                                 ['self_correction', 'judge_correction', 'judge_correction', 'judge_correction'])
+                self.assertEqual(desks[2].get(desk_path).data['my_question']['actions'], [])
                 self.assertEqual(desks[2].get(desk_path).data['my_question']['scores']['Tajweed'], 30)
                 self.assertEqual(desks[1].get(desk_path).data['my_question']['scores']['Tajweed'], 27)
-                post(desks[0], desk_path, 'undo_question', action_id='synthetic-mark-06', **details)
+                post(desks[0], desk_path, 'official_undo', action_id='synthetic-mark-06', **details)
                 self.assertFalse(desks[0].get(desk_path).data['closed'])
-                post(desks[1], desk_path, 'mark_question', expected=400, kind='judge_correction',
+                post(desks[0], desk_path, 'official_intervention', expected=400, kind='judge_correction',
                      action_id='second-judge-mark-6', cursor=6, **details)
-                post(desks[0], desk_path, 'mark_question', kind='judge_correction',
+                post(desks[0], desk_path, 'official_intervention', kind='judge_correction',
                      action_id='synthetic-mark-07', cursor=5, occurrence=2, generation=1, **details)
             else:
                 self.assertEqual(desks[1].get(desk_path).data['interventions'], 0)
-                post(desks[1], desk_path, 'complete_question', **details)
+                post(desks[1], desk_path, 'complete_question', expected=403, **details)
+                post(desks[0], desk_path, 'complete_question', **details)
             self.assertNotIn('passage', projector.get(play).data)
             self.assertNotIn('tracking', projector.get(play).data)
             for voice, desk in zip((10, 9.5, 10), desks[:3]):
@@ -170,7 +175,8 @@ class LiveHifzTests(PortalFixtures, TestCase):
         self.assertEqual(participant.get(play).status_code, 404)
         self.assertEqual(projector.get(play).data['results'][0]['score'], 92.54)
         self.assertEqual(Audit.objects.filter(event_id=pk, action='submit_question').count(), 12)
-        self.assertEqual(Audit.objects.filter(event_id=pk, action='mark_question').count(), 8)
+        self.assertEqual(Audit.objects.filter(event_id=pk, action='mark_question').count(), 3)
+        self.assertEqual(Audit.objects.filter(event_id=pk, action='official_intervention').count(), 5)
 
 
 @override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
@@ -199,19 +205,26 @@ class ConcurrentJudgeTests(PortalFixtures, TransactionTestCase):
         for desk, judge in zip(desks, judges):
             desk.force_login(judge)
 
-        def mark(desk, identifier, cursor):
-            return desk.post(desk_path, dict(action='mark_question', entry='synthetic-entry', slot=0,
+        def mark(desk, identifier, cursor, operation='official_intervention'):
+            return desk.post(desk_path, dict(action=operation, entry='synthetic-entry', slot=0,
                              kind='judge_correction', cursor=cursor, action_id=identifier), format='json')
 
         for cursor in range(2):
-            self.assertEqual(mark(desks[2], f'before-barrier-{cursor:02}', cursor).status_code, 200)
+            self.assertEqual(mark(desks[0], f'before-barrier-{cursor:02}', cursor).status_code, 200)
+        # Concurrent independently assessed memory deduction does not share
+        # annotations or advance official interventions.
+        self.assertEqual(mark(desks[1], 'independent-private-mark', 2, 'mark_question').status_code, 200)
+        self.assertEqual(desks[2].get(desk_path).data['my_question']['actions'], [])
+        clone = APIClient()
+        clone.force_login(judges[0])
+        lead_desks = [desks[0], clone]
         ready = Barrier(2)
 
         def concurrent(i):
             close_old_connections()
             try:
                 ready.wait(timeout=10)
-                res = mark(desks[i], f'same-mistake-from-{i}', 2)
+                res = mark(lead_desks[i], f'same-mistake-from-{i}', 2)
                 return res.status_code, res.data.get('interventions')
             finally:
                 close_old_connections()
@@ -223,4 +236,6 @@ class ConcurrentJudgeTests(PortalFixtures, TransactionTestCase):
         self.assertTrue(passage['closed'])
         self.assertEqual(recitation.official_interventions(passage), 3)
         self.assertEqual(recitation.live_scores(event.state, passage, str(judges[2].pk))['Memorisation'], 6.5)
-        self.assertEqual(Audit.objects.filter(event=event, action='mark_question').count(), 3)
+        self.assertEqual(Audit.objects.filter(event=event, action='official_intervention').count(), 3)
+        self.assertEqual(Audit.objects.filter(event=event, action='mark_question').count(), 1)
+        self.assertEqual(recitation.live_scores(event.state, passage, str(judges[1].pk))['Memorisation'], 6.5)

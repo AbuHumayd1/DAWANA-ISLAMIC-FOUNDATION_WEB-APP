@@ -316,6 +316,9 @@ def project(s, role):
                        can_undo=bool(r['actions']) and not s['marks'].get(pid),
                        memory=round(memory_units(s,pid)/count,2),
                        question_marks=round(remaining_units(r,count)/count,2))
+        if role == 'judge' and r.get('private_scoring'):
+            for key in ('errors', 'cursor', 'can_undo', 'memory', 'question_marks'):
+                out.pop(key, None)
     return out
 
 
@@ -324,7 +327,7 @@ DEDUCTIONS = {
     'minor_tajweed': 1, 'major_tajweed': 2,
 }
 MEMORY_ACTIONS = ('self_correction', 'judge_correction')
-LIVE_JUDGE_ACTIONS = ('mark_question', 'undo_question', 'submit_question')
+LIVE_JUDGE_ACTIONS = ('mark_question', 'undo_question', 'submit_question', 'official_intervention', 'official_undo')
 
 
 def configure_deductions(s, values):
@@ -355,15 +358,27 @@ def open_selection(s, d):
     slot = s.get('selected_slot')
     require(slot is not None, 'Wait for the contestant to select a question.')
     apply(s, 'pick', {'entry': pid, 'slot': slot})
-    s['rounds'][pid][-1].update(submissions={}, private_actions={}, retired={})
+    s['rounds'][pid][-1].update(submissions={}, private_actions={}, retired={}, private_scoring=True)
     s['selected_slot'] = None
 
 
 def live_scores(s, r, judge):
     marks = 50 / len(s['decks'][s['current']])
     personal = r['private_actions'].get(judge, [])
+    # Existing opened passages retain their recorded shared assessments.
+    # New passages tally each judge's own memory marks independently. Explicit
+    # official interventions still deduct across the panel, as before; overlap
+    # with the very same private incident is counted once at the higher cost.
+    memory = sum(a['cost'] for a in r['actions'])
+    if r.get('private_scoring'):
+        incidents = {(a['cursor'], a.get('occurrence', 1)): a['cost'] for a in r['actions']}
+        for a in personal:
+            if a['kind'] in MEMORY_ACTIONS:
+                key = (a['cursor'], a.get('occurrence', 1))
+                incidents[key] = max(incidents.get(key, 0), a['cost'])
+        memory = sum(incidents.values())
     return {
-        'Memorisation': round(max(0, marks - sum(a['cost'] for a in r['actions'])), 6),
+        'Memorisation': round(max(0, marks - memory), 6),
         'Tajweed': round(max(0, 30 - sum(a['cost'] for a in personal if a['kind'].endswith('_tajweed'))), 6),
         'Fluency': round(max(0, 10 - sum(a['cost'] for a in personal if a['kind'] == 'hesitation')), 6),
     }
@@ -398,13 +413,24 @@ def apply_live_judge(s, action, d, uid):
                                    else live_scores(s, row, judge)[criterion] for row in rounds) / len(rounds)
                     for criterion in CRITERIA
                 }
+                if any(row.get('private_scoring') for row in rounds):
+                    panel[judge]['Memorisation'] = min(50, round(sum(
+                        live_scores(s, row, judge)['Memorisation'] for row in rounds), 6))
             s['marks'][pid] = panel
         return True
     if action == 'complete_question':
+        require(not r.get('private_scoring') or uid == next(iter(s.get('judge_ids', [])), None),
+                'Only the lead judge may finish the passage.')
         if r['closed']:
             return False
         r.update(closed=True, close_reason='manual')
         return True
+    if r.get('private_scoring'):
+        return apply_private_mark(s, r, action, d, uid)
+    if action == 'official_intervention':
+        action = 'mark_question'
+    elif action == 'official_undo':
+        action = 'undo_question'
     identifier = d.get('action_id')
     require(isinstance(identifier, str) and 16 <= len(identifier) <= 80 and
             identifier.isascii() and all(c.isalnum() or c in '-_' for c in identifier),
@@ -477,6 +503,91 @@ def apply_live_judge(s, action, d, uid):
     return True
 
 
+def apply_private_mark(s, r, action, d, uid):
+    """Use separate private and official namespaces. The event row lock in
+    EventView is the transaction boundary for retries and concurrent judges."""
+    who = str(uid)
+    own = r['private_actions'].setdefault(who, [])
+    official = action in ('official_intervention', 'official_undo')
+    require(not official or uid == next(iter(s.get('judge_ids', [])), None),
+            'Only the lead judge may record an official intervention.')
+    target = r['actions'] if official else own
+    retired = r['retired'].setdefault('shared' if official else who, [])
+    identifier = d.get('action_id')
+    require(isinstance(identifier, str) and 16 <= len(identifier) <= 80 and
+            identifier.isascii() and all(c.isalnum() or c in '-_' for c in identifier),
+            'Invalid marking reference.')
+    if identifier in retired:
+        return False
+    current = next((a for a in target if a['id'] == identifier), None)
+    undo = action in ('undo_question', 'official_undo')
+    kind = d.get('kind', 'judge_correction' if official else None)
+    cursor = d.get('cursor')
+    occurrence = d.get('occurrence', 1)
+    if current and not undo:
+        require(current['kind'] == kind and current.get('cursor') == cursor and
+                current.get('occurrence', 1) == occurrence, 'Marking reference is already used.')
+        return False
+    require(who not in r['submissions'], 'Marks have already been submitted.')
+    if undo:
+        require(current is not None, 'Unknown mark.')
+        if official:
+            require(not r['submissions'], 'Use an audited correction after any judge submits.')
+        target.remove(current)
+        retired.append(identifier)
+        if official:
+            r['mark_generation'] = r.get('mark_generation', 0) + 1
+            if r.get('close_reason') == 'interventions' and official_interventions(r) < 3:
+                r.update(closed=False, close_reason=None)
+        return True
+    require(action in ('mark_question', 'official_intervention'), 'Unknown judging action.')
+    require(isinstance(kind, str) and kind in DEDUCTIONS, 'Unknown deduction.')
+    require(not official or kind in MEMORY_ACTIONS, 'Only recitation corrections are official interventions.')
+    if kind in MEMORY_ACTIONS or cursor is not None:
+        lines = passage(s['decks'][s['current']][r['slot']])['lines']
+        integer(cursor, 0, sum(map(len, lines))-1)
+    if kind in MEMORY_ACTIONS:
+        occurrence = integer(occurrence, 1, 20)
+        if official:
+            generation = d.get('generation', 0)
+            require(type(generation) is int and generation == r.get('mark_generation', 0),
+                    'An intervention was undone. Check the current passage.')
+        existing = next((a for a in target if a['kind'] in MEMORY_ACTIONS and
+                         a.get('cursor') == cursor and a.get('occurrence', 1) == occurrence), None)
+        if existing:
+            require(existing['kind'] == kind, 'This mistake already has a different deduction.')
+            return False
+        if occurrence > 1:
+            require(any(a['kind'] in MEMORY_ACTIONS and a.get('cursor') == cursor and
+                        a.get('occurrence', 1) == occurrence - 1 for a in target),
+                    'Record the previous mistake at this word first.')
+    else:
+        occurrence = 1
+    require(not r['closed'], 'The passage is closed.')
+    require(len(target) + len(retired) < 160, 'Marking limit reached for this passage.')
+    seq = len(target) + len(retired) + 1
+    target.append(dict(id=identifier, kind=kind, cost=s.get('deductions', DEDUCTIONS)[kind],
+                       cursor=cursor, occurrence=occurrence, sequence=seq))
+    if official and official_interventions(r) >= 3:
+        r.update(closed=True, close_reason='interventions')
+    return True
+
+
+def private_assessment(s, r, key):
+    private = r.get('private_scoring', False)
+    personal = r['private_actions'].get(key, [])
+    actions = sorted(personal if private else personal + r['actions'], key=lambda a: a.get('sequence', 0))
+    submitted = key in r['submissions']
+    eligible = [] if submitted else (personal if private or r['submissions'] else actions)
+    info = dict(actions=actions, scores=live_scores(s, r, key), submitted=submitted,
+                voice=r['submissions'].get(key), generation=r.get('mark_generation', 0),
+                undo_action_id=eligible[-1]['id'] if eligible else None)
+    if private and key == str(next(iter(s.get('judge_ids', [])), None)):
+        info['official_undo_action_id'] = r['actions'][-1]['id'] if r['actions'] and not r['submissions'] else None
+        info['official_actions'] = list(r['actions'])
+    return info
+
+
 def live_projection(s, role, *, judge=None):
     pid = s.get('current')
     info = dict(question_scoring=True)
@@ -500,13 +611,14 @@ def live_projection(s, role, *, judge=None):
                     question_submissions=len(r['submissions']))
     if role == 'host':
         info['judge_submissions'] = list(r['submissions'])
+        info['judge_assessments'] = {str(uid): private_assessment(s, r, str(uid)) for uid in s['judge_ids']}
+    if role in ('host', 'judge'):
+        info['private_scoring'] = bool(r.get('private_scoring'))
     if judge is not None:
         key = str(judge)
-        personal = r['private_actions'].get(key, [])
-        actions = sorted(personal + r['actions'], key=lambda a: a.get('sequence', 0))
-        submitted = key in r['submissions']
-        eligible = [] if submitted else (personal if r['submissions'] else actions)
-        info['my_question'] = dict(actions=actions, scores=live_scores(s, r, key), submitted=submitted,
-                                   voice=r['submissions'].get(key), generation=r.get('mark_generation', 0),
-                                   undo_action_id=eligible[-1]['id'] if eligible else None)
+        info['my_question'] = private_assessment(s, r, key)
+        if role == 'judge' and r.get('private_scoring'):
+            info['errors'] = [a['cursor'] for a in r['private_actions'].get(key, []) if a.get('cursor') is not None]
+            info['question_marks'] = info['my_question']['scores']['Memorisation']
+            info.pop('memory', None)
     return info

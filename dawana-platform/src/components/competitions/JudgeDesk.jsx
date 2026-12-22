@@ -45,7 +45,8 @@ export default function JudgeDesk() {
     acceptedVersion.current = next.version
     setGame(previous=>previous && previous.version>next.version ? previous : next)
     setPending(previous => previous && (next.current_id!==previous.entry || next.slot!==previous.slot ||
-      next.my_question?.actions.some(mark=>mark.id===previous.action_id)) ? null : previous)
+      next.my_question?.actions?.some(mark=>mark.id===previous.action_id)||
+      next.my_question?.official_actions?.some(mark=>mark.id===previous.action_id)) ? null : previous)
   }
 
   useEffect(()=>{
@@ -107,7 +108,7 @@ export default function JudgeDesk() {
 
   function action(action, details) {
     return run(async ()=>{
-      if(action==='mark_question') setPending(details)
+      if(['mark_question','official_intervention'].includes(action)) setPending({...details,_type:action})
       let next
       try {
         next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
@@ -118,7 +119,7 @@ export default function JudgeDesk() {
         throw failure
       }
       if (inviteRef.current!==invite) return
-      if(action==='mark_question') setPending(null)
+      if(['mark_question','official_intervention'].includes(action)) setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
           ...previous,version:next.version,my_marks:{...previous.my_marks,[details.entry]:details.marks},
@@ -133,7 +134,7 @@ export default function JudgeDesk() {
       <img src="/dawana-official-logo.png" alt="Dawana"/>
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}
-    {pending&&<button className="cc-button" disabled={busy||!connected} onClick={()=>action('mark_question',pending)}>Retry unconfirmed mark</button>}
+    {pending&&<button className="cc-button" disabled={busy||!connected} onClick={()=>{const {_type,...details}=pending;action(_type||'mark_question',details)}}>Retry unconfirmed mark</button>}
     {loading ? <p role="status">Opening the judging desk…</p> : !game && invite ?
       <p role="status">{inviteRejected ? "This judging invitation is no longer valid. Ask the host for a new link." : "Reconnecting to the judging desk…"}</p> : !game ?
       <form className="cc-card" onSubmit={signIn}>

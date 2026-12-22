@@ -140,3 +140,19 @@
   .cc-public .cc-quran.cc-stage {gap:clamp(.5rem,1vh,1rem);padding:clamp(.8rem,1.7vw,1.8rem);}
   .cc-public .cc-quran .cc-stage-main {padding-block:.35rem;}
 }
+
+.qr-scores {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25rem .45rem;}
+.qr-scores>div {display:flex;justify-content:space-between;gap:.25rem;padding:.28rem .4rem;background:var(--panel-soft);border-radius:5px;}
+.qr-official-controls {margin-top:.65rem;padding-top:.65rem;border-top:2px solid #b79b58;}
+.qr-official-controls h3,.qr-sticky h3 {margin:.35rem 0;font-size:.95rem;}
+.qr-official-controls p {margin:.3rem 0 .55rem;font-size:.8125rem;}
+/* On small screens the lead's additional official controls must not obscure
+   the reading area. Keep normal document scrolling for this expanded desk. */
+@media(max-width:899px){.qr-judge-page .qr-judging-workspace:has(.qr-official-controls) .qr-sticky{position:static;box-shadow:none;}}
+.qr-scores>div:first-child {grid-column:1/-1;}
+.qr-scores>div strong {white-space:nowrap;flex:none;font-variant-numeric:tabular-nums;}
+@media(min-width:900px){
+  .qr-judge-page .qr-sticky:has(.qr-official-controls) .cc-actions {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .qr-judge-page .qr-sticky:has(.qr-official-controls) .cc-actions button {font-size:.8rem;padding:.45rem;line-height:1.3;min-width:0;}
+  .qr-judge-page .qr-sticky:has(.qr-official-controls) .cc-actions .cc-primary {grid-column:1/-1;}
+}

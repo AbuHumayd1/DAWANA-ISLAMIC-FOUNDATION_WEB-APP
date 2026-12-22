@@ -261,7 +261,7 @@ def quran_results(state):
         if marks and len(marks) >= state['judges']:
             scores = [sum(mark.values()) for mark in marks.values()]
             total = sum(scores)/len(scores)
-            if state.get('guided'):
+            if state.get('guided') and not all('Memorisation' in mark for mark in marks.values()):
                 from .recitation import memory_units
                 count = len(state['decks'][entry['id']])
                 total = (memory_units(state,entry['id'])*len(scores)+sum(scores)*count)/(count*len(scores))

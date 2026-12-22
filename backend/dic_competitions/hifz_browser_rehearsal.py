@@ -125,9 +125,9 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                     participant_view = request(4, play, token=participant)
                     self.assertFalse({'passage', 'errors', 'cursor', 'my_question', 'marks'} & participant_view.keys())
                     if slot == 0:
-                        def mark(index, kind, cursor, action_id=None):
+                        def mark(index, kind, cursor, action_id=None, operation='mark_question'):
                             action_id = action_id or str(uuid4())
-                            result = request(index, desk, dict(action='mark_question', entry=entry, slot=slot,
+                            result = request(index, desk, dict(action=operation, entry=entry, slot=slot,
                                                       kind=kind, cursor=cursor, action_id=action_id))
                             return action_id, result
                         # Send simultaneous different judges' requests from distinct cookie jars.
@@ -150,9 +150,15 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                         mark(3, 'major_tajweed', 1)
                         pages[3].reload()
                         self.assertEqual(request(3, desk)['my_question']['scores']['Tajweed'], 27)
-                        mark(1, 'self_correction', 0)
+                        before = request(2, desk)['my_question']
+                        private_id, _ = mark(1, 'judge_correction', 1)
+                        self.assertEqual(request(2, desk)['my_question'], before)
+                        self.assertEqual(request(1, desk)['interventions'], 0)
+                        request(1, desk, dict(action='undo_question', entry=entry, slot=slot, action_id=private_id))
+                        self.assertEqual(request(2, desk)['my_question'], before)
+                        mark(1, 'self_correction', 0, operation='official_intervention')
                         for cursor in (1, 2, 3):
-                            mark(1, 'judge_correction', cursor)
+                            mark(1, 'judge_correction', cursor, operation='official_intervention')
                         self.assertEqual(request(1, desk)['interventions'], 3)
                         self.assertTrue(request(0, official)['closed'])
                     else:
