@@ -2,7 +2,7 @@ import {createTilawa,prepareMicrophone,cacheStorage} from '@tilawa/core/web'
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
-import {verifiedPassageMap,evaluateStreamingPosition,recognitionTiming} from './quranStreamingAlignment'
+import {verifiedPassageMap,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment'
 import {createVoiceCapturePump} from './voiceCapturePump.js'
 import captureWorkletUrl from './voiceCaptureWorklet.js?url'
 
@@ -54,6 +54,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
     assetBase:'https://tilawa.dev/v3/',wasmPaths:{wasm:new URL(wasmUrl,location.origin).href,mjs:new URL(wasmModuleUrl,location.origin).href},
     telemetry:false,wordVerifier:false,recordEvidence:false,signal,onProgress,storage})
   if(signal?.aborted||tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
+  const monotonicNow=()=>performance.timeOrigin+performance.now()
   let active=null,disposed=false
   async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null}){
     if(disposed||active)throw new Error('Recognition engine is already in use.')
@@ -102,9 +103,8 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
       // emits actual inferred coordinates; never advance by time or checker.
       unsubscribe=session.subscribe(event=>{
         if(closed||!isActive()||event.type!=='position')return
-        const callbackAt=performance.timeOrigin+performance.now()
-        const firstAudioAt=session.startedAt?Date.parse(session.startedAt):NaN
-        const timing=recognitionTiming(firstAudioAt,event.timeMs,callbackAt)
+        const callbackAt=monotonicNow(),captured=pump?.snapshot()
+        const timing=captureRecognitionTiming(captured?.capturedMs,captured?.lastReceivedAt,event.timeMs,callbackAt)
         const evaluation=timing?evaluateStreamingPosition(map,event,getPosition()):{position:null,reason:'stale-audio'}
         const word=event.observed?.[0]?.word,obs=event.observed?.[0]
         const candidate=word&&[word.surah,word.ayah,word.word].every(Number.isSafeInteger)?[word.surah,word.ayah,word.word].join(':'):null
@@ -129,7 +129,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
       if(context.state==='suspended')await context.resume()
       await context.audioWorklet.addModule(captureWorkletUrl)
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
-      pump=createVoiceCapturePump({pushAudio:(samples,rate)=>session.pushAudio(samples,rate),
+      pump=createVoiceCapturePump({clock:monotonicNow,pushAudio:(samples,rate)=>session.pushAudio(samples,rate),
         onState:data=>report({...data,reason:data.reason||state.reason}),
         onFatal:reason=>stop(reason==='audio-overrun'?'This device cannot keep up with live audio. Use manual tracking.':'Recognition failed. Use manual tracking.',reason)})
       if(sourceFile){
@@ -154,10 +154,10 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
         source.onended=()=>{if(!closed)fileEndTimer=setTimeout(()=>{if(!closed){stop();onStop('Audio file rehearsal ended. Manual tracking remains available.')}},2000)}
         source.start()
       }
-      const connectedAt=Date.now()
+      const connectedAt=monotonicNow()
       watchdog=setInterval(()=>{
         if(closed||!isActive()){stop();return}
-        const current=pump.snapshot(),now=Date.now()
+        const current=pump.snapshot(),now=monotonicNow()
         const noAudio=now-(current.lastReceivedAt??connectedAt)
         const stalled=current.queued>0&&now-(current.lastProcessedAt??current.startedAt??connectedAt)>5000
         if(noAudio>8000){stop('Microphone stopped delivering audio. Check the device and restart tracking.','capture-stalled');return}

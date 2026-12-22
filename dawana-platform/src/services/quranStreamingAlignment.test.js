@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming,streamingMovementInterval,evaluateStreamingPosition} from './quranStreamingAlignment.js'
+import {verifiedPassageMap,lockedCanonicalPosition,recognitionTiming,streamingMovementInterval,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment.js'
 
 // Synthetic metadata only. Use the exact same tokens on each side to verify
 // bounds; real recitation and complete Hafs reference comparison are measured separately.
@@ -58,4 +58,15 @@ test('diagnostics explain every alignment rejection without changing valid coord
  assert.deepEqual(evaluateStreamingPosition(map,event(word),2),{position:2,reason:'unchanged'})
  for(const [extra,reason] of [[{state:'acquiring'},'acquiring'],[{state:'lost'},'lost'],[{state:'ambiguous'},'ambiguous'],[{hold:'start'},'hold'],[{spanHold:true},'span-hold'],[{observed:[{word,confidence:.3,per:.01}]},'low-confidence'],[{observed:[{word,confidence:.9,per:.8}]},'high-per']])assert.equal(evaluateStreamingPosition(map,event(word,extra),0).reason,reason)
  assert.equal(evaluateStreamingPosition(map,event({surah:2,ayah:1,word:1}),0).reason,'outside-passage')
+})
+
+test('audio-clock anchoring avoids false wall-clock staleness but still rejects genuine backlog',()=>{
+  const captureAt=1700000030000
+  assert.deepEqual(captureRecognitionTiming(10160,captureAt,9800,captureAt+60),{recognitionMs:420,audioEventAt:captureAt-360,callbackAt:captureAt+60})
+  // Same capture clock, even after a long wall-time start delay.
+  assert.equal(captureRecognitionTiming(10160,captureAt+60000,9800,captureAt+60060).recognitionMs,420)
+  assert.equal(captureRecognitionTiming(10160,captureAt,6000,captureAt+10),null)
+  assert.equal(captureRecognitionTiming(10160,captureAt,9800,captureAt+3200),null)
+  assert.equal(captureRecognitionTiming(10160,captureAt,11000,captureAt+10),null)
+  assert.equal(captureRecognitionTiming(10160,null,9800,captureAt),null)
 })

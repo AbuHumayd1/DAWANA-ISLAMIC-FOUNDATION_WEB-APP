@@ -61,3 +61,18 @@ export function recognitionTiming(firstAudioAt,eventMs,callbackAt){
 export function streamingMovementInterval(rehearsal){
   return rehearsal===true?100:500
 }
+
+// The SDK event clock is measured in delivered audio, not elapsed wall time.
+// Anchor it to the latest real capture arrival and sample count, using the same
+// monotonic browser clock on both sides. This prevents false rejection when
+// a device's wall clock shifts or the audio graph starts late. Retain the
+// original three-second stale bound for genuine audio/inference backlog.
+export function captureRecognitionTiming(captureAudioMs,lastReceivedAt,eventMs,callbackAt){
+  if(![captureAudioMs,lastReceivedAt,eventMs,callbackAt].every(Number.isFinite)||captureAudioMs<0||eventMs<0)return null
+  const streamLag=captureAudioMs-eventMs
+  if(streamLag < -250||streamLag>3000||callbackAt<lastReceivedAt-250)return null
+  const audioEventAt=lastReceivedAt-Math.max(0,streamLag)
+  const recognitionMs=callbackAt-audioEventAt
+  if(recognitionMs>3000||recognitionMs < -250)return null
+  return {recognitionMs:Math.max(0,recognitionMs),audioEventAt,callbackAt}
+}

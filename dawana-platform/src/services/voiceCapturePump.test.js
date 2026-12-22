@@ -8,7 +8,7 @@ test('continuous serial inference keeps processing after first result, silence a
  for(let i=1;i<=30;i++){clock+=80;pump.receive({sequence:i,samples:new Float32Array(1280).fill(i%3===0?0:.25),sampleRate:16000})}
  for(let i=0;i<35;i++)await wait()
  assert.equal(seen.length,30);assert.equal(max,1)
- assert.deepEqual(pump.snapshot(),{received:30,processed:30,queued:0,dropped:0,inputDb:-120,lastReceivedAt:2400,lastProcessedAt:2400,startedAt:80,engineStatus:'listening',reason:null})
+ assert.deepEqual(pump.snapshot(),{received:30,processed:30,capturedMs:2400,queued:0,dropped:0,inputDb:-120,lastReceivedAt:2400,lastProcessedAt:2400,startedAt:80,engineStatus:'listening',reason:null})
 })
 test('bounded overload stops rather than silently dropping or reordering audio',async()=>{
  let resolve;const fatal=[];const p=createVoiceCapturePump({maxQueue:2,pushAudio:()=>new Promise(r=>resolve=r),onFatal:x=>fatal.push(x)})

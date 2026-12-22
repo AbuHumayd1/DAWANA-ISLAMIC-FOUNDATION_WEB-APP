@@ -4,8 +4,8 @@
 export const MAX_CAPTURE_QUEUE=40
 export function createVoiceCapturePump({pushAudio,onState=()=>{},onFatal=()=>{},clock=Date.now,maxQueue=MAX_CAPTURE_QUEUE}){
   const queue=[]
-  let running=false,closed=false,expected=1,received=0,processed=0,dropped=0,lastReceivedAt=null,lastProcessedAt=null,startedAt=null,inputDb=null,reason=null
-  const snapshot=()=>({received,processed,queued:queue.length+(running?1:0),dropped,inputDb,lastReceivedAt,lastProcessedAt,startedAt,
+  let running=false,closed=false,expected=1,received=0,processed=0,dropped=0,capturedMs=0,lastReceivedAt=null,lastProcessedAt=null,startedAt=null,inputDb=null,reason=null
+  const snapshot=()=>({received,processed,capturedMs,queued:queue.length+(running?1:0),dropped,inputDb,lastReceivedAt,lastProcessedAt,startedAt,
     engineStatus:closed?(reason==='off'?'stopped':'error'):running?'processing':'listening',reason})
   const publish=()=>{try{onState(snapshot())}catch{/* Diagnostics cannot interrupt capture. */}}
   function stop(why='off'){
@@ -34,7 +34,7 @@ export function createVoiceCapturePump({pushAudio,onState=()=>{},onFatal=()=>{},
        !Number.isFinite(sampleRate)||sampleRate<8000||sampleRate>192000){
       dropped++;stop('audio-overrun');return false
     }
-    expected++;received++;lastReceivedAt=clock()
+    expected++;received++;capturedMs+=samples.length/sampleRate*1000;lastReceivedAt=clock()
     if(startedAt===null)startedAt=lastReceivedAt
     let sum=0
     for(const value of samples)sum+=value*value
