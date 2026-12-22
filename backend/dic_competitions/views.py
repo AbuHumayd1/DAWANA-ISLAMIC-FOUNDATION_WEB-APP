@@ -226,7 +226,7 @@ def refresh_deadline(event):
         return event
     with transaction.atomic():
         locked = Event.objects.select_for_update().get(pk=event.pk)
-        if engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp()):
+        if not locked.state.get('ended_early') and engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp()):
             persist(locked, 'deadline')
         return locked
 
@@ -279,14 +279,19 @@ def quest_teams(e, cls, reps):
     return teams
 
 
+CANCELLED_QUEST = Q(kind='quest', state__ended_early=True) & Q(state__ended_early__isnull=False)
+
+
+def require_open_quest(event):
+    if event.kind == 'quest' and event.state.get('ended_early'):
+        raise NotFound('This match or tournament has ended.')
+
+
 def quest_readiness(e, state):
     used = set()
     for old in Event.objects.filter(edition=e, kind='quest', state__class_label=state['class_label']).filter(
-            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
-        if old.state.get('ended_early'):
-            used.update(old.state['board'][index]['id'] for index in old.state['used'])
-        else:
-            used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
+            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(CANCELLED_QUEST):
+        used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
         for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
             used.update(r['question'] for r in histories)
     primary = [q for q in questions(e, state['class_label']) if q['id'] not in used]
@@ -476,7 +481,7 @@ class EventsView(CompetitionOfficial):
         if not (perm(request.user, 'host_event') or perm(request.user, 'judge_event')):
             raise PermissionDenied('Competition official permission required.')
         e = edition(request)
-        records = Event.objects.filter(edition=e).order_by('-created_at')
+        records = Event.objects.filter(edition=e).exclude(CANCELLED_QUEST).order_by('-created_at')
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, guided=r.state.get('guided',False), phase=r.state['phase'],
@@ -625,7 +630,9 @@ class EventView(CompetitionOfficial):
             if request.user.pk not in event.state.get('judge_ids', []) or not assigned_judge(event, request.user):
                 raise Http404
             return event
-        return get_object_or_404(records, pk=pk, edition=edition(request))
+        event = get_object_or_404(records, pk=pk, edition=edition(request))
+        require_open_quest(event)
+        return event
 
     def get(self, request, pk):
         event = self.get_event(request, pk)
@@ -635,6 +642,7 @@ class EventView(CompetitionOfficial):
             if event.kind != 'quran' or not assigned_judge(event, request.user):
                 raise PermissionDenied('You are not assigned to this Quran competition.')
         event = refresh_deadline(event)
+        require_open_quest(event)
         result = valid_event_state(event, role)
         if role == 'host':
             result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
@@ -745,9 +753,14 @@ class EventView(CompetitionOfficial):
                   .exclude(state__phase='finished').exists(), 'End the Kahoot break first.')
             s.update(phase='finished', paused=False, deadline=None, ended_early=True)
             if event.kind == 'quest':
-                s.update(question=None, selected=None, answer=None)
-            else:
-                s.update(registration=False, current=None)
+                # Keep the event identity and closure audit, with no playable match state.
+                event.state = {key: s[key] for key in (
+                    'phase', 'ended_early', 'class_id', 'class_label', 'rehearsal', 'open_play',
+                ) if key in s}
+                Access.objects.filter(event=event).delete()
+                persist(event, a, request.user)
+                return Response(dict(ended_early=True))
+            s.update(registration=False, current=None)
             persist(event, a, request.user)
             return self.get(request, pk)
         if a == 'reset_open_play':
@@ -1064,6 +1077,7 @@ class CamperKahootView(PortalView):
 
 class PlayView(PublicCompetition):
     def get_access(self, request, event):
+        require_open_quest(event)
         auth = request.headers.get('Authorization', '')
         if not auth.startswith('Bearer ') or len(auth) > 100:
             raise Http404
@@ -1079,7 +1093,9 @@ class PlayView(PublicCompetition):
         access = self.get_access(request, event)
         if access.role == 'seat' and access.match != event.state['match']:
             raise NotFound('This contestant link has expired.')
-        return Response(valid_event_state(refresh_deadline(event), access.role, access))
+        event = refresh_deadline(event)
+        require_open_quest(event)
+        return Response(valid_event_state(event, access.role, access))
 
     @transaction.atomic
     def post(self, request, pk):
