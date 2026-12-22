@@ -1,6 +1,6 @@
 // Coalesce candidates while a previous position write is still being committed
 // to React's view. Never send a second request with the previous view revision.
-export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},interval=100,clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
+export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},interval=100,allowRelocalization=false,clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
   let pending=null,timer=null,inFlight=false,minRevision=0,lastSend=-Infinity,closed=false
   const notify=(kind,candidate)=>{try{onEvent(kind,candidate)}catch{}}
   const schedule=(delay=50)=>{
@@ -16,7 +16,7 @@ export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},
     const state=getState()
     if(!state||state.revision<minRevision){notify('writer-not-ready',item);schedule();return}
     if(item.position===state.position){pending=null;notify('unchanged',item);return}
-    if(item.position-state.position>16||item.position-state.position<-8){pending=null;notify('position-jump',item);return}
+    if((item.position-state.position>16||item.position-state.position<-8)&&!(allowRelocalization&&item.diagnostic?.relocalizedFrom===state.position)){pending=null;notify('position-jump',item);return}
     const delay=interval-(now-lastSend)
     if(delay>0){notify('deferred',item);schedule(delay);return}
     pending=null;inFlight=true;lastSend=now
@@ -24,7 +24,7 @@ export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},
     // associate the recognized candidate with the subsequent committed frame.
     notify('sending',item)
     try{
-      const ok=await send(item.position,state)
+      const ok=await send(item.position,state,item.diagnostic)
       if(closed||!isActive())return
       if(ok!==true){notify('write-rejected',item);stop();return}
       minRevision=state.revision+1
@@ -39,3 +39,4 @@ export function createMovementDispatcher({getState,send,isActive,onEvent=()=>{},
   }
   return {offer,stop}
 }
+

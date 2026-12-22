@@ -38,11 +38,22 @@ export function evaluateStreamingPosition(passageMap,event,current,{rehearsal=fa
   const ayah=passageMap?.mapping.get(`${ref.surah}:${ref.ayah}`)
   if(!ayah||ref.word<1||ref.word>ayah.count)return reject('outside-passage')
   const pos=ayah.start+ref.word-1
+  // Re-localization is deliberately stricter than forward following. A long
+  // jump or any rewind needs fresh, unique multi-word acoustic evidence, not
+  // just one repeated word or the recognizer's expected-next location.
+  const delta=pos-current
+  if(rehearsal===true&&(delta<0||delta>16)){
+    const span=uniqueAcousticSpan(passageMap,event,pos)
+    if(span<2||!Number.isFinite(observed.confidence)||observed.confidence<(event.spanHold ? .90 : .80)||observed.confidence>1||
+       !Number.isFinite(observed.per)||observed.per<0||observed.per>.08)
+      return reject('uncertain-relocation')
+    return {position:pos,reason:'accepted',relocalizedFrom:current}
+  }
   // A span hold in Tilawa defers pronunciation accusations across parallel
   // phrases; it is not itself a loss of the locked acoustic position. In a
   // private, declared-passage rehearsal only, admit a uniquely located span.
   // Never use expected words, alternatives, or infer intermediate positions.
-  const unique=rehearsal===true&&uniqueAcousticSpan(passageMap,event,pos)&&Number.isFinite(observed.per)&&observed.per>=0&&observed.per<=0.08
+  const unique=rehearsal===true&&uniqueAcousticSpan(passageMap,event,pos)>0&&Number.isFinite(observed.per)&&observed.per>=0&&observed.per<=0.08
   const adjacent=unique&&pos>=current&&pos-current<=1
   // A low-confidence continuation is unsafe after a pause or lost evidence.
   // Require the last accepted acoustic coordinate (not a timer or UI guess)
@@ -71,7 +82,7 @@ function uniqueAcousticSpan(map,event,position){
   for(let i=0;i<=map.words.length-phrase.length;i++){
     if(phrase.every((word,j)=>map.words[i+j]===word)&&++occurrences>1)return false
   }
-  return occurrences===1
+  return occurrences===1?(new Set(phrase).size>1?phrase.length:1):0
 }
 export function lockedCanonicalPosition(passageMap,event,current){
   return evaluateStreamingPosition(passageMap,event,current).position
@@ -105,3 +116,4 @@ export function captureRecognitionTiming(captureAudioMs,lastReceivedAt,eventMs,c
   if(recognitionMs>3000||recognitionMs < -250)return null
   return {recognitionMs:Math.max(0,recognitionMs),audioEventAt,callbackAt}
 }
+

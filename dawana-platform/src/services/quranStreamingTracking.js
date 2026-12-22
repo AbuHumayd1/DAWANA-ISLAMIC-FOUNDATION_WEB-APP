@@ -121,9 +121,10 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
           rejected:state.rejected+(rejected?1:0),rejectionReasons:counts,
           latestCandidate:candidate,confidence:Number.isFinite(obs?.confidence)?obs.confidence:null,
           per:Number.isFinite(obs?.per)?obs.per:null,position:getPosition(),reason:evaluation.reason})
-        try{void Promise.resolve(onPosition(evaluation.position,evaluation.position===null?null:{kind:'recognition',...timing,position:evaluation.position})).catch(()=>{})}catch{}
+        try{void Promise.resolve(onPosition(evaluation.position,evaluation.position===null?null:{kind:'recognition',...timing,position:evaluation.position,...(Number.isSafeInteger(evaluation.relocalizedFrom)?{relocalizedFrom:evaluation.relocalizedFrom}:{})})).catch(()=>{})}catch{}
       }}
-      await request('open',{sessionId,declared:map.declared})
+      const finalAyah=map.declared&&map.mapping.get(`${map.declared.surah}:${map.declared.toAyah}`)
+      await request('open',{sessionId,declared:map.declared,repeatEnd:rehearsal&&finalAyah?{surah:map.declared.surah,ayah:map.declared.toAyah,word:finalAyah.count}:null})
       stream=await prepared.stream
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
       const context=prepared.context
@@ -176,3 +177,4 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
   }
   return {open,dispose:()=>{if(disposed)return;disposed=true;active?.();fail()}}
 }
+

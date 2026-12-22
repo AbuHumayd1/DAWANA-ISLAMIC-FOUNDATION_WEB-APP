@@ -14,7 +14,7 @@ const REASON_LABELS={
   acquiring:'Acquiring a reliable position',ambiguous:'Ambiguous word match',lost:'Position lost',
   hold:'Position held','span-hold':'Waiting for a clearer phrase','low-confidence':'Low confidence',
   'high-per':'Phoneme error rate too high','outside-passage':'Candidate outside passage',
-  'position-jump':'Position jump rejected','stale-audio':'Stale audio rejected',
+  'position-jump':'Position jump rejected','uncertain-relocation':'Waiting for a unique repeated phrase','stale-audio':'Stale audio rejected',
   unchanged:'Same word; no movement','writer-not-ready':'Tracking writer not ready',
   deferred:'Update deferred','write-rejected':'Tracking update rejected',
   'audio-overrun':'Audio input queue overrun','microphone-ended':'Microphone disconnected',
@@ -108,3 +108,4 @@ export function canonicalHighlight(passage,index){
 export const voiceMicLabel=value=>MIC_STATUS[value]??(value==='unknown'?'Unrecognised microphone status':'Not reported')
 export const voiceEngineLabel=value=>ENGINE_STATUS[value]??(value==='unknown'?'Unrecognised engine status':'Not reported')
 export const voiceReasonLabel=value=>REASON_LABELS[value]??'Not reported'
+

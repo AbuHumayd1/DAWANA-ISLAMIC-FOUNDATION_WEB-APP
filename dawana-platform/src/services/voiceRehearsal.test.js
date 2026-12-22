@@ -26,3 +26,14 @@ test('rehearsal isolates writer, rejects stale moves, expires without storing a 
   assert.deepEqual(state,{position:0,paused:false,revision:2})
   assert.equal(applyRehearsalTracking(state,request('auto_move',2,{session:'local',position:3}),40,121002).ok,false)
 })
+
+
+test('explicit local re-localization stays in the same writer and passage after the final word',()=>{
+ let s=applyRehearsalTracking(initialRehearsalTracking(),request('start_auto',0,{session:'local'}),30,1000).state
+ for(const position of [14,29])s=applyRehearsalTracking(s,request('auto_move',s.revision,{session:'local',position}),30,1000).state
+ assert.equal(applyRehearsalTracking(s,request('auto_move',s.revision,{session:'local',position:1}),30,1000).ok,false)
+ assert.equal(applyRehearsalTracking(s,request('auto_relocalize',s.revision,{session:'local',position:1,relocalized_from:28}),30,1000).ok,false)
+ assert.equal(applyRehearsalTracking(s,request('auto_relocalize',s.revision,{session:'wrong',position:1,relocalized_from:29}),30,1000).ok,false)
+ const next=applyRehearsalTracking(s,request('auto_relocalize',s.revision,{session:'local',position:1,relocalized_from:29}),30,1000)
+ assert.equal(next.ok,true);assert.equal(next.state.position,1);assert.equal(next.state.session,'local');assert.equal(next.state.epoch,s.epoch)
+})

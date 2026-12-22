@@ -24,10 +24,10 @@ export function applyRehearsalTracking(raw,detail,wordCount,now=Date.now()){
     if(state.paused||typeof detail.session!=='string'||!detail.session)return {ok:false,state}
     return {ok:true,state:{...reset(),mode:'automatic',epoch:state.revision+1,session:detail.session,leaseUntil:now+leaseMs}}
   }
-  if(mode==='auto_move'||mode==='stop_auto'){
+  if(mode==='auto_move'||mode==='auto_relocalize'||mode==='stop_auto'){
     if(state.mode!=='automatic'||state.session!==detail.session||state.paused)return {ok:false,state}
     if(mode==='stop_auto')return {ok:true,state:reset()}
-    if(!validPosition||detail.position-state.position>16||detail.position-state.position<-8)return {ok:false,state}
+    if(!validPosition|| (mode==='auto_relocalize'?detail.relocalized_from!==state.position:detail.position-state.position>16||detail.position-state.position<-8))return {ok:false,state}
     if(detail.position===state.position)return {ok:true,state}
     return {ok:true,state:{...state,position:detail.position,revision:state.revision+1,leaseUntil:now+leaseMs}}
   }
@@ -40,3 +40,4 @@ export function applyRehearsalTracking(raw,detail,wordCount,now=Date.now()){
   }
   return {ok:false,state}
 }
+

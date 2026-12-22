@@ -95,3 +95,20 @@ test('rehearsal holds low-confidence positions after a break in acoustic evidenc
  assert.equal(evaluateStreamingPosition(map,e,0,{rehearsal:true,previousEvidence:{position:0,timeMs:2200}}).position,1)
  assert.equal(evaluateStreamingPosition(map,e,0,{rehearsal:true}).position,null)
 })
+
+
+test('rehearsal can rewind from final word only with an unambiguous multi-word acoustic span',()=>{
+ const words=Array.from({length:30},(_,i)=>'كلمة'+String.fromCodePoint(0x628+Math.floor(i/10),0x633+i%10))
+ const ref=words.map((w,i)=>({s:1,a:i+1,w:[w]}))
+ const long=verifiedPassageMap({lines:words.map(w=>[w]),ayah_starts:words.map((_,i)=>[i,'1:'+(i+1)])},ref)
+ const first={surah:1,ayah:1,word:1},second={surah:1,ayah:2,word:1}
+ const e={type:'position',state:'locked',timeMs:32000,observed:[{word:second,span:{start:first,end:second},confidence:.9,per:.02}]}
+ assert.deepEqual(evaluateStreamingPosition(long,e,29,{rehearsal:true}),{position:1,reason:'accepted',relocalizedFrom:29})
+ assert.equal(evaluateStreamingPosition(long,e,29).position,null)
+ assert.equal(evaluateStreamingPosition(long,{...e,state:'ambiguous'},29,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(long,{...e,observed:[{...e.observed[0],span:{start:second,end:second}}]},29,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(long,{...e,observed:[{...e.observed[0],confidence:.7}]},29,{rehearsal:true}).position,null)
+ const duplicate=[...words];duplicate[20]=words[0];duplicate[21]=words[1]
+ const twin=verifiedPassageMap({lines:duplicate.map(w=>[w]),ayah_starts:duplicate.map((_,i)=>[i,'1:'+(i+1)])},duplicate.map((w,i)=>({s:1,a:i+1,w:[w]})))
+ assert.equal(evaluateStreamingPosition(twin,e,29,{rehearsal:true}).position,null)
+})

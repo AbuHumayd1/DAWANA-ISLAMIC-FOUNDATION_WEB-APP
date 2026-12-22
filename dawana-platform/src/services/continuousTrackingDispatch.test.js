@@ -41,3 +41,15 @@ test('synchronous local controller advances multiple candidates without waiting 
   assert.equal(current.position,3);assert.equal(rendered.position,0)
  }finally{d.stop()}
 })
+
+
+test('only private evidence-bound dispatcher admits a distant rewind from its current revision',async()=>{
+ for(const allowed of [false,true]){
+   let current={revision:12,position:29},calls=[]
+   const d=createMovementDispatcher({getState:()=>current,isActive:()=>true,interval:0,allowRelocalization:allowed,send:async(p,s,diagnostic)=>{calls.push([p,diagnostic.relocalizedFrom]);current={position:p,revision:s.revision+1};return true}})
+   try{
+     d.offer(2,{relocalizedFrom:28});await delay(10);assert.equal(calls.length,0)
+     d.offer(2,{relocalizedFrom:29});await delay(10);assert.equal(calls.length,allowed?1:0)
+   }finally{d.stop()}
+ }
+})

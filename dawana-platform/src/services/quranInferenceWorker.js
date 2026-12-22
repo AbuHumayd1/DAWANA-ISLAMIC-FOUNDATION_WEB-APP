@@ -1,4 +1,5 @@
 import {createTilawa,cacheStorage} from '@tilawa/core/web'
+import {createRepeatRecovery} from './recitationRepeatRecovery.js'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
 
@@ -10,7 +11,7 @@ export const REFERENCE_SHA='9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c79727
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
 
 
-let tilawa=null,session=null,sessionId=null,unsubscribe=null
+let tilawa=null,session=null,sessionId=null,unsubscribe=null,recovery=null,declared=null
 async function prepare(reference,modelFile){
   // The library validates downloads but only checks the size of cached bytes.
   // Independently verify every model load, including a local operator-selected file.
@@ -43,10 +44,21 @@ async function prepare(reference,modelFile){
   if(tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
 
 }
-function close(){
+function disposeSession(){
   unsubscribe?.();unsubscribe=null
-  const previous=session;session=null;sessionId=null
+  const previous=session;session=null
   previous?.dispose()
+}
+function close(){disposeSession();sessionId=null;recovery=null;declared=null}
+function openSession(){
+  const current=session=declared?tilawa.startMemorization(declared):tilawa.startFreeRecitation()
+  const key=sessionId
+  unsubscribe=current.subscribe(event=>{
+    if(session!==current||event.type!=='position')return
+    recovery?.observe(event)
+    self.postMessage({type:'position',sessionId:key,value:recovery?recovery.translate(event):event})
+  })
+  current.onEnded(()=>{if(session===current)self.postMessage({type:'ended',sessionId:key})})
 }
 self.onmessage=async({data})=>{
   const {id,type,value={}}=data
@@ -55,14 +67,12 @@ self.onmessage=async({data})=>{
     else if(type==='open'){
       if(!tilawa||session)throw new Error('Engine not available')
       sessionId=value.sessionId
-      const current=session=value.declared?tilawa.startMemorization(value.declared):tilawa.startFreeRecitation()
-      const key=sessionId
-      unsubscribe=current.subscribe(event=>{
-        if(session===current&&event.type==='position')self.postMessage({type:'position',sessionId:key,value:event})
-      })
-      current.onEnded(()=>{if(session===current)self.postMessage({type:'ended',sessionId:key})})
+      declared=value.declared
+      recovery=value.repeatEnd?createRepeatRecovery(value.repeatEnd,declared):null
+      openSession()
     }else if(type==='push'){
       if(!session||sessionId!==value.sessionId)throw new Error('Session not available')
+      if(recovery?.before(value.samples,value.rate)){disposeSession();openSession()}
       await session.pushAudio(value.samples,value.rate)
     }else if(type==='close'){
       if(sessionId===value.sessionId)close()
@@ -70,3 +80,4 @@ self.onmessage=async({data})=>{
     self.postMessage({type:'result',id,ok:true})
   }catch{self.postMessage({type:'result',id,ok:false})}
 }
+
