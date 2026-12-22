@@ -138,6 +138,18 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 post(desks[1], desk_path, 'track_position', expected=403, **auto)
                 post(participant, play, 'track_position', expected=403, **auto)
                 post(projector, play, 'track_position', expected=403, **auto)
+                self.assertFalse(staff.get(path).data['automatic_tracking_enabled'])
+                self.assertFalse(desks[0].get(desk_path).data['automatic_tracking_enabled'])
+                post(staff, path, 'track_position', expected=400, **auto)
+                post(desks[0], desk_path, 'configure_auto_tracking', expected=403, enabled=True)
+                post(projector, play, 'configure_auto_tracking', expected=403, enabled=True)
+                post(participant, play, 'configure_auto_tracking', expected=403, enabled=True)
+                post(staff, path, 'configure_auto_tracking', expected=400, enabled='true')
+                enabled = post(staff, path, 'configure_auto_tracking', enabled=True)
+                self.assertTrue(enabled.data['automatic_tracking_enabled'])
+                self.assertTrue(desks[0].get(desk_path).data['automatic_tracking_enabled'])
+                self.assertNotIn('automatic_tracking_enabled', projector.get(play).data)
+                self.assertNotIn('automatic_tracking_enabled', participant.get(play).data)
                 post(staff, path, 'track_position', **auto)
                 self.assertEqual(projector.get(play).data['tracking'],
                                  {'position': 1, 'paused': False, 'revision': 5, 'mode': 'automatic', 'epoch': 5})
@@ -185,6 +197,41 @@ class LiveHifzTests(PortalFixtures, TestCase):
                      **dict(movement, tracking_revision=after_pause['revision']))
                 self.assertEqual(projector.get(play).data['tracking']['position'], 5)
                 self.assertEqual(desks[0].get(desk_path).data['my_question']['scores'], before)
+                # Host disable is independent of scores and does not depend on a
+                # potentially stale game version from before a microphone write.
+                post(desks[0], desk_path, 'track_position',
+                     **dict(auto, tracking_revision=after_pause['revision']))
+                state_before_disable = projector.get(play).data['tracking']
+                response = staff.post(path, {'action':'configure_auto_tracking','version':0,'enabled':False},
+                                      format='json')
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertFalse(response.data['automatic_tracking_enabled'])
+                disabled = projector.get(play).data['tracking']
+                self.assertEqual(disabled['position'], state_before_disable['position'])
+                self.assertNotIn('mode', disabled)
+                self.assertFalse(desks[0].get(desk_path).data['automatic_tracking_enabled'])
+                post(desks[0], desk_path, 'track_position', expected=400,
+                     **dict(movement, tracking_revision=disabled['revision'], position=7))
+                post(desks[0], desk_path, 'track_position', slot=slot, mode='move',
+                     position=6, tracking_revision=disabled['revision'])
+                self.assertEqual(projector.get(play).data['tracking']['position'], 6)
+                self.assertEqual(desks[0].get(desk_path).data['my_question']['scores'], before)
+                # The rehearsal endpoint never creates or edits official records.
+                snapshot = Event.objects.get(pk=pk)
+                audit_count = Audit.objects.count()
+                rehearsal_path = '/api/v1/dic/operations/competitions/voice-rehearsal/'
+                rehearsal = staff.get(rehearsal_path)
+                self.assertEqual(rehearsal.status_code, 200, rehearsal.data)
+                self.assertEqual(rehearsal['Cache-Control'], 'no-store')
+                self.assertEqual(set(rehearsal.data), {'passage'})
+                self.assertEqual(rehearsal.data['passage'], recitation.microphone_rehearsal_passage())
+                self.assertEqual(staff.post(rehearsal_path, {}, format='json').status_code, 405)
+                self.assertIn(desks[0].get(rehearsal_path).status_code, (401, 403))
+                self.assertIn(APIClient().get(rehearsal_path).status_code, (401, 403))
+                current = Event.objects.get(pk=pk)
+                self.assertEqual(current.state, snapshot.state)
+                self.assertEqual(current.version, snapshot.version)
+                self.assertEqual(Audit.objects.count(), audit_count)
                 marks = [('hesitation', 1), ('minor_tajweed', 1), ('major_tajweed', 1),
                          ('self_correction', 0), ('judge_correction', 2), ('judge_correction', 2), ('judge_correction', 2)]
                 for index, (kind, desk) in enumerate(marks):

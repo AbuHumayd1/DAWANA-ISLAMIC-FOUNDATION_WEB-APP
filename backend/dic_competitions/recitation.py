@@ -150,6 +150,16 @@ def passage(pair):
                 ayah_starts=ayah_starts)
 
 
+def microphone_rehearsal_passage():
+    # A fixed, familiar public surah, generated from the same verified Hafs
+    # source. Never inspect an Event, contestant, or allocated question deck.
+    data = verses()
+    references = [f'1:{n}' for n in range(1, 8)]
+    require([row[1] for row in data[:7]] == references,
+            'The verified rehearsal passage is unavailable.')
+    return passage((0, 6))
+
+
 def setup(judges):
     return dict(guided=True, registration=True, phase='ready', paused=False, deadline=None,
                 categories=CATEGORIES, criteria=CRITERIA, judges=len(judges), judge_ids=judges,
@@ -292,6 +302,7 @@ def apply_tracking(s, d, actor=None):
             'Choose a tracking action.')
     # Local recognition sends only a bounded word index, never speech or text.
     if mode in ('start_auto', 'auto_move', 'stop_auto'):
+        require(s.get('automatic_tracking_enabled') is True, 'The host has disabled automatic tracking. Use manual tracking.')
         require(set(d) <= {'action', 'version', 'phase', 'index', 'generation', 'entry',
                            'slot', 'tracking_revision', 'mode', 'position', 'session'},
                 'Send a reading position only.')
@@ -349,6 +360,18 @@ def revoke_automatic_tracking(s):
         r['tracking'] = current
 
 
+def configure_automatic_tracking(s, enabled):
+    require(s.get('guided') and s.get('question_scoring') and
+            s.get('phase') in ('ready', 'reciting') and type(enabled) is bool,
+            'Choose an automatic tracking preference for an active Hifz competition.')
+    if s.get('automatic_tracking_enabled', False) is enabled:
+        return False
+    if not enabled:
+        revoke_automatic_tracking(s)
+    s['automatic_tracking_enabled'] = enabled
+    return True
+
+
 def project(s, role):
     private = role in ('host','judge')
     pid = s['current']
@@ -356,6 +379,7 @@ def project(s, role):
     if role == 'host':
         out['absent'] = s.get('absent', [])
     if private:
+        out['automatic_tracking_enabled'] = s.get('automatic_tracking_enabled') is True
         out['registration'] = s['registration']
         out['lead_id'] = next(iter(s['judge_ids']), None)
         out['scored'] = {k:len(v) for k,v in s['marks'].items()}

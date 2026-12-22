@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
+import {VoiceRehearsal} from './VoiceRehearsal'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
 import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, joinLink, postOfficial } from './competitionApi'
@@ -522,6 +523,7 @@ export default function CompetitionCentre({user}){
   const base = '/dic/operations/competitions'
   const [initialParent,setInitialParent]=useState('')
   const [creating,setCreating]=useState(false)
+  const [voiceRehearsal,setVoiceRehearsal]=useState(false)
   const [editingSetup,setEditingSetup]=useState(false)
   const [roster,setRoster]=useState(null)
   const [events,setEvents]=useState([])
@@ -537,6 +539,7 @@ export default function CompetitionCentre({user}){
   const names = {quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition',bank:'Question Studio',results:'Results'}
   const pages = [['quest',host],['live',host],['quran',host||judge],['bank',canBank],['results',host||judge]].filter(([,allowed])=>allowed)
   const tab = pages.some(([key])=>key===section) ? section : undefined
+  useEffect(()=>{setVoiceRehearsal(false)},[tab,id])
   const load=async()=>{
     if (!tab || tab==='bank') return
     await Promise.all([
@@ -689,6 +692,8 @@ export default function CompetitionCentre({user}){
             ({quest:id?'DIC Quest tournament':'Choose a class to run its tournament or play a separate match.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
         </div>
         <div className="cc-actions">
+          {host&&!id&&!creating&&tab==='quran'&&
+            <Btn disabled={busy} onClick={()=>setVoiceRehearsal(value=>!value)}>{voiceRehearsal?'Close microphone rehearsal':'Microphone rehearsal'}</Btn>}
           {host&&!id&&!creating&&tab==='quran'&&judge&&
             <Btn disabled={busy} onClick={playNow}>Try with a sample contestant</Btn>}
           {host&&!id&&['live','quran'].includes(tab)&&
@@ -716,6 +721,7 @@ export default function CompetitionCentre({user}){
         : <p>Loading classes…</p>)}
       {!id&&!creating&&tab==='live'&&<p className="cc-action-hint">Create a new game for a fresh PIN, or open an existing lobby to keep its PIN and players.</p>}
       {!id&&!creating&&tab==='quran'&&<p className="cc-action-hint">Camper sign-up opens registration in the Camper Portal. The sample contestant is for trying out the judging controls.</p>}
+      {host&&!id&&!creating&&tab==='quran'&&voiceRehearsal&&<VoiceRehearsal onClose={()=>setVoiceRehearsal(false)}/>}
       {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>openEvent(e.id)}>{e.ended_early?'View closed session':e.phase==='finished'?'View results':e.phase==='lobby'?'Open lobby':e.phase==='ready'?'Open competition':'Resume game'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Create a new game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
       {id&&game?.kind==='live'&&game.phase==='finished'&&game.parent&&<Btn primary onClick={()=>openEvent(game.parent,events.find(e=>e.id===game.parent)?.kind||'quest')}>Return to paused competition</Btn>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}

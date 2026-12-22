@@ -11,6 +11,10 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
   const [status,setStatus]=useState('')
   const [checking,setChecking]=useState(false)
   const [active,setActive]=useState(false)
+  const [modelStatus,setModelStatus]=useState('idle')
+  const [modelMessage,setModelMessage]=useState('')
+  const model=useRef(null)
+  const modelLoad=useRef(null)
   const control=useRef(null)
   const latest=useRef(null)
   const live=useRef(true)
@@ -46,6 +50,9 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
     return ()=>{
       live.current=false
       stop()
+      modelLoad.current?.abort()
+      void model.current?.dispose()
+      model.current=null
       window.removeEventListener('offline',offline)
       window.removeEventListener('pagehide',offline)
       document.removeEventListener('visibilitychange',visibility)
@@ -60,6 +67,22 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
     }
   },[connected,identity,game.closed,game.paused,game.tracking?.revision,game.tracking?.epoch,game.tracking?.paused])
 
+  async function prepareModel(modelFile=null){
+    if(modelLoad.current||model.current)return
+    const abort=new AbortController();modelLoad.current=abort
+    setModelStatus('loading');setModelMessage('Loading the local Qur’an engine…')
+    try{
+      const {prepareQuranStreaming}=await import('../../services/quranStreamingTracking')
+      if(abort.signal.aborted)return
+      const engine=await prepareQuranStreaming({signal:abort.signal,modelFile,onProgress:p=>{
+        if(live.current&&!abort.signal.aborted)setModelMessage(p.stage==='model'?`Downloading local model · ${Math.round(p.fraction*100)}%`:'Preparing local recognition…')
+      }})
+      if(!live.current||abort.signal.aborted){void engine.dispose();return}
+      model.current=engine;setModelStatus('ready');setModelMessage('Qur’an model ready. Microphone is off.')
+    }catch{if(live.current&&!abort.signal.aborted){setModelStatus('failed');setModelMessage('The local model could not be prepared. Use manual or supported device recognition.')}}
+    finally{if(modelLoad.current===abort){modelLoad.current=null;if(live.current&&abort.signal.aborted)setModelStatus('idle')}}
+  }
+  function cancelPrepare(){modelLoad.current?.abort();setModelStatus('cancelling');setModelMessage('Cancelling model preparation…')}
   async function check(){
     setChecking(true)
     const available=await localSpeechAvailability()
@@ -78,10 +101,10 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
       await now.action('track_position',trackingDetails(now.game,'manual'))
     }
   }
-  async function start(){
+  async function start(provider='native'){
     const current=latest.current
     if(!current.connected||current.busy||current.game.tracking.paused||control.current)return
-    if(availability!=='available'||document.hidden||!navigator.onLine)return
+    if((provider==='native'?availability!=='available':!model.current)||document.hidden||!navigator.onLine)return
     // Safeguard: one explicit activation per browser and passage; no remembered
     // permission or background auto-start, even with a granted microphone.
     const session=crypto.randomUUID()
@@ -90,24 +113,28 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
     control.current=running
     setActive(true);setStatus('Waiting for local microphone permission…')
     try{
-      running.recognizer=await openLocalArabicRecognition({
-        isActive:()=>control.current===running&&live.current&&!document.hidden,
-        onStop:message=>{if(control.current===running)stop(message,true)},
-        onWords:async words=>{
-          const now=latest.current, state=now.game.tracking
-          if(control.current!==running||!running.confirmed||!now.connected||now.identity!==running.identity||
-             state?.epoch!==running.epoch||state?.paused||now.game.closed||document.hidden)return
-          const position=words&&alignRecitedWords(now.game.passage.lines,words,state.position)
-          if(position==null){setStatus('Listening · holding position until a clear match');return}
-          setStatus('Listening · matched passage')
-          if(position===state.position||running.inFlight||now.busy||Date.now()-running.lastSend<AUTO_INTERVAL)return
-          running.inFlight=true;running.lastSend=Date.now()
-          // Position only. No spoken text, confidence values or audio leave the browser.
-          const confirmed=await now.action('track_position',trackingDetails(now.game,'auto_move',{position,session}))
-          running.inFlight=false
-          if(confirmed!==true&&control.current===running)stop('Position update was not confirmed. Check the passage and use manual tracking.',true)
-        }
-      })
+      const isActive=()=>control.current===running&&live.current&&!document.hidden
+      const onStop=message=>{if(control.current===running)stop(message,true)}
+      const onPosition=async position=>{
+        const now=latest.current, state=now.game.tracking
+        if(!isActive()||!running.confirmed||!now.connected||now.identity!==running.identity||
+           state?.epoch!==running.epoch||state?.paused||now.game.closed)return
+        if(position==null){setStatus('Listening · holding position until a clear match');return}
+        setStatus('Listening · matched passage')
+        if(position===state.position||running.inFlight||now.busy||Date.now()-running.lastSend<(provider==='quran'?500:AUTO_INTERVAL))return
+        running.inFlight=true;running.lastSend=Date.now()
+        // Only a canonical word index is sent, never audio, transcripts or assessments.
+        let confirmed=false
+        try{confirmed=await now.action('track_position',trackingDetails(now.game,'auto_move',{position,session}))}catch{/* A tracking transport failure must not affect judging. */}
+        finally{running.inFlight=false}
+        if(confirmed!==true&&control.current===running)stop('Position update was not confirmed. Check the passage and use manual tracking.',true)
+      }
+      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,getPosition:()=>latest.current.game.tracking.position}):
+        await openLocalArabicRecognition({isActive,onStop,onWords:words=>{
+          const now=latest.current
+          if(!isActive()||!now.game.passage||!now.game.tracking)return
+          return onPosition(words&&alignRecitedWords(now.game.passage.lines,words,now.game.tracking.position))
+        }})
       if(control.current!==running){running.recognizer.stop();return}
       // Request the microphone while the explicit button activation is fresh,
       // then acquire the authenticated writer. No result is sent before the grant.
@@ -129,13 +156,19 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop}){
     <summary>Experimental voice tracking · {active?'Microphone requested':remoteAutomatic?'Automatic position armed; not listening here':'Off'}</summary>
     <p>Optional on-device Arabic speech recognition. It only follows the open passage; it cannot assess recitation or change marks. Obtain consent and use an approved microphone before enabling.</p>
     <p>If no confirmed position update occurs for two minutes, the microphone stops and manual tracking remains available. Audio is not uploaded by this feature. If the browser cannot guarantee local Arabic recognition, manual tracking remains available. Rehearse before using with campers.</p>
+    <p>Qur’an streaming model: one-time local preparation (about 25 MB model plus runtime/reference). No contestant audio is sent to the provider. Prepare before the competition. Recognition by Tilawa (MIT).</p>
+    {['idle','failed'].includes(modelStatus)&&<button type="button" className="cc-button" disabled={active||!connected} onClick={()=>prepareModel()}>Prepare local Qur’an model</button>}
+    {['idle','failed'].includes(modelStatus)&&<details><summary>Use a previously downloaded model</summary><p>Download the official model before camp, then choose the file here. The file remains on this device and is checksum verified.</p><a href="https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx" target="_blank" rel="noreferrer">Download Tilawa Lite model (MIT)</a><label className="cc-field">Choose local model file<input type="file" accept=".onnx" disabled={active||!connected} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void prepareModel(file)}}/></label></details>}
+    {modelStatus==='loading'&&<button type="button" className="cc-button" onClick={cancelPrepare}>Cancel preparation</button>}
+    {modelMessage&&<p role="status">{modelMessage}</p>}
+    {modelStatus==='ready'&&!active&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused} onClick={()=>start('quran')}>Start Qur’an microphone tracking</button>}
     {!availability&&<button type="button" className="cc-button" disabled={checking||!connected} onClick={check}>Check local Arabic support</button>}
     {availability==='unsupported'&&<p role="status">This browser does not support verified on-device speech recognition. Use manual tracking.</p>}
     {availability==='unavailable'&&<p role="status">The local Arabic language pack is unavailable. Use manual tracking.</p>}
     {availability==='downloadable'&&<><p role="status">An Arabic language pack must be installed locally.</p>
       <button type="button" className="cc-button" disabled={checking} onClick={install}>Install local Arabic pack</button></>}
     {availability==='downloading'&&<button type="button" className="cc-button" disabled={checking} onClick={check}>Check pack again</button>}
-    {availability==='available'&&!active&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused} onClick={start}>Start experimental microphone tracking</button>}
+    {availability==='available'&&!active&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused} onClick={()=>start('native')}>Start experimental microphone tracking</button>}
     {(active||remoteAutomatic)&&<button type="button" className="cc-button" onClick={manual}>{active?'Stop microphone · use manual':'Take over manually'}</button>}
     {status&&<p role="status">{status}</p>}
   </details>

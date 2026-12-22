@@ -42,7 +42,7 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   </section>
 }
 
-function TrackingControls({game,action,busy,selectedWord,connected=true}){
+export function TrackingControls({game,action,busy,selectedWord,connected=true}){
   const manualStop=useRef(()=>{})
   if(!game.tracking||game.closed)return null
   const {position,paused,revision}=game.tracking
@@ -60,7 +60,20 @@ function TrackingControls({game,action,busy,selectedWord,connected=true}){
       {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
       <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
     </div>
-    {game.question_scoring&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop}/>}
+    {game.question_scoring&&game.automatic_tracking_enabled===true&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop}/>}
+  </div>
+}
+
+
+export function VoiceTrackingPermission({game,action,busy=false}){
+  if(!game.question_scoring||!['ready','reciting'].includes(game.phase))return null
+  const enabled=game.automatic_tracking_enabled===true
+  return <div className="qr-voice-permission">
+    <small>{game.rehearsal?'Sample':'Official'} automatic tracking · {enabled?'Enabled':'Off (manual)'}</small>
+    <button type="button" className="cc-button" disabled={busy} onClick={()=>action('configure_auto_tracking',{enabled:!enabled})}>
+      {enabled?'Disable automatic tracking':'Enable automatic tracking'}
+    </button>
+    <p>Enable only after a successful private microphone rehearsal. Disabling stops all automatic writers; private judging, the projector and manual tracking continue.</p>
   </div>
 }
 
@@ -166,7 +179,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   const [practiceParts,setPracticeParts] = useState([30])
   const [selectedWord,setSelectedWord] = useState(null)
   if(!g.guided)return null
-  if(g.paused||g.phase==='finished')return host&&!g.rehearsal?<section className="cc-card qr-desk"><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></section>:null
+  if(g.paused||g.phase==='finished')return host&&!g.rehearsal?<section className="cc-card qr-desk"><VoiceTrackingPermission game={g} action={action} busy={busy}/><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></section>:null
   const id=g.current_id
   const scored=g.scored?.[id]||0
   const finished=g.judges>0&&scored===g.judges
@@ -176,6 +189,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   const passageKey = JSON.stringify([g.id,id,g.slot,g.passage?.start,g.passage?.end])
   const cursor = selectedWord?.passageKey === passageKey ? selectedWord.index : g.cursor
   return <section className="cc-card qr-desk">
+    {host&&<VoiceTrackingPermission game={g} action={action} busy={busy}/>}
     {host&&g.rehearsal&&g.phase==='ready'&&<form onSubmit={event=>{
       event.preventDefault()
       action('rehearsal_register',{parts:practiceParts})

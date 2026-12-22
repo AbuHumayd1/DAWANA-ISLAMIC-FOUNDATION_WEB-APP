@@ -12,7 +12,7 @@ before(async()=>{
 after(async()=>{await server?.close()})
 const game={id:'event',kind:'quran',guided:true,question_scoring:true,phase:'reciting',
   current_id:'participant',current:{name:'Synthetic contestant'},entries:[],categories:[],scored:{},
-  judges:3,used:[0],slot:0,count:4,closed:false,private_scoring:true,tracking:{position:2,paused:false,revision:0},
+  judges:3,used:[0],slot:0,count:4,closed:false,private_scoring:true,automatic_tracking_enabled:true,tracking:{position:2,paused:false,revision:0},
   passage:{start:'1:1',end:'1:1',ayah_starts:[[0,'1:1']],lines:[['بِسۡمِ','ٱللَّهِ','ٱلرَّحۡمَٰنِ','ٱلرَّحِيمِ']]},
   my_question:{scores:{Memorisation:12.5,Tajweed:7.5,Fluency:2.5},actions:[]}}
 const render=(host,isLead=false,overrides={})=>renderToStaticMarkup(createElement(ui.RecitationDesk,
@@ -36,4 +36,17 @@ test('projector renders verified current word and ayah, never microphone control
   assert.match(html,/Āyah 1:1/)
   assert.match(html,/qr-current/)
   assert.doesNotMatch(html,/Experimental voice tracking|Microphone|Check local Arabic support|judges submitted/)
+})
+
+test('official voice tracking defaults off and only host may enable it',()=>{
+  const host=render(true,false,{automatic_tracking_enabled:false})
+  assert.match(host,/Enable automatic tracking/)
+  assert.match(host,/Official automatic tracking · Off/)
+  assert.match(host,/Previous word/)
+  assert.doesNotMatch(host,/Check local Arabic support/)
+  const lead=render(false,true,{automatic_tracking_enabled:false})
+  assert.match(lead,/Previous word/)
+  assert.doesNotMatch(lead,/Enable automatic tracking|Disable automatic tracking|Check local Arabic support/)
+  assert.match(render(true),/Disable automatic tracking/)
+  assert.doesNotMatch(render(false,true),/Disable automatic tracking/)
 })

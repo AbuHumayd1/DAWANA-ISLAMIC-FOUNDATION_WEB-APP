@@ -51,6 +51,8 @@ class PassageTests(PureCase):
         rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
         payload = dict(entry='a', slot=0, mode='start_auto', tracking_revision=0,
                        session='12345678-1234-1234-1234-123456789abc')
+        s['question_scoring'] = True
+        rec.configure_automatic_tracking(s, True)
         rec.apply_tracking(s, payload, 1)
         r = s['rounds']['a'][-1]
         rec.apply(s, 'complete_question', {'entry': 'a'})
@@ -67,6 +69,10 @@ class PassageTests(PureCase):
         rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
         payload = dict(entry='a', slot=0, mode='start_auto', tracking_revision=0,
                        session='12345678-1234-1234-1234-123456789abc')
+        s['question_scoring'] = True
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, payload, 1)
+        rec.configure_automatic_tracking(s, True)
         with patch.object(rec, 'time', return_value=1000):
             rec.apply_tracking(s, payload, 1)
         r = s['rounds']['a'][-1]
@@ -77,6 +83,13 @@ class PassageTests(PureCase):
             rec.apply_tracking(s, dict(payload, mode='move', tracking_revision=1, position=1), 2)
         self.assertEqual(rec.tracking_state(r), {'position': 1, 'paused': False, 'revision': 2})
         self.assertEqual(r['actions'], [])
+
+    def test_microphone_rehearsal_is_fixed_verified_surah(self):
+        rehearsal = rec.microphone_rehearsal_passage()
+        self.assertEqual(rehearsal, rec.passage((0, 6)))
+        self.assertEqual(rehearsal['start'], '1:1')
+        self.assertEqual(rehearsal['end'], '1:7')
+        self.assertEqual([ref for _, ref in rehearsal['ayah_starts']], [f'1:{n}' for n in range(1, 8)])
 
     def test_invalid(self):
         for parts in ([],[0],[1,1],[True],[31],[1,2,3,4],['1']):

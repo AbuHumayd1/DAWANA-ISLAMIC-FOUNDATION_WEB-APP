@@ -460,6 +460,16 @@ class CompetitionOfficial(OperationsBaseView):
             raise PermissionDenied('Active staff access required.')
 
 
+class VoiceRehearsalView(CompetitionOfficial):
+    def get(self, request):
+        require_perm(request.user, 'host_event')
+        # Deliberately independent of edition, Event, registration, Access,
+        # score and Audit models. No POST route or event identifier is used.
+        response = Response({'passage': transition(recitation.microphone_rehearsal_passage)})
+        response['Cache-Control'] = 'no-store'
+        return response
+
+
 class RosterView(CompetitionOfficial):
     def get(self, request):
         require_perm(request.user, 'host_event')
@@ -783,7 +793,14 @@ class EventView(CompetitionOfficial):
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
+            valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early',
+                        'configure_auto_tracking'), 'Resume the competition first.')
+        if a == 'configure_auto_tracking':
+            require_perm(request.user, 'host_event')
+            valid(event.kind == 'quran', 'Automatic tracking is available for Hifz only.')
+            if transition(recitation.configure_automatic_tracking, s, d.get('enabled')):
+                persist(event, a, request.user, {'enabled': d['enabled']})
+            return self.get(request, pk)
         if a == 'track_position':
             valid(event.kind == 'quran' and s.get('guided'), 'Tracking is available for guided recitation only.')
             host = not self.judge_only and perm(request.user, 'host_event')

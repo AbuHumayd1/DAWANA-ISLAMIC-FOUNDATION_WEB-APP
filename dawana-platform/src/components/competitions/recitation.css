@@ -175,3 +175,9 @@
 .qr-auto-tracking summary {cursor:pointer;min-height:40px;display:flex;align-items:center}
 .qr-auto-tracking p {font-size:.88rem;line-height:1.55;margin:.4rem 0}
 .qr-auto-tracking button {min-height:44px;margin:.3rem .3rem .3rem 0}
+
+.qr-voice-permission {display:grid;gap:.35rem;min-width:0;border:1px solid #90ab9e55;border-radius:.6rem;padding:.65rem}
+.qr-voice-permission small {font-weight:700}
+.qr-voice-permission button {justify-self:start;min-height:44px}
+.qr-voice-permission p,.qr-rehearsal-heading p {font-size:.9rem;margin:.15rem 0;line-height:1.5}
+.qr-rehearsal-heading {display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap}
