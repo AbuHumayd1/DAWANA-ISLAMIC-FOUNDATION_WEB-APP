@@ -73,17 +73,25 @@ test('audio-clock anchoring avoids false wall-clock staleness but still rejects 
 
 test('rehearsal only accepts evidence-backed unique adjacent span, not ambiguous or predicted words',()=>{
  const a={surah:1,ayah:1,word:1},b={surah:1,ayah:1,word:2}
- const partial={type:'position',state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:.03}]}
+ const partial={type:'position',timeMs:900,state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:.03}]}
  assert.equal(evaluateStreamingPosition(map,partial,0).position,null)
- assert.equal(evaluateStreamingPosition(map,partial,0,{rehearsal:true}).position,1)
- assert.equal(evaluateStreamingPosition(map,{...partial,state:'ambiguous'},0,{rehearsal:true}).position,null)
- assert.equal(evaluateStreamingPosition(map,{...partial,hold:'start'},0,{rehearsal:true}).position,null)
- assert.equal(evaluateStreamingPosition(map,{...partial,observed:[...partial.observed,...partial.observed]},0,{rehearsal:true}).position,null)
- assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],per:.12}]},0,{rehearsal:true}).position,null)
- assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],span:{start:a,end:a}}]},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(map,partial,0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,1)
+ assert.equal(evaluateStreamingPosition(map,{...partial,state:'ambiguous'},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,hold:'start'},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[...partial.observed,...partial.observed]},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],per:.12}]},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+ assert.equal(evaluateStreamingPosition(map,{...partial,observed:[{...partial.observed[0],span:{start:a,end:a}}]},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
 })
 test('safety: identical spans inside declared passage cannot enable relaxed contextual gate',()=>{
  const repeated=verifiedPassageMap({lines:[['بسم','الله','بسم','الله']],ayah_starts:[[0,'1:1']]},[{s:1,a:1,w:['بسم','الله','بسم','الله']}])
  const a={surah:1,ayah:1,word:1},b={surah:1,ayah:1,word:2}
- assert.equal(evaluateStreamingPosition(repeated,{type:'position',state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:0}]},0,{rehearsal:true}).position,null)
+ assert.equal(evaluateStreamingPosition(repeated,{type:'position',state:'locked',spanHold:true,observed:[{word:b,span:{start:a,end:b},confidence:.55,per:0}]},0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+})
+
+test('rehearsal holds low-confidence positions after a break in acoustic evidence',()=>{
+ const a={surah:1,ayah:1,word:1},b={surah:1,ayah:1,word:2}
+ const e={type:'position',timeMs:3000,state:'locked',observed:[{word:b,span:{start:a,end:b},confidence:.55,per:.03}]}
+ assert.equal(evaluateStreamingPosition(map,e,0,{rehearsal:true,previousEvidence:{position:0,timeMs:250}}).position,null)
+ assert.equal(evaluateStreamingPosition(map,e,0,{rehearsal:true,previousEvidence:{position:0,timeMs:2200}}).position,1)
+ assert.equal(evaluateStreamingPosition(map,e,0,{rehearsal:true}).position,null)
 })

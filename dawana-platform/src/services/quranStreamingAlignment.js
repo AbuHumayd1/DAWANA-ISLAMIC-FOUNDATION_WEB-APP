@@ -27,7 +27,7 @@ export function verifiedPassageMap(passage, referenceAyahs){
 }
 // Explain rejected observations. Official confidence and movement rules remain
 // unchanged; private rehearsal has a narrowly scoped contextual evidence test.
-export function evaluateStreamingPosition(passageMap,event,current,{rehearsal=false}={}){
+export function evaluateStreamingPosition(passageMap,event,current,{rehearsal=false,previousEvidence=null}={}){
   const reject=reason=>({position:null,reason})
   if(event?.type!=='position')return reject('not-position')
   if(event.state!=='locked')return reject(['acquiring','ambiguous','lost'].includes(event.state)?event.state:'lost')
@@ -43,7 +43,12 @@ export function evaluateStreamingPosition(passageMap,event,current,{rehearsal=fa
   // private, declared-passage rehearsal only, admit a uniquely located span.
   // Never use expected words, alternatives, or infer intermediate positions.
   const unique=rehearsal===true&&uniqueAcousticSpan(passageMap,event,pos)&&Number.isFinite(observed.per)&&observed.per>=0&&observed.per<=0.08
-  const contextual=unique&&pos>=current&&pos-current<=1
+  const adjacent=unique&&pos>=current&&pos-current<=1
+  // A low-confidence continuation is unsafe after a pause or lost evidence.
+  // Require the last accepted acoustic coordinate (not a timer or UI guess)
+  // to be the current word, with a recent forward evidence timestamp.
+  const elapsed=event.timeMs-previousEvidence?.timeMs
+  const contextual=adjacent&&previousEvidence?.position===current&&Number.isFinite(elapsed)&&elapsed>=0&&elapsed<=1800
   if(event.spanHold&&!(unique&&(contextual||observed.confidence>=0.90)))return reject('span-hold')
   if(!Number.isFinite(observed.confidence)||observed.confidence>1||observed.confidence<(contextual?0.50:0.65))return reject('low-confidence')
   if(!Number.isFinite(observed.per)||observed.per<0||observed.per>0.25)return reject('high-per')

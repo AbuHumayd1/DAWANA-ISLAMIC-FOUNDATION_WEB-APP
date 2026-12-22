@@ -74,7 +74,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
     const prepared=sourceFile?(()=>{const context=new AudioContext();void context.resume().catch(()=>{});return {context,stream:Promise.resolve(null),release(){void context.close().catch(()=>{})}}})():prepareMicrophone()
     let source,tap,mute,pump,closed=false,watchdog,fileEndTimer,stream
     const sessionId=crypto.randomUUID()
-    let lastReport=0
+    let lastReport=0,previousEvidence=null
     let state={micStatus:'requesting',engineStatus:'starting',source:sourceFile?'file':'mic',
       inputDb:null,received:0,processed:0,queued:0,dropped:0,recognitionEvents:0,
       accepted:0,rejected:0,latestCandidate:null,confidence:null,per:null,
@@ -110,10 +110,11 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile}={}){
         if(closed||!isActive()||event.type!=='position')return
         const callbackAt=monotonicNow(),captured=pump?.snapshot()
         const timing=captureRecognitionTiming(captured?.capturedMs,captured?.lastReceivedAt,event.timeMs,callbackAt)
-        const evaluation=timing?evaluateStreamingPosition(map,event,getPosition(),{rehearsal}):{position:null,reason:'stale-audio'}
+        const evaluation=timing?evaluateStreamingPosition(map,event,getPosition(),{rehearsal,previousEvidence}):{position:null,reason:'stale-audio'}
         const word=event.observed?.[0]?.word,obs=event.observed?.[0]
         const candidate=word&&[word.surah,word.ayah,word.word].every(Number.isSafeInteger)?[word.surah,word.ayah,word.word].join(':'):null
         const rejected=evaluation.position===null
+        if(!rejected&&previousEvidence?.position!==evaluation.position)previousEvidence={position:evaluation.position,timeMs:event.timeMs}
         const counts=rejected?{...state.rejectionReasons,[evaluation.reason]:(state.rejectionReasons[evaluation.reason]||0)+1}:state.rejectionReasons
         report({recognitionEvents:state.recognitionEvents+1,
           accepted:state.accepted+(rejected||evaluation.reason==='unchanged'?0:1),
