@@ -186,6 +186,9 @@ def valid_event_state(event, role, access=None):
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
     result['rehearsal'] = event.state.get('rehearsal', False)
     if role == 'host':
+        result['projector_access_id'] = Access.objects.filter(
+            event=event, role='display',
+        ).values_list('pk', flat=True).first()
         result['open_play'] = event.state.get('open_play', False)
     if event.kind == 'quran' and role == 'display' and event.state.get('private_projection') and not event.state.get('question_scoring'):
         if event.state.get('guided') and 'slot' in result:
@@ -672,7 +675,7 @@ class EventView(CompetitionOfficial):
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
+            valid(a in ('issue', 'close_projector', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
         if event.kind == 'quran' and s.get('question_scoring'):
             if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
                 require_perm(request.user, 'judge_event')
@@ -717,6 +720,12 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
             return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
+        if a == 'close_projector':
+            displays = Access.objects.filter(event=event, role='display')
+            count, _ = displays.filter(pk=number(d.get('access_id'), 1, 2**63-1)).delete()
+            if count:
+                Audit.objects.create(event=event, actor=request.user, action='close_projector')
+            return Response(dict(projector_access_id=displays.values_list('pk', flat=True).first()))
         if a == 'issue':
             role = d.get('role')
             valid(s['phase'] != 'draft', 'Start the tournament before issuing links.')
@@ -732,12 +741,17 @@ class EventView(CompetitionOfficial):
                 Access.objects.filter(event=event, role=role).delete()
                 token, _ = issue(event, role, label=contestant)
             elif role == 'display':
-                Access.objects.filter(event=event, role='display').delete()
-                token, _ = issue(event, role)
+                valid(not s.get('ended_early'), 'This competition has ended.')
+                valid(not Access.objects.filter(event=event, role=role).exists(),
+                      'A projector link is already active. Close it before creating another.')
+                token, display_access = issue(event, role)
             else:
                 raise ValidationError('Invalid access role.')
             Audit.objects.create(event=event, actor=request.user, action='issue_access', details={'role': role})
-            return Response(dict(token=token))
+            response = dict(token=token)
+            if role == 'display':
+                response['projector_access_id'] = display_access.pk
+            return Response(response)
         # Joining and answering increment the durable version without changing
         # the active audience question. Phase/index is a safe host command
         # precondition for Live, avoiding contention with concurrent joins.
@@ -761,6 +775,7 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user)
                 return Response(dict(ended_early=True))
             s.update(registration=False, current=None)
+            Access.objects.filter(event=event, role='display').delete()
             persist(event, a, request.user)
             return self.get(request, pk)
         if a == 'reset_open_play':
@@ -1082,6 +1097,8 @@ class PlayView(PublicCompetition):
         if not auth.startswith('Bearer ') or len(auth) > 100:
             raise Http404
         access = get_object_or_404(Access, event=event, digest=digest(auth[7:]))
+        if access.role == 'display' and event.state.get('ended_early'):
+            raise NotFound('This competition has ended.')
         if access.role == 'participant' and (
                 event.kind != 'quran' or not event.state.get('question_scoring') or
                 event.state.get('current') != access.label or event.state['phase'] != 'reciting'):
