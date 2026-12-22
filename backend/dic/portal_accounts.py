@@ -1,6 +1,8 @@
 """Credentials authenticate Django users; explicit bindings authorize bookings."""
 import re
-from django.db.models import Q
+from django.db.models import Q, Value
+from django.db.models.functions import Replace, Lower
+import unicodedata
 import secrets
 from datetime import timedelta
 from types import SimpleNamespace
@@ -20,16 +22,65 @@ RESERVED_USERNAMES = {'admin', 'administrator', 'staff', 'supervisor', 'superuse
     'support', 'system', 'dic', 'dif', 'dawana', 'api', 'tutor', 'operations'}
 
 
+APOSTROPHES = str.maketrans({'’': "'", '‘': "'"})
+USERNAME_TAKEN = 'This username is already registered. Sign in using its password or choose a different username for a new account.'
+
+
+def username_alias(value):
+    # Do not collapse internal spaces or remove punctuation: legacy identities
+    # can contain both. Only the two iOS smart quote variants are equivalent.
+    return value.strip().lower().translate(APOSTROPHES)
+
+
 def normalize_username(value):
     if not isinstance(value, str):
         raise ValidationError('Choose a valid username.')
-    value = value.strip().lower()
-    if (not re.fullmatch(r'[a-z0-9][a-z0-9_. -]{0,39}', value)
-            or '  ' in value
-            or value in RESERVED_USERNAMES or value.startswith(('dic_', 'admin.', 'staff.'))
-            or re.match(r'^(admin(?:istrator)?|staff|dawana|operations)[ ._-]', value)):
-        raise ValidationError('Use up to 40 letters, numbers, spaces, dots, hyphens or underscores. Start with a letter or number; official names are reserved.')
+    # Reject control characters even at the edges, but accept ordinary padding.
+    if any(unicodedata.category(char).startswith('C') for char in value):
+        raise ValidationError('Username cannot contain control or invisible characters.')
+    value = username_alias(value)
+    if not 1 <= len(value) <= 40:
+        raise ValidationError('Username must contain 1–40 characters.')
+    def letter_or_number(char):
+        return char.isalpha() or char.isdecimal()
+    if (not letter_or_number(value[0])
+            or any(not (letter_or_number(char) or char in "_. -'" or unicodedata.category(char).startswith('M')) for char in value)
+            or '  ' in value):
+        raise ValidationError('Start with a letter or number; use letters, numbers, single spaces, apostrophes, dots, hyphens or underscores.')
+    if (value in RESERVED_USERNAMES or value.startswith('dic_')
+            or re.match(r"^(admin(?:istrator)?|staff|dawana|operations)[ ._'-]", value)):
+        raise ValidationError('This username is reserved for official use.')
     return value
+
+
+def equivalent_usernames(queryset, field, value):
+    """Find exact or smart-quote equivalents without rewriting stored identities."""
+    return queryset.annotate(_username_alias=Replace(Replace(Lower(field),
+        Value('’'), Value("'")), Value('‘'), Value("'"))).filter(_username_alias=username_alias(value))
+
+
+def username_taken(username, exclude_user=None):
+    users = get_user_model().objects.all()
+    portals = PortalAccount.objects.all()
+    if exclude_user is not None:
+        users = users.exclude(pk=exclude_user)
+        portals = portals.exclude(user_id=exclude_user)
+    return (equivalent_usernames(users, 'username', username).exists()
+        or equivalent_usernames(portals, 'username_key', username).exists())
+
+
+def login_account(identifier):
+    query = PortalAccount.objects.select_related('user')
+    if '@' in identifier:
+        return query.filter(login_email=identifier.strip().lower()).first()
+    # Prefer the spelling actually stored. In the unlikely event that a legacy
+    # pair differs only in apostrophe style, each exact spelling still works;
+    # an ambiguous third spelling never selects either account arbitrarily.
+    exact = query.filter(username_key__iexact=identifier.strip()).first()
+    if exact:
+        return exact
+    matches = list(equivalent_usernames(query, 'username_key', identifier)[:2])
+    return matches[0] if len(matches) == 1 else None
 
 
 ACCOUNT_TOKEN_PREFIX = 'pa1.'  # Dot cannot occur in existing token_urlsafe OTP credentials.
@@ -62,7 +113,7 @@ def rate_limit(request, identifier, operation):
     # Durable limits commit before authentication errors; never store raw identifiers.
     now = timezone.now()
     with transaction.atomic():
-        _consume_rate_limit(_rate_key('portal-'+operation, str(identifier).strip().casefold()), 10, now)
+        _consume_rate_limit(_rate_key('portal-'+operation, username_alias(str(identifier)).casefold()), 10, now)
         _consume_rate_limit(_rate_key('portal-'+operation+'-ip', request.META.get('REMOTE_ADDR', 'unknown')), 50, now)
 
 
@@ -140,6 +191,8 @@ def activate(request, username, password, email=''):
         raise PermissionDenied('Verify your booking email before creating an account.')
     if email and (grant.channel != 'email' or not secrets.compare_digest(grant.contact_digest, _contact_digest('email', email))):
         raise PermissionDenied('Verify this email through your booking before using it for sign-in.')
+    if username_taken(username):
+        raise ValidationError({'username': USERNAME_TAKEN})
     user = get_user_model()(username=username, email=email, is_staff=False, is_superuser=False, is_active=True)
     if password:
         password_policy(password, user)
@@ -149,7 +202,7 @@ def activate(request, username, password, email=''):
     try:
         with transaction.atomic():
             user.save()
-            account = PortalAccount.objects.create(user=user, username_key=username.casefold(), login_email=email or None,
+            account = PortalAccount.objects.create(user=user, username_key=username, login_email=email or None,
                 contact_channel=grant.channel, contact_digest=grant.contact_digest)
             for order in orders:
                 PortalAccountBooking.objects.create(account=account, order=order)
@@ -161,8 +214,7 @@ def activate(request, username, password, email=''):
 
 @sensitive_variables()
 def password_account(identifier, password):
-    query = {'login_email': identifier.strip().lower()} if '@' in identifier else {'username_key__iexact': identifier.strip().lower()}
-    account = PortalAccount.objects.select_related('user').filter(**query).first()
+    account = login_account(identifier)
     if not account:
         get_user_model()().set_password(password)  # Same password-hash cost; no account enumeration shortcut.
         raise AuthenticationFailed(INVALID)

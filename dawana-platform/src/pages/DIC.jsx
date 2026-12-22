@@ -7,6 +7,7 @@ import { PortalContinuation } from '../components/dic/PortalPhase3'
 import { registrationExpired } from '../services/orderLifecycle'
 import PrimaryRegistrantFields from '../components/dic/PrimaryRegistrantFields'
 import AccountCheckoutRecovery from '../components/dic/AccountCheckoutRecovery'
+import { registrationFieldErrors } from '../services/participantCredentials'
 import { primaryRegistrantPayload, registrationCredentialsPayload } from '../services/bookingContact'
 import TutorRegistration from '../components/dic/TutorRegistration'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -247,14 +248,14 @@ function ParticipantCard({ participant, index, category, fee, priceType, onEdit,
   return <article className="participant-card"><div className="participant-card-copy"><span className="participant-number">Participant {index + 1}</span><h3>{participant.fullName}</h3><span className="status-pill">{participant.academicStatus}</span><p>{participant.email} · {participant.phone}</p><p>{privacySummary(participant)}</p><p>Height: {participant.height ? `${participant.height} cm` : "Not supplied"} ? Weight: {participant.weight ? `${participant.weight} kg` : "Not supplied"}</p>{participantBackground(participant) && <p>{participantBackground(participant)}</p>}<p>Category: <strong>{category?.name || 'Unavailable category'}</strong></p><p>Registration fee: <strong>{fee === null ? 'Not available' : formatNgn(fee)}{priceType ? ` · ${priceType === 'early_bird' ? 'Early bird' : 'Regular'}` : ''}</strong></p></div>{!locked && <div className="participant-actions"><button type="button" onClick={onEdit}>Edit</button><button className="remove" type="button" onClick={onRemove}>Remove</button></div>}</article>
 }
 
-function RegistrationSummary({ flow, categories, onAdd, onEdit, onRemove, onCheckout, options, busy, error, registrationCredentials, onCredentials }) {
+function RegistrationSummary({ flow, categories, onAdd, onEdit, onRemove, onCheckout, options, busy, error, registrationCredentials, onCredentials, credentialErrors }) {
   const locked = Boolean(flow.orderId || busy || flow.submissionUncertain)
   const serverItems = flow.orderSummary?.items || []
   const total = flow.orderSummary
     ? flow.orderSummary.total_amount_ngn
     : estimateRegistrationTotal(flow.participants, categories)
   return <section className="dic-summary"><Container><div className="dic-flow-hero"><div><span className="eyebrow">DARUL ISLAM CAMP · DIC</span><h1>Registration summary</h1><p>Review each participant before continuing to checkout.</p></div></div>{options?.early_bird_cutoff_at_lagos && <FlowMessage>Early-bird price is secured only when payment completes before {formatLagosDateTime(options.early_bird_cutoff_at_lagos)} (Africa/Lagos).</FlowMessage>}<RegistrationProgress current="summary" /><FlowMessage kind={locked ? 'info' : 'error'}>{locked ? 'Booking details are locked while the order is being saved or recovered.' : null}</FlowMessage><div className="dic-add-note"><span>Registering together? Add another participant to this booking.</span>{!locked && <button className="button button-small" type="button" onClick={onAdd}>+ Add participant</button>}</div><div className="dic-summary-layout"><div><div className="dic-summary-heading"><h2>Registered participants</h2><span>{flow.participants.length} {flow.participants.length === 1 ? 'participant' : 'participants'}</span></div>{flow.participants.map((participant, index) => { const category = categories.find((item) => String(item.id) === String(participant.categoryId)); const item = serverItems[index]; const fee = item ? item.fee_ngn : categoryFee(category); return <ParticipantCard key={participant.id} participant={participant} index={index} category={item ? { name: item.category_name } : category} fee={fee} priceType={item?.price_type} locked={locked} onEdit={() => onEdit(index)} onRemove={() => onRemove(index)} /> })}</div><aside className="summary-box"><h2>Registration summary</h2><p>{options?.name || 'Darul Islam Camp'}</p><hr /><div className="dic-summary-line"><span>Participants</span><strong>{flow.participants.length}</strong></div><div className="dic-summary-line"><span>{flow.orderSummary ? 'Confirmed total' : 'Estimated total'}</span><strong>{total === null ? 'Pricing incomplete' : formatNgn(total)}</strong></div><small>{total === null ? 'Pricing is incomplete for one or more participants. Review the selected categories.' : flow.orderSummary ? 'This is the accepted total for your booking.' : 'Your final fee is confirmed when the order is created.'}</small>{flow.orderId ? <button className="button" type="button" onClick={onCheckout}>Continue to checkout →</button> : <form onSubmit={onCheckout}>
-    <PrimaryRegistrantFields readOnly contact={flow.primaryRegistrant} credentials={registrationCredentials} onCredentials={onCredentials} credentialsLocked={busy} />
+    <PrimaryRegistrantFields readOnly contact={flow.primaryRegistrant} credentials={registrationCredentials} onCredentials={onCredentials} credentialsLocked={busy} credentialErrors={credentialErrors} />
     <FlowMessage kind="error">{error}</FlowMessage>
     <button className="button" type="submit" disabled={busy || total === null}>{busy ? 'Saving registration…' : 'Save registration and continue'}</button>
     </form>}{!locked && <button className="button button-outline" type="button" onClick={onAdd}>+ Add another participant</button>}</aside></div></Container></section>
@@ -307,6 +308,7 @@ function RegularDIC() {
   const startingPayment = useRef(false)
   const [error, setError] = useState(loadedFlow.expired && (loadedFlow.flow.orderId || loadedFlow.flow.submissionUncertain) ? 'An earlier order may still need a payment-status check.' : '')
   // Credentials never enter flow, sessionStorage, router state or payment data.
+  const [credentialErrors, setCredentialErrors] = useState({})
   const [registrationCredentials, setRegistrationCredentials] = useState({ username: '', password: '', password_confirmation: '' })
   const [paymentNotice, setPaymentNotice] = useState(
     loadedFlow.storageAvailable ? null : { kind: 'error', text: 'This browser could not retain a temporary recovery draft. Keep this tab open until payment is verified.' },
@@ -542,6 +544,7 @@ function RegularDIC() {
     }
     savingOrder.current = true
     setRegistrationCredentials(credentials)
+    setCredentialErrors({})
     setBusy(true)
     setError('')
     setPaymentNotice(null)
@@ -573,7 +576,9 @@ function RegularDIC() {
         || (createError.statusCode >= 200 && createError.statusCode < 300)
       if (uncertain) persistFlow({ ...flow, submissionUncertain: true })
       else saveFlow(flow)
-      setError(getErrorMessage(createError, 'Your registration could not be saved. Review the account details and retry.'))
+      const fields = registrationFieldErrors(createError)
+      setCredentialErrors(fields)
+      setError(Object.keys(fields).length ? '' : getErrorMessage(createError, 'Your registration could not be saved. Review the account details and retry.'))
     } finally {
       savingOrder.current = false
       setBusy(false)
@@ -693,7 +698,7 @@ function RegularDIC() {
     return <RegistrationSummary flow={flow} categories={options?.categories || []} options={options}
       onAdd={add} onEdit={edit} onRemove={index => updateParticipants(flow.participants.filter((_, i) => i !== index), true)}
       onCheckout={flow.orderId ? () => go('checkout') : createOrder} busy={busy} error={error}
-      registrationCredentials={registrationCredentials} onCredentials={setRegistrationCredentials}/>
+      registrationCredentials={registrationCredentials} credentialErrors={credentialErrors} onCredentials={value => { setRegistrationCredentials(value); setCredentialErrors({}) }}/>
   }
   if (step === 'checkout' || step === 'confirmation' && currentStep === 'checkout') {
     if (recoveryNeeded && !accessToken && (flow.orderId || !flow.participants.length)) return checkoutRecovery

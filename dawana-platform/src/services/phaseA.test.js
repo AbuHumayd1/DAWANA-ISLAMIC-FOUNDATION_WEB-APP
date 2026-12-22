@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { normalizeParticipantUsername, participantPassword } from './participantCredentials.js'
+import { normalizeParticipantUsername, participantPassword, registrationFieldErrors } from './participantCredentials.js'
 import { registrationCredentialsPayload } from './bookingContact.js'
 import { registrationExpired, resumablePaymentReference } from './orderLifecycle.js'
 
@@ -28,6 +28,25 @@ test('simple usernames normalize consistently and preserve reserved-name boundar
   assert.equal(normalizeParticipantUsername(' Parent Name '), 'parent name')
   assert.equal(normalizeParticipantUsername('x'), 'x')
   for (const name of ['ADMIN', 'staff login', 'dawana support', 'dic_private', '/bad', 'two  spaces', 'x'.repeat(41)]) assert.throws(() => normalizeParticipantUsername(name))
+})
+test('transliterated names and smart apostrophes share the new-name canonical form', () => {
+  for (const name of ["DarunSal'eemwal Qur'anilTest", "Mu'adh Test", "Mus'ab Example",
+    "Sa'eed Example", "Abdur-Samee'", "Ni’mah Example", "Abu Example", "Ḥāmid", "école"]) {
+    const expected = name.toLowerCase().replace(/[‘’]/g, "'")
+    assert.equal(normalizeParticipantUsername(name), expected)
+    assert.equal(registrationCredentialsPayload({ username: name, mode: 'create', password: 'x', password_confirmation: 'x' }).username, expected)
+  }
+  for (const name of ["admin’s", "staff's", "bad\tname", "bad\u200bname", "'abc", 'x'.repeat(41)]) {
+    assert.throws(() => normalizeParticipantUsername(name), error => error.field === 'username')
+  }
+  for (const [credentials, field] of [
+    [{ username: 'bad/name', password: 'x', password_confirmation: 'x' }, 'username'],
+    [{ username: 'Ni’mah Example', password: '', password_confirmation: '' }, 'password'],
+    [{ username: 'Ni’mah Example', password: 'x', password_confirmation: 'y' }, 'password_confirmation']
+  ]) {
+    assert.throws(() => registrationCredentialsPayload(credentials), error => Object.keys(registrationFieldErrors(error))[0] === field)
+  }
+  assert.deepEqual(registrationFieldErrors({ body: { portal_account: { username: ['Choose a different username.'] } } }), { username: 'Choose a different username.' })
 })
 test('existing account mode authenticates without demanding a new-password confirmation', () => {
   assert.deepEqual(registrationCredentialsPayload({ username: 'Parent Name', mode: 'existing', password: 'x' }), { username: 'parent name', mode: 'existing', password: 'x' })

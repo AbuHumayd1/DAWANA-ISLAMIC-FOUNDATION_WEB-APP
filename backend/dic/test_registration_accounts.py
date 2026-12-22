@@ -25,9 +25,22 @@ class RegistrationAccountPolicyTests(SimpleTestCase):
         self.assertEqual(accounts.normalize_username('  Camper.A-12  '), 'camper.a-12')
         self.assertEqual(accounts.normalize_username(' Camper Name '), 'camper name')
         self.assertEqual(accounts.normalize_username('a'), 'a')
-        for value in ('a'*41, 'a@b.test', 'a/b', 'ADMIN', 'DIF', 'staff', 'dic_secret', 'école', 'admin login', 'staff help'):
+        for value in ('a'*41, 'a@b.test', 'a/b', 'ADMIN', 'DIF', 'staff', 'dic_secret', 'admin login', 'staff help'):
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 accounts.normalize_username(value)
+
+    def test_transliterated_names_and_smart_punctuation(self):
+        for name in ("DarunSal'eemwal Qur'anilTest", "Mu'adh Test", "Mus'ab Example",
+                     "Sa'eed Example", "Abdur-Samee'", "Ni’mah Example", "Abu Example", "Ḥāmid", "école"):
+            with self.subTest(name=name):
+                expected = name.lower().replace('’', "'")
+                self.assertEqual(accounts.normalize_username(name), expected)
+                form = RegistrationCredentialsSerializer(data={'username': name, 'password': 'x', 'password_confirmation': 'x'})
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(form.validated_data['username'], expected)
+        for name in ("admin’s", "staff's", " bad\tname", "bad\u200bname", "x"*41, "'abc", "two  spaces"):
+            with self.subTest(name=name), self.assertRaises(ValidationError):
+                accounts.normalize_username(name)
 
     def test_nonempty_password_and_confirmation_are_required(self):
         password = 'River-Cedar!Sparrow-84'

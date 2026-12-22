@@ -224,7 +224,7 @@ class ParticipantInputSerializer(StrictSerializer):
 
 
 class RegistrationCredentialsSerializer(StrictSerializer):
-    username = serializers.CharField(max_length=254, write_only=True)
+    username = serializers.CharField(max_length=254, write_only=True, trim_whitespace=False)
     mode = serializers.ChoiceField(choices=('create', 'existing', 'auto'), default='auto', write_only=True)
     password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
     password_confirmation = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True, required=False)
