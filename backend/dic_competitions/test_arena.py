@@ -261,6 +261,31 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(result['matches'][0]['winner']['id'], houses[0].pk)
         self.assertEqual(result['matches'][0]['scores'], [110, 100])
 
+    def test_projector_links_can_only_be_closed_by_the_host(self):
+        for kind in ('quest', 'live', 'quran'):
+            with self.subTest(kind=kind):
+                game = self.create(kind)
+                official_url = self.base + str(game.pk) + '/' + self.query
+                play_url = f'/api/v1/dic/competitions/play/{game.pk}/'
+                first = self.command(game, 'issue', role='display')
+                first_id = first['projector_access_id']
+                projector = self.player(first['token'])
+                self.assertEqual(projector.get(play_url).json()['role'], 'display')
+                self.assertNotIn('projector_access_id', projector.get(play_url).json())
+                self.assertEqual(self.host.get(official_url).json()['projector_access_id'], first_id)
+                duplicate = self.host.post(official_url, dict(action='issue', role='display'), format='json')
+                self.assertEqual(duplicate.status_code, 400)
+                self.assertEqual(projector.get(play_url).status_code, 200)
+                self.assertEqual(projector.post(play_url, dict(action='close_projector'), format='json').status_code, 403)
+                self.assertIsNone(self.command(game, 'close_projector', access_id=first_id)['projector_access_id'])
+                self.assertEqual(projector.get(play_url).status_code, 404)
+
+                second = self.command(game, 'issue', role='display')
+                second_id = second['projector_access_id']
+                self.assertEqual(self.command(game, 'close_projector', access_id=first_id)['projector_access_id'], second_id)
+                self.assertEqual(self.player(second['token']).get(play_url).status_code, 200)
+                self.assertEqual(Audit.objects.filter(event=game, action='close_projector').count(), 1)
+
     def test_quest_steal_and_quran_projector_privacy(self):
         game = self.create('quest')
         display = self.player(self.command(game,'issue',role='display')['token'])
