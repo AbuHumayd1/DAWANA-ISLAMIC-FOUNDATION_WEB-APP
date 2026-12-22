@@ -4,7 +4,6 @@ No public identity lookup, email delivery, role changes or payment mutations.
 """
 import secrets
 from datetime import timedelta
-from django.contrib.auth import get_user_model
 from django.db import transaction, IntegrityError
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -84,8 +83,13 @@ def consume(token, username, password):
             raise ValidationError(INVALID)
         was_pending = pending_registration(account)
         user = account.user
-        if get_user_model().objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
-            raise ValidationError(INVALID)
+        # Keeping an existing spelling during an authorized password change
+        # is allowed, even if historical identities have equivalent variants.
+        retaining_name = accounts.username_alias(user.username) == username
+        if retaining_name:
+            username = user.username
+        elif accounts.username_taken(username, exclude_user=user.pk):
+            raise ValidationError({'username': accounts.USERNAME_TAKEN})
         user.username = username
         accounts.password_policy(password, user)
         try:
@@ -95,7 +99,8 @@ def consume(token, username, password):
                 user.save(update_fields=['username', 'password', 'is_active'])
                 if was_pending:
                     account.contact_channel = 'username'
-                account.username_key = username
+                if not retaining_name:
+                    account.username_key = username
                 account.credential_version += 1
                 account.verification_delivery_at = None
                 # Preserve historical contact proof status; do not audit email verification.

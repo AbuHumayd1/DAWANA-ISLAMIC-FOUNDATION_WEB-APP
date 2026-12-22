@@ -458,10 +458,28 @@ class RegistrationApiTests(APITestCase):
         from .models import PortalAccount, PortalAccountBooking, CampEnrollment
         get_user_model().objects.create_user(username='synthetic-registrant', password='Unrelated-Cedar!84')
         response = self.create_order()
-        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn('username', response.data)
         for model in (RegistrationOrder, RegistrationOrderItem, PrimaryRegistrant,
                       Participant, PortalAccount, PortalAccountBooking, CampEnrollment):
             self.assertFalse(model.objects.exists(), model.__name__)
+
+    def test_apostrophe_signup_and_duplicate_variants_are_atomic(self):
+        from .models import PortalAccount, PortalAccountBooking
+        from .portal_accounts import password_account
+        credentials = {'username': "DarunSal'eemwal Qur'anilTest", 'mode': 'create',
+            'password': 'x', 'password_confirmation': 'x'}
+        response = self.create_order(self.order_payload(portal_account=credentials))
+        self.assertEqual(response.status_code, 201, response.data)
+        account = PortalAccount.objects.get()
+        self.assertEqual(account.username_key, "darunsal'eemwal qur'aniltest")
+        self.assertEqual(password_account("DarunSal’eemwal Qur’anilTest", 'x').pk, account.pk)
+        before = RegistrationOrder.objects.count()
+        duplicate = self.create_order(self.order_payload(portal_account={**credentials, 'username': "DARUNSAL’EEMWAL QUR’ANILTEST"}))
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        self.assertIn('username', duplicate.data)
+        self.assertEqual(RegistrationOrder.objects.count(), before)
+        self.assertEqual(PortalAccountBooking.objects.count(), 1)
 
     def test_registration_prepares_enrollment_once_without_issuing_credentials(self):
         from .models import CampEnrollment, DigitalIDIssue

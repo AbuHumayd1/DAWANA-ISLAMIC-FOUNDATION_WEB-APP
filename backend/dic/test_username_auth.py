@@ -185,6 +185,41 @@ class UsernameAuthenticationTests(APITestCase):
         account.user.refresh_from_db()
         self.assertEqual(account.user.password, hashed)
 
+    def test_legacy_apostrophe_login_and_recovery_preserve_identity(self):
+        account = self.account()
+        account.user.username = "Mu'adh Test"
+        account.user.save(update_fields=['username'])
+        account.username_key = "mu'adh test"
+        account.save(update_fields=['username_key'])
+        old_hash = account.user.password
+        self.settle()
+        self.assertEqual(self.login(username="MU’ADH TEST").status_code, 200)
+        account.user.refresh_from_db()
+        self.assertEqual(account.user.password, old_hash)
+        token = issue(self.owner(), self.order.public_id, 'Reviewed apostrophe recovery', NEW_PASSWORD)
+        recovered = consume(token, "Mu’adh Test", NEW_PASSWORD)
+        self.assertEqual(recovered.pk, account.pk)
+        self.assertEqual(recovered.user.username, "Mu'adh Test")
+        self.assertEqual(recovered.username_key, "mu'adh test")
+        self.assertEqual(accounts.password_account("mu’adh test", NEW_PASSWORD).pk, account.pk)
+
+    def test_legacy_apostrophe_collision_never_guesses_identity(self):
+        account = self.account()
+        account.user.username = "mus'ab example"
+        account.user.save(update_fields=['username'])
+        account.username_key = account.user.username
+        account.save(update_fields=['username_key'])
+        user = get_user_model().objects.create_user(username="mus’ab example", password=NEW_PASSWORD)
+        other = PortalAccount.objects.create(user=user, username_key=user.username,
+            contact_channel='identity', contact_digest='different-legacy-contact')
+        self.assertEqual(accounts.password_account("Mus'ab Example", PASSWORD).pk, account.pk)
+        self.assertEqual(accounts.password_account("Mus’ab Example", NEW_PASSWORD).pk, other.pk)
+        with self.assertRaises(AuthenticationFailed):
+            accounts.password_account("Mus‘ab Example", PASSWORD)
+        with self.assertRaises(AuthenticationFailed):
+            accounts.password_account("Mus’ab Example", PASSWORD)
+        self.assertTrue(accounts.username_taken("mus‘ab example"))
+
     def test_pending_legacy_transition_keeps_records_and_never_verifies_email(self):
         account = self.account()
         account.contact_channel, account.login_email = 'email', self.order.primary_registrant.email

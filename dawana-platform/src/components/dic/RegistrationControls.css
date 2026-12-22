@@ -73,3 +73,4 @@
   .dic-select-options, .dic-select-trigger, .dic-select-trigger svg,
   :is(.dic-flow, .dic-summary) :is(input, button, a, .dic-radio-field label) { transition: none; }
 }
+.dic-field-validation { color: var(--danger-text, #b42318); font-size: .875rem; line-height: 1.5; font-weight: 500; display: block; }
