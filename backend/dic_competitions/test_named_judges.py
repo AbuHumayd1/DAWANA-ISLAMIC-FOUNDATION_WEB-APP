@@ -20,8 +20,8 @@ class NamedJudgeTests(PortalFixtures, TestCase):
         path = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
         desk_path = f'/api/v1/dic/competitions/judges/{event.pk}/'
 
-        def action(name, status=200, **fields):
-            r = staff.post(path, dict(action=name, **fields), format='json')
+        def action(operation, status=200, **fields):
+            r = staff.post(path, dict(action=operation, version=Event.objects.get(pk=event.pk).version, **fields), format='json')
             self.assertEqual(r.status_code, status, r.data)
             return r.data
 

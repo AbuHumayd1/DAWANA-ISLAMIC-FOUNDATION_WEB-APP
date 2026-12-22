@@ -123,3 +123,20 @@
   .qr-judge-page .qr-judging-passage button {scroll-margin-bottom:24rem;}
   .qr-judge-page .qr-sticky p {margin:.25rem 0;line-height:1.35;}
 }
+@media(min-width:360px) and (max-width:600px) and (min-height:700px){
+  .qr-judge-page .qr-sticky .cc-actions {grid-template-columns:repeat(3,minmax(0,1fr));}
+  .qr-judge-page .qr-sticky .cc-actions button {font-size:.79rem;padding:.3rem;}
+  .qr-judge-page .qr-sticky .cc-actions .cc-primary {grid-column:1/-1;}
+  .qr-judge-page .qr-sticky > p {font-size:.8125rem;}
+}
+/* Fullscreen landscape should show the complete canonical passage when practical.
+   The available height is shared across actual 10/15-line allocations, never clipped. */
+@media(min-width:900px) and (orientation:landscape){
+  .cc-public .cc-quran .qr-passage {width:min(100%,90rem);padding:.7rem 1.25rem;}
+  .cc-public .cc-quran .qr-passage [lang=ar] {font-size:clamp(22px,min(3vw,3.85vh),52px);line-height:1.65;}
+  .cc-public .cc-quran .qr-passage:has([lang=ar] > div:nth-child(11)) [lang=ar] {
+    font-size:clamp(20px,min(2.5vw,2.6vh),42px);
+  }
+  .cc-public .cc-quran.cc-stage {gap:clamp(.5rem,1vh,1rem);padding:clamp(.8rem,1.7vw,1.8rem);}
+  .cc-public .cc-quran .cc-stage-main {padding-block:.35rem;}
+}

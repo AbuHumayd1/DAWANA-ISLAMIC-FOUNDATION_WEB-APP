@@ -32,9 +32,9 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
             return camper.post(url, dict(item_id=item.pk, event=pk, parts=parts),
                 content_type='application/json', HTTP_X_CSRFTOKEN=self.csrf(camper))
 
-        def command(name, expected=200, **extra):
+        def command(operation, expected=200, **extra):
             version = Event.objects.get(pk=pk).version
-            res = staff.post(path, dict(action=name, version=version, **extra), format='json')
+            res = staff.post(path, dict(action=operation, version=version, **extra), format='json')
             self.assertEqual(res.status_code, expected, res.data)
             return res
 
