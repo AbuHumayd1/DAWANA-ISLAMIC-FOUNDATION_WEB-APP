@@ -40,6 +40,18 @@ def active_orders(queryset=None):
     return queryset
 
 
+def active_order_ids(edition):
+    """Resolve one edition's read-only membership before dependent queries.
+
+    PostgreSQL can badly overestimate correlated audit/expiry subqueries when
+    nested inside joins, anti-joins, aggregates and another membership query.
+    Keep the existing lifecycle predicate as the only authority; materialize
+    just primary keys, not personal records, and only for the requested edition.
+    """
+    return list(active_orders(RegistrationOrder.objects.filter(edition=edition))
+                .order_by().values_list('pk', flat=True))
+
+
 def lifecycle_state(order):
     state = getattr(order, 'registration_lifecycle', None)
     return state or lifecycle_orders().values_list('registration_lifecycle', flat=True).get(pk=order.pk)
@@ -69,18 +81,27 @@ def batch_operational_eligibility(edition):
     """Load source records once for a read-only edition overview."""
     from collections import defaultdict
     from .models import RegistrationOrderItem
-    from .participant_services import evaluate_eligibility
+    from django.conf import settings
+    from .models import PaymentAttempt
+    from .participant_services import CONFLICTED_ATTEMPTS, evaluate_eligibility, settlement_candidates
     orders = lifecycle_orders(RegistrationOrder.objects.filter(edition=edition)).values_list(
         'pk', 'registration_lifecycle')
     states = dict(orders)
     source_rows = RegistrationOrderItem.objects.filter(order__edition=edition).select_related(
-        'category', 'order__current_price_revision')
+        'category', 'order__current_price_revision').prefetch_related(
+            'order__current_price_revision__items').order_by('pk')
     sources = {}
     grouped = defaultdict(list)
     for item in source_rows:
         sources[item.pk] = item
         if states.get(item.order_id) not in (None, 'deleted'):
             grouped[item.participant_id].append(item)
+
+    successful = defaultdict(list)
+    for attempt in settlement_candidates(getattr(settings, 'PAYSTACK_MODE', None), order__edition=edition):
+        successful[attempt.order_id].append(attempt)
+    evidence = (successful, set(PaymentAttempt.objects.filter(
+        order__edition=edition, status__in=CONFLICTED_ATTEMPTS).values_list('order_id', flat=True)))
 
     def evaluate(candidate):
         item = sources.get(candidate.source_item_id)
@@ -89,6 +110,13 @@ def batch_operational_eligibility(edition):
             return {'eligible': False, 'code': 'invalid_source'}
         if state != 'active':
             return {'eligible': False, 'code': 'registration_' + state}
-        return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order)
+        return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order, evidence=evidence)
 
+    evaluate.states = states
+    # The read-only eligibility snapshot already has the authoritative
+    # registration rows and lifecycle state. Consumers that enumerate active
+    # people can reuse them (ordered by source PK) instead of reloading every
+    # participant, order and category through a second lifecycle query.
+    evaluate.active_items = tuple(item for item in sources.values()
+                                  if states.get(item.order_id) == 'active')
     return evaluate

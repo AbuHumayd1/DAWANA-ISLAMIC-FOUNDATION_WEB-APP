@@ -4,7 +4,7 @@ ORM calls are isolated; real transaction/unique-constraint checks require a
 separately approved isolated database. This suite never creates one.
 """
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 from django.contrib.auth.models import AnonymousUser
 from django.test import SimpleTestCase
@@ -183,7 +183,8 @@ class CampCheckInTests(SimpleTestCase):
              patch('dic.checkin_services.CampEnrollment.objects') as enrollments, \
              patch('dic.checkin_services.CampCheckIn.objects') as arrivals, \
              patch('dic.checkin_services.HouseAllocation.objects') as houses, \
-             patch('dic.checkin_services.eligibility', side_effect=[dict(eligible=True,code='verified_paid'), dict(eligible=False,code='registration_not_verified_paid')]):
+             patch('dic.checkin_services.batch_operational_eligibility') as batch:
+            batch.return_value = Mock(states={11: 'active', 12: 'active'}, side_effect=[dict(eligible=True,code='verified_paid'), dict(eligible=False,code='registration_not_verified_paid')])
             items.filter.return_value.select_related.return_value.order_by.return_value = [first, first, second]
             enrollments.filter.return_value = []
             arrivals.filter.return_value.select_related.return_value = [arrival]

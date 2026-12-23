@@ -12,7 +12,7 @@ from django.db.models.functions import TruncDate, Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError, APIException
 from .campsite_api import require_campsite_staff
-from .registration_scope import active_orders
+from .registration_scope import active_order_ids
 from .models import (RegistrationOrder, RegistrationOrderItem, RegistrationCategory, Participant,
     CampCheckIn, House, HouseAllocation, HousingJob, PortalAccountBooking, PaymentAttempt,
     WelfareReport, WelfareEvent)
@@ -132,23 +132,26 @@ def trusted_paid_orders(orders):
     # Reuse the existing authoritative evidence predicate; no flag-only proof.
     from dic_finance.services import payment_reason
     from .models import PaymentAttempt
-    blocked=PaymentAttempt.objects.filter(order_id__in=orders.values('pk'),status__in=('reconcile','amount_mismatch')).values('order_id')
-    attempts=PaymentAttempt.objects.filter(order_id__in=orders.values('pk'),status='successful').exclude(order_id__in=blocked)
+    order_ids=list(orders.order_by().values_list('pk', flat=True))
+    blocked=PaymentAttempt.objects.filter(order_id__in=order_ids,status__in=('reconcile','amount_mismatch')).values('order_id')
+    attempts=PaymentAttempt.objects.filter(order_id__in=order_ids,status='successful').exclude(order_id__in=blocked)
     attempts=attempts.select_related('order__current_price_revision').prefetch_related('order__current_price_revision__items')
     return {attempt.order_id for attempt in attempts.iterator(chunk_size=500) if not payment_reason(attempt)}
 
 
 def registration(edition, selected, actor):
-    items=scoped_items(edition,selected).filter(order__in=active_orders())
+    items=scoped_items(edition,selected).filter(order_id__in=active_order_ids(edition))
     if selected['status']: items=items.filter(order__status=selected['status'])
     # Reference-only search: names/contacts are not queried by general summaries.
     if selected['q']: items=items.filter(order__public_id__icontains=selected['q'])
-    orders=RegistrationOrder.objects.filter(edition=edition,pk__in=items.values('order_id'))
+    selected_order_ids=list(items.order_by().values_list('order_id', flat=True).distinct())
+    orders=RegistrationOrder.objects.filter(edition=edition,pk__in=selected_order_ids)
     paid=orders.filter(registration_basis='paid'); tutors=items.filter(order__registration_basis='tutor')
     total=orders.count(); confirmed=orders.filter(status='confirmed').count()
     verified=trusted_paid_orders(paid)
     participant_count=items.values('participant_id').distinct().count()
-    people=Participant.objects.filter(pk__in=items.values('participant_id'))
+    selected_participant_ids=list(items.order_by().values_list('participant_id', flat=True).distinct())
+    people=Participant.objects.filter(pk__in=selected_participant_ids)
     age_counts=Counter()
     from .housing_policy import AGE_BANDS
     for birth in people.values_list('date_of_birth',flat=True).iterator(chunk_size=500):
@@ -259,7 +262,7 @@ def finance(edition, selected, actor):
 
 def accommodation(edition, selected, actor):
     if not storage(House,HouseAllocation,HousingJob): return unavailable('Accommodation schema awaits approved application.')
-    items=scoped_items(edition,selected,registration_dates=False).filter(order__in=active_orders())
+    items=scoped_items(edition,selected,registration_dates=False).filter(order_id__in=active_order_ids(edition))
     tutor_ids=RegistrationOrderItem.objects.filter(order__edition=edition,order__registration_basis='tutor').values('participant_id')
     campers=items.exclude(participant_id__in=tutor_ids)
     allocations=HouseAllocation.objects.filter(edition=edition,house__edition=edition,status='allocated',participant_id__in=campers.values('participant_id'))
@@ -439,7 +442,7 @@ def academic(edition, selected, actor):
     if not storage(AcademicClass, AcademicAssignment):
         return unavailable('Camp Classes storage awaits approved application.')
     campers = RegistrationOrderItem.objects.filter(
-        order__in=active_orders().filter(edition=edition)
+        order_id__in=active_order_ids(edition)
     ).exclude(order__registration_basis='tutor').values('participant_id')
     assignments = AcademicAssignment.objects.filter(
         edition=edition, academic_class__edition=edition, participant_id__in=campers)

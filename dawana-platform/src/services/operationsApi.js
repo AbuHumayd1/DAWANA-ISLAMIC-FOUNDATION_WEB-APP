@@ -7,6 +7,19 @@ const apiBase = import.meta.env?.VITE_API_BASE_URL || '/api/v1'
 const operationsBase = `${apiBase.replace(/\/$/, '')}/dic/operations`
 let csrfToken
 
+// Memory only: emptied on sign-in, sign-out, any change and any refused request.
+const pages = new Map()
+let pageGeneration = 0
+export const pageCacheGeneration = () => pageGeneration
+export const recallPage = path => pages.get(path) || null
+export function rememberPage(path, data, generation = pageGeneration) {
+  if (generation !== pageGeneration) return
+  pages.delete(path)
+  pages.set(path, data)
+  if (pages.size > 30) pages.delete(pages.keys().next().value)
+}
+export const forgetPages = () => { pages.clear(); pageGeneration += 1 }
+
 export function getReportingExportUrl(values, format) {
   return operationsBase + reportingPath(values, format)
 }
@@ -43,6 +56,7 @@ async function request(path, options = {}) {
     headers.set('Content-Type', 'application/json')
   }
   if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method)) {
+    forgetPages()
     if (!csrfToken) await getCsrfToken()
     headers.set('X-CSRFToken', csrfToken)
   }
@@ -53,6 +67,7 @@ async function request(path, options = {}) {
     headers,
     credentials: 'include',
   })
+  if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) || response.status === 401 || response.status === 403) forgetPages()
   options.signal?.throwIfAborted()
   if (!response.ok) {
     let error
@@ -88,6 +103,7 @@ export async function changeOperationsPassword(current_password, new_password, c
 }
 
 export async function getOperationsUser() {
+  forgetPages()
   const response = await request('/auth/me/', { notifySessionExpiry: false })
   return readApiResponse(response)
 }

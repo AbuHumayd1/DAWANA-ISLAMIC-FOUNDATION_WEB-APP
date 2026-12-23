@@ -6,7 +6,8 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 from .campsite_api import require_campsite_staff
 from .models import (CampCheckIn, CampEnrollment, Participant, RegistrationOrder,
     RegistrationOrderItem, HouseAllocation, DICAdminAuditEvent)
-from .registration_scope import active_orders, lifecycle_orders, lifecycle_state, operational_eligibility as eligibility
+from .registration_scope import (active_orders, batch_operational_eligibility, lifecycle_orders,
+    lifecycle_state, operational_eligibility as eligibility)
 
 
 REASONS = {
@@ -68,6 +69,9 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
     enrollments = {row.participant_id: row for row in enrollment_qs}
     arrivals = {row.participant_id: row for row in arrival_qs.select_related('checked_in_by')}
     houses = {row.participant_id: row.house.name for row in house_qs.select_related('house')}
+    # One load for the whole edition; per-person queries made this page very slow.
+    evaluate = batch_operational_eligibility(edition)
+    enrolled_items = {row.pk: row for row in items.filter(pk__in=[e.source_item_id for e in enrollments.values()])} if enrollments else {}
     seen, rows, needs_attention, hidden = set(), [], 0, 0
     checked_in = 0
     for item in items:
@@ -77,9 +81,9 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
         enrollment = enrollments.get(item.participant_id)
         # Display the same source used by the established eligibility service.
         if enrollment:
-            item = RegistrationOrderItem.objects.select_related('participant', 'order', 'category').filter(
-                pk=enrollment.source_item_id, participant_id=item.participant_id, order__in=orders.filter(edition=edition)).first() or item
-        result = eligibility(candidate_for(item, enrollment))
+            source = enrolled_items.get(enrollment.source_item_id)
+            item = source if source and source.participant_id == item.participant_id else item
+        result = evaluate(candidate_for(item, enrollment))
         arrival = arrivals.get(item.participant_id)
         checked_in += int(arrival is not None)
         needs_attention += int(not result['eligible'])
@@ -90,7 +94,7 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
         number = enrollment.participant_number if enrollment else str(item.order.public_id)
         row = dict(participant_id=str(item.participant_id), name=item.participant.full_name,
             registration_number=str(item.order.public_id), participant_number=number,
-            registration_lifecycle=lifecycle_state(item.order),
+            registration_lifecycle=evaluate.states.get(item.order_id) or lifecycle_state(item.order),
             registration_status=item.order.status,
             payment_status=item.order.payment_status, registration_basis=item.order.registration_basis,
             eligibility=dict(**result, label=REASONS.get(result['code'], 'Staff review required')),

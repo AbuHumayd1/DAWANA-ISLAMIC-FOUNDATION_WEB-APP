@@ -7,8 +7,9 @@ from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth import get_user_model
 from django.core.paginator import EmptyPage, Paginator
-from django.db.models import Count, Q, OuterRef, Subquery
-from django.db.models.functions import TruncDate
+from django.db.models import Count, Q, OuterRef, Subquery, Exists, Prefetch
+from django.db.models import CharField
+from django.db.models.functions import TruncDate, Cast
 from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -68,6 +69,11 @@ def _order_needs_repricing(order):
     if order.payment_status == RegistrationOrder.PaymentStatus.PAID:
         return False
     try:
+        if 'items' in getattr(order, '_prefetched_objects_cache', {}):
+            prices = current_order_prices(order, items=order.items.all())
+            revision = order.current_price_revision
+            return not revision_matches_current(revision, prices, edition=order.edition,
+                                                lines=revision.items.all() if revision else None)
         prices = current_order_prices(order)
     except PricingConfigurationError:
         return True
@@ -93,10 +99,12 @@ def _base_orders(edition, include_deleted=False):
         "current_price_revision",
     ).prefetch_related(
         "items__participant",
-        "items__category",
+        "items__category__edition",
         "items__participant__house_allocations__house",
+        "items__participant__house_allocations__edition",
         "payment_attempts",
         "price_revisions__items",
+        "current_price_revision__items",
         "recovery_challenges__grants",
     )
     if not include_deleted:
@@ -199,13 +207,38 @@ def _verified_payment(order):
     )
 
 
-def _order_data(order, user, include_detail=False):
-    from .order_lifecycle import metadata
+def _operation_read_metadata(orders):
+    from .models import OrderExpiry
+    # Use the same latest successful audit events as is_deleted/archived_test_orders.
+    audit = DICAdminAuditEvent.objects.filter(target_type='RegistrationOrder',
+        target_id=Cast(OuterRef('pk'), CharField()))
+    deletion = audit.filter(action__in=('registration_trashed', 'registration_restored')).order_by('-pk')
+    archive = audit.filter(action__in=('registration_test_archived', 'registration_unarchived',
+                                    'registration_restored')).order_by('-pk')
+    return orders.annotate(
+        _ops_delete_state=Subquery(deletion.values('action')[:1]),
+        _ops_delete_at=Subquery(deletion.values('created_at')[:1]),
+        _ops_archive_state=Subquery(archive.values('action')[:1]),
+        _ops_expiry_recorded=Exists(OrderExpiry.objects.filter(order_id=OuterRef('pk'))))
+
+
+def _read_order_expiry(order, expiry_active):
+    from .order_lifecycle import deadline, metadata
+    if expiry_active is None or not hasattr(order, '_ops_expiry_recorded'):
+        return metadata(order)
+    protected = (order.registration_basis != 'paid' or order.payment_status in ('paid', 'refunded')
+                 or any(a.status == 'successful' for a in order.payment_attempts.all()))
+    expires = deadline(order)
+    enforced = expiry_active and not protected
+    return dict(enforced=enforced, expires_at=expires.isoformat(),
+        expired=enforced and timezone.now() >= expires, expiry_recorded=order._ops_expiry_recorded)
+
+
+def _order_data(order, user, include_detail=False, expiry_active=None):
     from .tutor_registration import authorization_state
     has_contacts = _can(user, "can_view_dic_contact_information")
-    successful = _verified_order_queryset(
-        RegistrationOrder.objects.filter(pk=order.pk)
-    ).exists()
+    successful = _verified_payment(order)
+    tutor_status = authorization_state(order)
     participants = []
     for item in order.items.all():
         participant = item.participant
@@ -226,7 +259,7 @@ def _order_data(order, user, include_detail=False):
             "quoted_fee_ngn": str(item.fee_snapshot_ngn),
             "verified_paid": successful,
             "registration_basis": order.registration_basis,
-            "tutor_authorization_status": authorization_state(order),
+            "tutor_authorization_status": tutor_status,
             "allocations": allocations,
         }
         if has_contacts:
@@ -241,20 +274,20 @@ def _order_data(order, user, include_detail=False):
 
     has_finance = _can(user, "can_view_dic_finance")
     data = {
-        'lifecycle': metadata(order),
+        'lifecycle': _read_order_expiry(order, expiry_active),
         "id": str(order.public_id),
         "edition": {"id": order.edition_id, "name": order.edition.name, "year": order.edition.year},
         "status": order.status,
         "payment_status": order.payment_status,
         "registration_basis": order.registration_basis,
-        "tutor_authorization_status": authorization_state(order),
+        "tutor_authorization_status": tutor_status,
         "verified_paid": successful,
         "created_at": order.created_at.isoformat(),
         "submitted_at": order.submitted_at.isoformat(),
         "participant_count": len(participants),
         "participants": participants,
         "categories": sorted({item.category_name_snapshot for item in order.items.all()}),
-        "quoted_total_ngn": str(order.total_amount_ngn),
+        "quoted_total_ngn": str(order.current_price_revision.total_amount_ngn if order.current_price_revision_id else (sum((item.fee_snapshot_ngn for item in order.items.all()), Decimal(0)) or 0)),
         "requires_repricing": _order_needs_repricing(order),
         "recovery_status": _recovery_status(order),
     }
@@ -266,18 +299,26 @@ def _order_data(order, user, include_detail=False):
         }
     from .registration_cleanup import disposable_permission, disposal_blocker, is_deleted, deletion_event
     if disposable_permission(user):
-        deleted = is_deleted(order)
+        snapshot = hasattr(order, '_ops_delete_state')
+        deleted = order._ops_delete_state == 'registration_trashed' if snapshot else is_deleted(order)
         reason = disposal_blocker(order)
-        event = deletion_event(order) if deleted else None
+        deleted_at = order._ops_delete_at if snapshot and deleted else None
+        if not snapshot and deleted:
+            event = deletion_event(order)
+            deleted_at = event.created_at if event else None
         data['record_state'] = 'deleted' if deleted else 'normal'
-        data['deleted_at'] = event.created_at.isoformat() if event else None
+        data['deleted_at'] = deleted_at.isoformat() if deleted_at else None
         data['deletion'] = {'eligible': not deleted and not bool(reason), 'reason': 'Already in Trash.' if deleted else reason, 'reversible': True}
         data['restore'] = {'eligible': deleted and not bool(reason), 'reason': reason if deleted else 'Not in Trash.'}
         from .registration_cleanup import archive_blocker, archived_test_orders, payment_cleanup_state
+        archived = (order._ops_archive_state == 'registration_test_archived' if snapshot
+                    else archived_test_orders().filter(pk=order.pk).exists())
+        # archive_blocker currently returns only the deletion-related blocker;
+        # use the shared predicate for detail callers without a list snapshot.
+        archive_reason = ('Restore this registration from Trash before archiving it.' if deleted else '') if snapshot else archive_blocker(order)
         data['test_cleanup'] = {'payment_state': payment_cleanup_state(order),
-            'archived': archived_test_orders().filter(pk=order.pk).exists(),
-            'can_archive': not deleted, 'can_unarchive': not deleted and archived_test_orders().filter(pk=order.pk).exists(), 'archive_reason': archive_blocker(order),
-            'can_recheck': user.has_perm('dic.can_view_dic_finance')}
+            'archived': archived, 'can_archive': not deleted, 'can_unarchive': not deleted and archived,
+            'archive_reason': archive_reason, 'can_recheck': user.has_perm('dic.can_view_dic_finance')}
         if not deleted and data['test_cleanup']['archived']:
             data['record_state'] = 'archived'
     if include_detail and user.has_perm('dic.change_registrationorder') and user.has_perm('dic.can_manage_registration_access'):
@@ -348,24 +389,34 @@ def _order_data(order, user, include_detail=False):
 
 
 def _recovery_status(order):
-    latest = order.recovery_challenges.order_by("-created_at").first()
+    prefetched = 'recovery_challenges' in getattr(order, '_prefetched_objects_cache', {})
+    latest = (max(order.recovery_challenges.all(), key=lambda row: row.created_at, default=None)
+              if prefetched else order.recovery_challenges.order_by("-created_at").first())
     if latest is None:
         return "No recovery activity"
-    if latest.grants.filter(revoked_at__isnull=True, expires_at__gt=timezone.now()).exists():
+    now = timezone.now()
+    active = (any(row.revoked_at is None and row.expires_at > now for row in latest.grants.all())
+              if 'grants' in getattr(latest, '_prefetched_objects_cache', {})
+              else latest.grants.filter(revoked_at__isnull=True, expires_at__gt=now).exists())
+    if active:
         return "Recovery access issued"
     return latest.get_delivery_status_display()
 
 
 def _participant_queryset(edition):
+    # Resolve active order membership once for the participant page and its
+    # related item fetch. Both queries use the same scoped read snapshot.
+    order_ids = list(active_orders().filter(edition=edition).order_by().values_list("pk", flat=True))
+    items = RegistrationOrderItem.objects.filter(order_id__in=order_ids).select_related(
+        "order__edition", "category").prefetch_related("order__payment_attempts").order_by("-created_at")
+    allocations = HouseAllocation.objects.filter(edition=edition, status=HouseAllocation.Status.ALLOCATED).select_related("house", "edition")
     queryset = Participant.objects.prefetch_related(
-        "registration_items__order__edition",
-        "registration_items__order__payment_attempts",
-        "registration_items__category",
-        "house_allocations__house",
+        Prefetch("registration_items", queryset=items, to_attr="_ops_active_items"),
+        Prefetch("house_allocations", queryset=allocations, to_attr="_ops_allocations"),
     )
-    orders = active_orders().filter(edition=edition)
-    queryset = queryset.filter(registration_items__order__in=orders)
-    return queryset.distinct()
+    # Membership is enough; a reverse JOIN plus DISTINCT forces PostgreSQL to
+    # materialise duplicate participant rows before paginating.
+    return queryset.filter(pk__in=items.values("participant_id"))
 
 
 def _apply_participant_filters(queryset, params, user, edition=None):
@@ -408,24 +459,25 @@ def _apply_participant_filters(queryset, params, user, edition=None):
                     {parameter: "Use an ISO date in YYYY-MM-DD format."}
                 ) from exc
             items = items.filter(**{f"order__created_at__date__{lookup}": parsed})
-    return queryset.filter(pk__in=items.values("participant_id")).distinct()
+    if any(params.get(key) for key in ("category", "payment_status", "date_from", "date_to")):
+        queryset = queryset.filter(pk__in=items.values("participant_id"))
+    return queryset
 
 
 def _participant_data(participant, user, edition=None):
     from .tutor_registration import authorization_state
-    item_query = participant.registration_items.filter(order__in=active_orders()).select_related(
-        "order",
-        "category",
-        "order__edition",
-    ).order_by("-created_at")
-    allocation_query = participant.house_allocations.filter(
-        status=HouseAllocation.Status.ALLOCATED,
-    ).select_related("house", "edition")
-    if edition:
-        item_query = item_query.filter(order__edition=edition)
-        allocation_query = allocation_query.filter(edition=edition)
-    item = item_query.first()
-    allocation = allocation_query.first()
+    if hasattr(participant, '_ops_active_items'):
+        item = next(iter(participant._ops_active_items), None)
+        allocation = next(iter(participant._ops_allocations), None)
+    else:
+        item_query = participant.registration_items.filter(order__in=active_orders()).select_related(
+            "order", "category", "order__edition").order_by("-created_at")
+        allocation_query = participant.house_allocations.filter(status=HouseAllocation.Status.ALLOCATED).select_related("house", "edition")
+        if edition:
+            item_query = item_query.filter(order__edition=edition)
+            allocation_query = allocation_query.filter(edition=edition)
+        item = item_query.first()
+        allocation = allocation_query.first()
     verified = False
     if item:
         verified = _verified_payment(item.order)
@@ -705,8 +757,12 @@ class OperationsDashboardView(OperationsBaseView):
         if days not in (7, 14, 30):
             raise ValidationError({"days": "Choose 7, 14 or 30 days."})
         edition = _edition_from_request(request)
-        orders = _base_orders(edition)
-        orders = active_orders(orders)
+        # Resolve the operational membership once per request. Repeating
+        # lifecycle/audit subqueries inside every dashboard aggregate made
+        # PostgreSQL repeatedly evaluate the same active-booking population.
+        active_ids = list(active_orders(RegistrationOrder.objects.filter(edition=edition))
+                          .order_by().values_list("pk", flat=True)) if edition else []
+        orders = _base_orders(edition, include_deleted=True).filter(pk__in=active_ids)
         registration_version = _registration_dashboard_version(edition, orders)
         if request.query_params.get('summary') == '1':
             return Response({'registration_version': registration_version})
@@ -722,7 +778,12 @@ class OperationsDashboardView(OperationsBaseView):
 
         attention = []
         repricing_ids = []
-        for order in unpaid_orders:
+        # Only pricing evidence is needed for the unpaid attention scan. Avoid
+        # prefetching participant contact/house and past recovery objects for
+        # every unpaid booking, including those not present in the response.
+        pricing_orders = unpaid_orders.prefetch_related(None).prefetch_related(
+            "items__category__edition", "current_price_revision__items")
+        for order in pricing_orders:
             if _order_needs_repricing(order):
                 repricing_ids.append(order.pk)
                 attention.append(
@@ -816,7 +877,7 @@ class OperationsDashboardView(OperationsBaseView):
         confirmed_participants = campsite_metrics(edition)['eligible_participants'] if edition else 0
         active_allocated_participants = active_allocations.values("participant_id").distinct().count()
         eligible_unallocated = (
-            unallocated_paid_participants(edition).filter(pk__in=items.values("participant_id")).count() if edition else 0
+            unallocated_paid_participants(edition, read_snapshot=True).filter(pk__in=items.values("participant_id")).count() if edition else 0
         )
         recent = list(orders.order_by("-created_at", "-pk")[:8])
         for order in recent:
@@ -851,7 +912,7 @@ class OperationsDashboardView(OperationsBaseView):
                     "verified_paid_participants": items.filter(
                         order__in=verified_orders.values("pk")
                     ).values("participant_id").distinct().count(),
-                    "pending_unpaid_orders": unpaid_orders.count(),
+                    "pending_unpaid_orders": len(pricing_orders),
                     "complimentary_tutor_orders": orders.filter(registration_basis='tutor').count(),
                     "requiring_repricing": len(repricing_ids),
                     "reconciliation_cases": reconciliation_count,
@@ -878,7 +939,7 @@ class OperationsDashboardView(OperationsBaseView):
         "registration_basis": order.registration_basis,
                         "participants": order.items.count(),
                         "verified_paid": _verified_payment(order),
-                        "categories": list(order.items.values_list("category_name_snapshot", flat=True).distinct()),
+                        "categories": list(dict.fromkeys(item.category_name_snapshot for item in order.items.all())),
                     }
                     for order in recent[:3]
                 ],
@@ -893,12 +954,14 @@ class OperationsRegistrationListView(OperationsBaseView):
     def get(self, request):
         edition = _edition_from_request(request)
         orders = _apply_order_filters(
-            _base_orders(edition, include_deleted=request.query_params.get('archive') == 'trash'),
+            _operation_read_metadata(_base_orders(edition, include_deleted=request.query_params.get('archive') == 'trash')),
             request.query_params,
             request.user,
         )
+        from .order_lifecycle import activation
+        expiry_active = bool(activation())
         return Response(
-            _paginate(orders, request, lambda order: _order_data(order, request.user))
+            _paginate(orders, request, lambda order: _order_data(order, request.user, expiry_active=expiry_active))
         )
 
 
@@ -1032,10 +1095,11 @@ class OperationsParticipantListView(OperationsBaseView):
             raise ValidationError({"ordering": "Choose a supported sort order."})
         # Sorting through the reverse relation can duplicate a participant and
         # pull dates from hidden registrations. Use one active date per person.
-        participants = participants.annotate(active_registration_date=Subquery(
-            RegistrationOrderItem.objects.filter(participant_id=OuterRef('pk'),
-                order__in=active_orders().filter(edition=edition))
-            .order_by('-created_at').values('order__created_at')[:1]))
+        if ordering in ("date", "-date"):
+            participants = participants.annotate(active_registration_date=Subquery(
+                RegistrationOrderItem.objects.filter(participant_id=OuterRef('pk'),
+                    order__in=active_orders().filter(edition=edition))
+                .order_by('-created_at').values('order__created_at')[:1]))
         return Response(
             _paginate(
                 participants.order_by(ordering_map[ordering], "pk"),
@@ -1070,10 +1134,10 @@ class OperationsPaymentListView(OperationsBaseView):
         if not _can(request.user, "can_view_dic_finance"):
             raise PermissionDenied
         edition = _edition_from_request(request)
-        attempts = PaymentAttempt.objects.select_related(
-            "order__edition",
-            "order__primary_registrant",
-        ).prefetch_related("webhook_events")
+        from .registration_scope import lifecycle_orders
+        order_snapshot = lifecycle_orders(RegistrationOrder.objects.select_related("edition", "primary_registrant")).prefetch_related("payment_attempts")
+        attempts = PaymentAttempt.objects.prefetch_related(
+            Prefetch("order", queryset=order_snapshot), "webhook_events", "resolutions")
         if edition:
             attempts = attempts.filter(order__edition=edition)
         state = request.query_params.get("status")
@@ -1170,7 +1234,9 @@ class OperationsHouseView(OperationsBaseView):
                 distinct=True,
             )
         ).order_by("name")
-        allocations = HouseAllocation.objects.filter(edition=edition).select_related(
+        paid = paid_participants(edition, read_snapshot=True)
+        allocations = HouseAllocation.objects.filter(edition=edition).annotate(
+            _ops_paid=Exists(paid.filter(pk=OuterRef("participant_id")))).select_related(
             "participant",
             "house",
             "allocated_by",
@@ -1182,7 +1248,8 @@ class OperationsHouseView(OperationsBaseView):
         return Response(
             {
                 "edition": {"id": edition.pk, "name": edition.name, "year": edition.year},
-                "eligible_unallocated": unallocated_paid_participants(edition).filter(pk__in=active_people).count(),
+                "eligible_unallocated": paid.exclude(pk__in=HouseAllocation.objects.filter(edition=edition,
+                    status=HouseAllocation.Status.ALLOCATED).values("participant_id")).filter(pk__in=active_people).count(),
                 "houses": [
                     {
                         "id": house.pk,
@@ -1209,9 +1276,7 @@ class OperationsHouseView(OperationsBaseView):
                         if allocation.allocated_by
                         else None,
                         "reason": allocation.change_reason or allocation.resolution_reason or None,
-                        "verified_eligible": paid_participants(edition)
-                        .filter(pk=allocation.participant_id)
-                        .exists(),
+                        "verified_eligible": allocation._ops_paid,
                     },
                 ),
             }
@@ -1312,10 +1377,8 @@ def _report_rows(report_type, queryset, user, edition=None):
             headers.extend(("Email", "Phone", "Address"))
         rows = []
         for participant in queryset:
-            item = participant.registration_items.filter(order__in=active_orders().filter(edition=edition)).select_related("order", "category").first()
-            allocation = participant.house_allocations.filter(
-                status=HouseAllocation.Status.ALLOCATED, edition=edition,
-            ).select_related("house").first()
+            item = min(participant._ops_active_items, key=lambda row: row.pk, default=None)
+            allocation = next(iter(participant._ops_allocations), None)
             row = [
                 str(participant.pk),
                 participant.full_name,
@@ -1442,7 +1505,10 @@ class OperationsReportView(OperationsBaseView):
         elif report_type == "payments":
             if not _can(request.user, "can_view_dic_finance"):
                 raise PermissionDenied
-            queryset = PaymentAttempt.objects.filter(order__edition=edition).select_related("order", "order__edition")
+            from .registration_scope import lifecycle_orders
+            queryset = PaymentAttempt.objects.filter(order__edition=edition).prefetch_related(
+                Prefetch("order", queryset=lifecycle_orders(
+                    RegistrationOrder.objects.select_related("edition")).prefetch_related("payment_attempts")))
             for parameter, lookup in (("category", "order__items__category_id"), ("house", "order__items__participant__house_allocations__house_id")):
                 if params.get(parameter):
                     try:

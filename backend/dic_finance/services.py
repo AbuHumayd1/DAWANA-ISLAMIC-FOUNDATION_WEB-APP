@@ -63,8 +63,7 @@ def payment_reason(attempt, allow_refunded=False):
 
 def registration_rows(edition, filters, *, report_timezone=None, order_ids=None):
     attempts = PaymentAttempt.objects.filter(order__edition=edition).select_related('order__current_price_revision', 'price_revision').order_by('created_at','pk')
-    if report_timezone:
-        attempts = attempts.prefetch_related('order__current_price_revision__items')
+    attempts = attempts.prefetch_related('order__current_price_revision__items')
     if order_ids is not None:
         attempts = attempts.filter(order_id__in=order_ids)
     if filters.get('category'):
