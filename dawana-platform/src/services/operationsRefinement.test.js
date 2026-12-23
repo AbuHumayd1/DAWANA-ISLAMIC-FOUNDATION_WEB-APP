@@ -170,3 +170,15 @@ test('comprehensive camp report exposes a labelled section without adding a nest
   assert.doesNotMatch(source, /<\/?main\b/)
 })
 
+
+test('operations login defaults masked with a non-submitting, named password toggle and remasks on submit', () => {
+  const source = fs.readFileSync(new URL('../pages/Operations.jsx', import.meta.url), 'utf8')
+  const login = source.slice(source.indexOf('function LoginPage('), source.indexOf('function BrandLockup('))
+  assert.match(login,/\[passwordVisible, setPasswordVisible\] = useState\(false\)/)
+  assert.match(login,/type=\{passwordVisible \? 'text' : 'password'\}/)
+  assert.match(login,/autoComplete="current-password"/)
+  assert.match(login,/type="button" aria-label=\{passwordVisible \? 'Hide password' : 'Show password'\}/)
+  assert.match(login,/aria-pressed=\{passwordVisible\}/)
+  assert.match(login,/setPasswordVisible\(false\)\s+await onSubmit\(username, password\)/)
+  assert.doesNotMatch(login,/localStorage|sessionStorage|console\./)
+})

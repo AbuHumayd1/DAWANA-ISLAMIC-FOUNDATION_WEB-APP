@@ -4,14 +4,14 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations
+let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations, QuestFixturePicker
 before(async () => {
   // Match the browser build's ESM handling for ZXing when SSR loads the host panel.
   // Node 22 cannot infer all named exports from ZXing's CommonJS entry point.
   server = await createServer({ configFile: false, ssr: { noExternal: ['@zxing/library'] }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
   ;({ Passage, RecitationDesk } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
-  ;({ JudgeInvitations } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
+  ;({ JudgeInvitations, QuestFixturePicker } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
 })
 after(async () => { await server?.close() })
 
@@ -107,4 +107,15 @@ test('pre-start named fourth judge removal is available only for a saved four-me
   assert.match(render({}),/>Remove judge</)
   assert.doesNotMatch(render({phase:'reciting'}),/>Remove judge</)
   assert.doesNotMatch(render({judge_ids:[-4,-3,-2]}),/>Remove judge</)
+})
+
+test('Quest fixture picker lists only server-authorised pending fixtures and never active/completed fixtures', () => {
+  const game = {phase:'between',match:1,available_fixtures:[1,3],pairings:Array.from({length:4},(_,i)=>[{name:'House '+(i*2)},{name:'House '+(i*2+1)}])}
+  const html = renderToStaticMarkup(createElement(QuestFixturePicker,{game,busy:false,action:()=>{}}))
+  assert.match(html,/House 6 vs House 7/)
+  assert.doesNotMatch(html,/House 0|House 2|House 4/)
+  assert.match(renderToStaticMarkup(createElement(QuestFixturePicker,{game,busy:true})),/disabled=""/)
+  for(const blocked of [{...game,available_fixtures:[]},{...game,phase:'finished'},{...game,single_match:true}]) {
+    assert.equal(renderToStaticMarkup(createElement(QuestFixturePicker,{game:blocked})),'')
+  }
 })

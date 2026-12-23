@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from .engine import (RuleError, quest_state, quest_action, quest_submit, quest_select,
                      live_state, live_action, live_answer, projection, quran_results)
@@ -145,6 +146,71 @@ class CompetitionRulesTests(unittest.TestCase):
             self.assertEqual(len(s['matches']), match + 1)
         self.assertEqual(s['phase'], 'finished')
         self.assertIn('winner', s)
+
+    def test_switch_pending_fixtures_preserves_bracket_decks_and_results(self):
+        for preliminaries, order in (
+            (False, [2, 0, 3, 1, 5, 4, 6]),
+            (True, [2, 0, 3, 1, 7, 5, 4, 6, 9, 8, 10]),
+        ):
+            with self.subTest(preliminaries=preliminaries):
+                initial = tournament()
+                if preliminaries:
+                    initial = quest_state(initial['teams'], [dict(q(i), camp=i<33) for i in range(110)],
+                                          [q(i) for i in range(110,121)], 10, 5, 10, 30, 15, True,
+                                          fixed_pairings=True)
+                state = initial
+                bank = list(state['bank'])
+                original = deepcopy(state['pairs'])
+                results = {}
+                for index, fixture in enumerate(order):
+                    self.assertIn(fixture, projection(state, 'quest', 'host', 0)['available_fixtures'])
+                    self.assertNotIn('available_fixtures', projection(state, 'quest', 'display', 0))
+                    quest_action(state, 'switch_fixture', {'fixture': fixture}, 0)
+                    self.assertEqual(state['match'], fixture)
+                    self.assertEqual(state['board'], bank[fixture*10:(fixture+1)*10])
+                    self.assertEqual(state['pairs'][:4], original)
+                    if state['phase'] == 'between':
+                        quest_action(state, 'start_match', {}, 0)
+                    for tile in range(11):
+                        quest_action(state, 'select', {'tile': tile}, 1)
+                        quest_action(state, 'reveal_question', {}, 1)
+                        quest_submit(state, 1, state['active'], 2)
+                        quest_action(state, 'resolve', {}, 2)
+                        if tile == 0:
+                            before = deepcopy(state)
+                            with self.assertRaises(RuleError):
+                                quest_action(state, 'switch_fixture', {'fixture': fixture}, 2)
+                            self.assertEqual(state, before)
+                        quest_action(state, 'next', {}, 3)
+                    finished = state['matches'][-1]
+                    self.assertEqual(finished['fixture'], fixture)
+                    results[fixture] = finished['winner']
+                    if index < len(order)-1:
+                        with self.assertRaises(RuleError):
+                            quest_action(state, 'switch_fixture', {'fixture': fixture}, 4)
+                offset = 4 if preliminaries else 0
+                self.assertEqual(state['pairs'][offset+4:offset+6],
+                                 [[results[offset], results[offset+1]], [results[offset+2], results[offset+3]]])
+                self.assertEqual(state['pairs'][offset+6], [results[offset+4], results[offset+5]])
+                self.assertEqual(state['winner'], results[offset+6])
+                self.assertEqual(len({row['question'] for history in state['match_history'] for row in history}), len(order)*11)
+                self.assertEqual(state['phase'], 'finished')
+
+    def test_legacy_completed_fixture_without_slot_remains_compatible(self):
+        state = tournament()
+        for tile in range(11):
+            quest_action(state, 'select', {'tile': tile}, 0)
+            quest_action(state, 'reveal_question', {}, 0)
+            quest_submit(state, 1, state['active'], 1)
+            quest_action(state, 'resolve', {}, 1)
+            quest_action(state, 'next', {}, 1)
+        state['matches'][0].pop('fixture')  # saved events predating fixture switching
+        before = deepcopy(state['matches'])
+        quest_action(state, 'switch_fixture', {'fixture': 3}, 0)
+        self.assertEqual(state['match'], 3)
+        self.assertEqual(state['matches'], before)
+        with self.assertRaises(RuleError):
+            quest_action(state, 'switch_fixture', {'fixture': 0}, 0)
 
     def test_audience_deadlines_duplicate_and_authoritative_points(self):
         s = live_state([q(1)], 20)
