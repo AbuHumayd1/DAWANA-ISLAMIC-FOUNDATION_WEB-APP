@@ -119,3 +119,17 @@ test('Quest fixture picker lists only server-authorised pending fixtures and nev
     assert.equal(renderToStaticMarkup(createElement(QuestFixturePicker,{game:blocked})),'')
   }
 })
+
+test('judge final assessment review is explicit and only shows own saved marks', () => {
+  const game={id:'test',guided:true,question_scoring:true,phase:'reciting',
+    current_id:'entry',current:{name:'Synthetic contestant'},judges:3,count:4,slot:3,
+    passage:{lines:[['word']]},closed:true,my_question:{submitted:true},
+    my_assessment:{Memorisation:45,Tajweed:29,Fluency:10,Voice:9},
+    my_review:[{number:1,Memorisation:11.25,Tajweed:29,Fluency:10,Voice:9}]}
+  const render=game=>renderToStaticMarkup(createElement(RecitationDesk,{game,host:false,busy:false}))
+  assert.match(render(game),/Submit Assessment to Host/)
+  assert.match(render(game),/Total: 93/)
+  const done=render({...game,my_assessment_submitted:true})
+  assert.doesNotMatch(done,/Submit Assessment to Host/)
+  assert.match(done,/Assessment submitted privately/)
+})

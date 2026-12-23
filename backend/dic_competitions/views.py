@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.contrib.auth import get_user_model, logout
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -114,6 +114,14 @@ def issue(event, role, **kwargs):
 
 
 JUDGE_INVITE_LIFETIME = timedelta(hours=24)
+
+
+def judge_join_digest(value):
+    return digest('judge-join:' + value)
+
+
+def judge_claim_digest(event, code):
+    return digest('judge-claim:' + str(event.pk) + ':' + code.upper())
 
 
 def active_judge_invites(event):
@@ -750,6 +758,11 @@ class EventView(CompetitionOfficial):
             if role == 'host':
                 assigned_ids = [str(uid) for uid in event.state.get('judge_ids', [])]
                 result['judge_slots'] = event.state.get('judge_slots', {})
+                result['requires_finalization'] = bool(event.state.get('assessment_required'))
+                result['results_finalized'] = bool(event.state.get('results_finalized'))
+                result['shared_judge_access_id'] = Access.objects.filter(
+                    event=event, role='judge_join', created_at__gt=timezone.now() - JUDGE_INVITE_LIFETIME,
+                ).values_list('pk', flat=True).first()
                 result['judge_access'] = {
                     access.label: judge_invite_summary(access)
                     for access in active_judge_invites(event).filter(label__in=assigned_ids)
@@ -790,6 +803,20 @@ class EventView(CompetitionOfficial):
             persist(event, a, request.user, {k: d[k] for k in ('entry', 'slot', 'mode', 'position') if k in d})
             return self.get(request, pk)
         if event.kind == 'quran' and s.get('question_scoring'):
+            if a == 'finish_passage':
+                require_perm(request.user, 'host_event')
+                current = s.get('rounds', {}).get(s.get('current'), [])
+                valid(current and d.get('entry') == s.get('current') and d.get('slot') == current[-1]['slot'],
+                      'The question changed.')
+                if not current[-1]['closed']:
+                    current[-1].update(closed=True, close_reason='manual')
+                    persist(event, a, request.user, {'entry': s['current'], 'slot': current[-1]['slot']})
+                return self.get(request, pk)
+            if a == 'select_question':
+                require_perm(request.user, 'host_event')
+                if transition(recitation.choose_question, s, d.get('entry'), d.get('slot')):
+                    persist(event, a, request.user, {'entry': d['entry'], 'slot': d['slot']})
+                return self.get(request, pk)
             if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
                 require_perm(request.user, 'judge_event')
                 current_rounds = s.get('rounds', {}).get(s.get('current'), [])
@@ -834,6 +861,21 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
             return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
+        if a == 'issue_shared_judges':
+            valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] != 'finished',
+                  'This judging session is unavailable.')
+            ids = configured_judge_ids(s)
+            valid(len(ids) in (3, 4) and set(ids) == set(s['judge_ids']), 'Assign three or four eligible judges first.')
+            Access.objects.filter(event=event, role__in=['judge_join','judge_claim']).delete()
+            token = secrets.token_urlsafe(32)
+            shared = Access.objects.create(event=event, role='judge_join', digest=judge_join_digest(token))
+            codes = {}
+            for uid in ids:
+                code = secrets.token_hex(6).upper()
+                Access.objects.create(event=event, role='judge_claim', label=str(uid), digest=judge_claim_digest(event, code))
+                codes[str(uid)] = code
+            persist(event, a, request.user, {'judges': ids})
+            return Response(dict(token=token, access_id=shared.pk, codes=codes, version=event.version))
         if a == 'save_judge_panel':
             valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] == 'ready' and
                   not s['marks'] and not any(s['rounds'].values()), 'Configure the panel before recitations begin.')
@@ -1071,9 +1113,13 @@ class EventView(CompetitionOfficial):
                           'Assign three or four eligible judges before starting recitation. Camper registration can remain open meanwhile.')
                     transition(recitation.validate_decks, s)
                 transition(recitation.apply, s, a, d)
+                if s.get('question_scoring') and a in ('call','absent','restore'):
+                    s['results_finalized'] = False
                 if s.get('question_scoring') and a in ('call','absent'):
                     s['selected_slot'] = None
                     Access.objects.filter(event=event, role='participant').delete()
+                    if a == 'call':
+                        s.setdefault('assessment_required', []).append(s['current'])
             elif s.get('guided') and a == 'registration':
                 valid(s['phase']=='ready' and type(d.get('open')) is bool, 'Registration is locked.')
                 s['registration'] = d['open']
@@ -1145,6 +1191,7 @@ class EventView(CompetitionOfficial):
                     s['marks'][entry][judge] = {k: round(v, 4) for k, v in values.items()}
                 else:
                     s['marks'][entry][judge] = {k: number(v, 0, s['criteria'][k]) for k, v in values.items()}
+                s['results_finalized'] = False
                 persist(event, a, request.user, {'reason': reason, 'before': before, 'after': s['marks'][entry][judge], 'entry': entry, 'judge': judge})
                 return Response(valid_event_state(event, 'host'))
             elif a == 'rehearsal_register' and s.get('rehearsal') and s.get('guided'):
@@ -1166,10 +1213,15 @@ class EventView(CompetitionOfficial):
                     valid(event.edition.camp_start_date <= day <= event.edition.camp_end_date,
                           'Schedule within the camp dates.')
                 target['scheduled_at'] = date.isoformat() if date else None
-            elif a == 'publish':
+            elif a in ('finalize_results', 'publish'):
                 required = len(s['entries']) - len(s.get('absent', []))
                 valid(required > 0 and len(engine.quran_results(s)) == required, 'All required marks must be saved before publication.')
-                s.update(phase='finished', current=None)
+                if a == 'finalize_results':
+                    s['results_finalized'] = True
+                else:
+                    valid(not s.get('assessment_required') or s.get('results_finalized'),
+                          'Review and finalise the results before publication.')
+                    s.update(phase='finished', current=None)
             else:
                 raise ValidationError('Unknown Quran competition action.')
         details = None
@@ -1189,6 +1241,24 @@ class EventView(CompetitionOfficial):
         if event.state.get('guided'):
             return self.get(request, pk)
         return Response(valid_event_state(event, 'host'))
+
+
+class QuranResultsExport(CompetitionOfficial):
+    def get(self, request, pk):
+        require_perm(request.user, 'host_event')
+        event = get_object_or_404(Event, pk=pk, edition=edition(request), kind='quran')
+        category = request.query_params.get('category', '')
+        valid(not category or category in event.state['categories'], 'Choose a valid category.')
+        format_name = request.query_params.get('export', 'xlsx')
+        valid(format_name in ('xlsx','pdf','print'), 'Choose Excel, PDF or print.')
+        from .results_export import export_results
+        content, content_type = export_results(event, category, format_name)
+        response = HttpResponse(content, content_type=content_type)
+        extension = 'xlsx' if format_name == 'xlsx' else 'pdf'
+        response['Content-Disposition'] = f'{"inline" if format_name == "print" else "attachment"}; filename="DIC26-Quran-results.{extension}"'
+        response['Cache-Control'] = 'private, no-store, max-age=0'
+        response['Referrer-Policy'] = 'no-referrer'
+        return response
 
 
 class JudgeInviteAuthentication(BaseAuthentication):
@@ -1270,6 +1340,38 @@ class PublicCompetition(APIView):
         response['Cache-Control'] = 'no-store'
         response['Referrer-Policy'] = 'no-referrer'
         return response
+
+
+class SharedJudgeJoin(PublicCompetition):
+    throttle_classes = [JoinThrottle]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        event = get_object_or_404(Event.objects.select_for_update(), pk=pk, kind='quran')
+        data = request.data
+        valid(isinstance(data, dict), 'Send a JSON object.')
+        token = request.headers.get('Authorization', '')
+        available = timezone.now() - JUDGE_INVITE_LIFETIME
+        if (not token.startswith('Bearer ') or len(token) != 50 or
+                not Access.objects.filter(event=event, role='judge_join',
+                                          digest=judge_join_digest(token[7:]), created_at__gt=available).exists()
+                or event.state['phase'] == 'finished' or event.state.get('ended_early')):
+            raise NotFound('This judging link is unavailable.')
+        code = data.get('code')
+        if not isinstance(code, str) or len(code) != 12 or not code.isascii():
+            raise NotFound('Invalid or already used judge code.')
+        claim = Access.objects.filter(event=event, role='judge_claim', digest=judge_claim_digest(event, code),
+                                      created_at__gt=available).first()
+        if not claim or int(claim.label) not in configured_judge_ids(event.state):
+            raise NotFound('Invalid or already used judge code.')
+        # An individual one-time code binds the shared link to its designated
+        # judge. A second claimant cannot replace that identity or access marks.
+        label = claim.label
+        claim.delete()
+        Access.objects.filter(event=event, role='judge', label=label).delete()
+        secret, access = issue(event, 'judge', label=label)
+        persist(event, 'claim_shared_judge', details={'judge': int(label)})
+        return Response(dict(token=secret), status=201)
 
 
 class JoinView(PublicCompetition):
@@ -1369,7 +1471,7 @@ class PlayView(PublicCompetition):
         auth = request.headers.get('Authorization', '')
         if not auth.startswith('Bearer ') or len(auth) > 100:
             raise Http404
-        access = get_object_or_404(Access.objects.exclude(role='judge'), event=event, digest=digest(auth[7:]))
+        access = get_object_or_404(Access.objects.exclude(role__in=['judge','judge_join','judge_claim']), event=event, digest=digest(auth[7:]))
         if access.role == 'display' and event.state.get('ended_early'):
             raise NotFound('This competition has ended.')
         if access.role == 'participant' and (
