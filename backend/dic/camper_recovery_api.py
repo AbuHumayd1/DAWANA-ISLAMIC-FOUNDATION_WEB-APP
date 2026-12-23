@@ -25,6 +25,7 @@ from .models import (
 )
 from .operations_api import OperationsBaseView
 from .registration_scope import active_orders, active_order_ids
+from .security import digest_value
 
 PERMISSION = 'dic.can_recover_dic_camper_accounts'
 MAX_RESULTS = 25
@@ -79,7 +80,9 @@ class CamperAccountRecoverySearchView(CamperAccountRecoveryBase):
         if not edition:
             return Response({'results': [], 'more': False})
         # Names and IDs are submitted in a request body, not a URL/access log.
-        terms = Q(participant__full_name__icontains=query)
+        terms = Q()
+        for word in query.split():
+            terms &= Q(participant__full_name__icontains=word)
         try:
             reference = uuid.UUID(query)
         except ValueError:
@@ -131,7 +134,8 @@ class CamperAccountRecoverySearchView(CamperAccountRecoveryBase):
                 'registrant': row.order.primary_registrant.full_name,
                 'booking_campers': family_counts.get(row.order_id, 0),
                 'linked_bookings': booking_counts.get(binding.account_id, 0) if available else 0,
-                'selection': signing.dumps({'staff': request.user.pk, 'item': row.pk, 'edition': edition.pk,
+                'selection': signing.dumps({'staff': request.user.pk, 'session': digest_value(request.session.session_key or ''),
+                    'item': row.pk, 'edition': edition.pk,
                     'account': binding.account_id, 'version': binding.account.credential_version}, salt=SELECTION_SALT) if available else None,
             })
         return Response({'results': results, 'more': more})
@@ -153,7 +157,8 @@ class CamperAccountRecoveryView(CamperAccountRecoveryBase):
             selection = signing.loads(data['selection'], salt=SELECTION_SALT, max_age=300)
         except signing.BadSignature:
             raise ValidationError('This selection expired or is invalid. Search again.') from None
-        if not edition or selection.get('staff') != request.user.pk or selection.get('edition') != edition.pk:
+        if (not edition or selection.get('staff') != request.user.pk or selection.get('edition') != edition.pk
+                or not secrets.compare_digest(selection.get('session', ''), digest_value(request.session.session_key or ''))):
             raise PermissionDenied('This camper selection is not available in your session.')
         item = RegistrationOrderItem.objects.filter(pk=selection['item'], order__edition=edition).first()
         if not item:

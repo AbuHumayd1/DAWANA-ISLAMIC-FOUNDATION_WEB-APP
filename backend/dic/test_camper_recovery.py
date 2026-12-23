@@ -155,6 +155,15 @@ class CamperAssistedRecoveryTests(APITestCase):
         self.assertEqual({row['registrant'] for row in rows}, {'Primary Registrant','Another booking owner'})
         by_registration = {row['registration_reference']: row for row in rows}
         self.assertEqual(self.recover(client, by_registration[str(other.public_id)]).data['username'], 'second-synthetic-owner')
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as broad_queries:
+            broad = self.search(client, 'Participant Test')
+        with CaptureQueriesContext(connection) as exact_queries:
+            exact = self.search(client, str(self.order.public_id))
+        self.assertEqual(len(broad.data['results']), 2)
+        self.assertEqual(len(exact.data['results']), 1)
+        self.assertLessEqual(len(broad_queries), len(exact_queries)+1)
         for query in (str(self.order.public_id), str(first.participant_id), enrollment.participant_number.lower(),
                       f'DIC-{self.edition.year}-{ticket.number}'):
             result = self.search(client, query)
@@ -162,7 +171,8 @@ class CamperAssistedRecoveryTests(APITestCase):
             self.assertEqual([row['item_id'] for row in result.data['results']], [first.pk])
 
     def test_no_permission_staff_boundary_csrf_and_cross_official_selection(self):
-        authorized = self.signed_in()
+        original_actor = self.official()
+        authorized = self.signed_in(original_actor)
         row = self.search(authorized).data['results'][0]
         for actor in (self.official(permission=False), self.official(staff=False), self.official(operations=False)):
             denied = self.signed_in(actor)
@@ -173,6 +183,8 @@ class CamperAssistedRecoveryTests(APITestCase):
         self.assertEqual(self.recover(anonymous, row, 'reset').status_code, 403)
         cross = self.signed_in()
         self.assertEqual(self.recover(cross, row, 'reset').status_code, 403)
+        new_session = self.signed_in(original_actor)
+        self.assertEqual(self.recover(new_session, row, 'reset').status_code, 403)
         # A request from the originally authorized actor without CSRF fails.
         self.assertEqual(authorized.post(reverse('dic:operations-camper-recovery'),
             {'selection': row['selection'], 'action':'reset', 'identity_confirmed':True}, format='json').status_code, 403)

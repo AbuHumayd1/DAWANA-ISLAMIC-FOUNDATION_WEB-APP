@@ -11,7 +11,7 @@ payment or camper eligibility.
 2. Assign **Can view DIC operations dashboard** (`dic.can_view_dic_operations`)
    and **Can recover DIC camper accounts** (`dic.can_recover_dic_camper_accounts`,
    attached to *camp edition*). Do not give the latter to all officials.
-3. Open Operations → Camper Account Recovery. Search by full name, exact
+3. Open Operations → Registrations → Camper Account Recovery, or the dedicated Camp command centre shortcut. Search by full name, exact
    registration UUID/ticket reference or participant ID. Only active-edition,
    active non-revoked camper registrations are eligible; no contact data or
    usernames are returned by the search.
