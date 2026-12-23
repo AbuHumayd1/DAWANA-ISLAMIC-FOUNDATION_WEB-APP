@@ -24,7 +24,7 @@ class CampCheckInView(OperationsBaseView):
         search = request.query_params.get('search', '').strip()
         if len(search) > 200:
             raise ValidationError('Search must be 200 characters or fewer.')
-        rows, totals = checkin_directory(edition, search, **({'view': view} if view != 'active' else {})) if edition else ([], None)
+        rows, totals = checkin_directory(edition, search, **({'view': view} if view != 'active' else {'eligible_only': True})) if edition else ([], None)
         if printing:
             html = render_to_string('dic/checkin_list.html', dict(edition=edition,
                 rows=rows, totals=totals, search=search, scope_label='Active registrations' if view == 'active' else 'Historical registrations: all lifecycle states', generated_at=timezone.now()))
