@@ -162,6 +162,72 @@ class MultiplayerArenaTests(TransactionTestCase):
             dict(action='reset_open_play', version=protected.version), format='json')
         self.assertEqual(rejected.status_code, 400)
 
+    def test_quest_expanded_bank_refresh_and_reuse_only_when_needed(self):
+        from .views import quest_readiness, quest_usage
+        camp_class = AcademicClass.objects.create(edition=self.edition, name='Ta’lim')
+        House.objects.bulk_create([House(edition=self.edition, gender=gender, name=f'{gender} house {i}')
+                                  for gender in ('female', 'male') for i in range(4)])
+        official = get_user_model().objects.get(username='host-arena')
+        def create_q(bank, i, reference):
+            return Question(edition=self.edition, bank=bank, prompt=f'{bank} rotation {i}',
+                            options=['Right', 'Wrong', 'Wrong again', 'No answer'], correct=0,
+                            reference=reference, created_by=official, approved_by=official)
+        Question.objects.bulk_create([create_q(camp_class.name, i, 'General') for i in range(98)] +
+                                    [create_q(camp_class.name, 1000+i, f'[camp] Day {i//6+1} lesson') for i in range(42)] +
+                                    [create_q('tie:'+camp_class.name, i, 'Tie') for i in range(7)])
+        payload = dict(kind='quest', name='DIC Quest', class_id=camp_class.pk, automatic=True)
+        response = self.host.post(self.base+self.query, payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        game = Event.objects.get(pk=response.data['id'])
+        # Model the legacy event schema from the pre-expansion deployment.
+        game.state.pop('quest_general_pool', None)
+        game.save(update_fields=['state'])
+        old_bank = list(game.state['bank'])
+        self.command(game, 'select', tile=0)
+        game.refresh_from_db()
+        first_id = game.state['question']['id']
+        new = Question.objects.bulk_create([create_q(camp_class.name, 3000+i, 'Expanded') for i in range(150)])
+        draft = create_q(camp_class.name, 9999, 'Unapproved')
+        draft.approved_by = None
+        draft.save()
+        self.command(game, 'submit', option=0)
+        self.command(game, 'resolve')
+        self.command(game, 'next')
+        # Opening another tile cannot mutate the active fixture.
+        self.command(game, 'select', tile=1)
+        game.refresh_from_db()
+        self.assertEqual(game.state['bank'], old_bank)
+        readiness = self.host.get(self.base.replace('events/', 'bank/')+self.query).json()['readiness'][camp_class.name]
+        self.assertEqual((readiness['primary'], readiness['eligible'], readiness['eligible_general'],
+                          readiness['eligible_camp'], readiness['eligible_ties']), (140, 290, 248, 42, 7))
+        self.assertEqual(sum(v[0] for v in quest_usage(self.edition, camp_class.name).values()), 2)
+        # A historical finished event does not permanently reserve its unshown
+        # questions or prevent reuse of the finite 42-question camp pool.
+        game.state['phase'] = 'finished'
+        game.save(update_fields=['state'])
+        primary, ties = quest_readiness(self.edition, {'class_label': camp_class.name})
+        self.assertEqual((len(primary), len(ties)), (290,7))
+        self.assertNotIn(draft.pk, {q['id'] for q in primary})
+        # The documented existing-event return prevents starting a second
+        # official bracket accidentally. Create a separate isolated legacy
+        # unstarted snapshot to exercise its first selection.
+        from .engine import quest_state
+        from .views import snapshot
+        old_pool = [snapshot(q) for q in Question.objects.filter(edition=self.edition, bank=camp_class.name).exclude(pk__in=[q.pk for q in new]+[draft.pk])]
+        old_state = quest_state(game.state['teams'], old_pool, ties, 10,5,20,30,15, fixed_pairings=True)
+        old_state.update(class_id=camp_class.pk, class_label=camp_class.name, instant=True)
+        legacy = Event.objects.create(edition=self.edition, kind='quest', name='Legacy unopened', created_by=official, state=old_state)
+        seat = self.player(self.command(legacy, 'issue', role='seat', seat=0)['token'])
+        legacy.refresh_from_db()
+        selected = seat.post(f'/api/v1/dic/competitions/play/{legacy.pk}/', dict(action='select',tile=0,version=legacy.version), format='json')
+        self.assertEqual(selected.status_code, 200, selected.data)
+        legacy.refresh_from_db()
+        self.assertTrue({q.pk for q in new} & {q['id'] for q in legacy.state['bank']})
+        self.assertNotIn(draft.pk, {q['id'] for q in legacy.state['bank']})
+        self.assertEqual(len({q['id'] for q in legacy.state['bank']}), 140)
+        self.assertEqual([q for q in legacy.state['bank'] if q['camp']], [q for q in old_state['bank'] if q['camp']])
+        self.assertNotIn('correct', selected.json()['question'])
+
     def test_automatic_class_quest_uses_real_houses_and_question_banks(self):
         camp_class = AcademicClass.objects.create(edition=self.edition, name='Tahdheeb Upper')
         houses = House.objects.bulk_create([

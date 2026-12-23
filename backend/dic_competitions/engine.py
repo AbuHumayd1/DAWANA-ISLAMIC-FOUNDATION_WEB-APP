@@ -55,6 +55,65 @@ def balanced_deck(bank, rng):
     return result
 
 
+def quest_rotation_deck(bank, usage, rng, previous=()):
+    """Prefer less-exposed questions, then older exposures; randomise equal ranks."""
+    previous = set(previous)
+    buckets = {}
+    for question in bank:
+        count, last = usage.get(str(question['id']), (0, 0))
+        buckets.setdefault((count, last, question['id'] in previous), []).append(question)
+    return [question for rank in sorted(buckets)
+            for question in balanced_deck(buckets[rank], rng)]
+
+
+def quest_exposures(state, fallback_time):
+    """Actual displayed questions, including unresolved ones; not allocated decks."""
+    used = dict(state.get('quest_usage_archive', {}))
+    ids = {str(row['question']) for history in state.get('match_history', []) + [state.get('history', [])]
+           for row in history}
+    ids.update(str(state['board'][tile]['id']) for tile in state.get('used', [])
+               if 0 <= tile < len(state.get('board', [])))
+    times = state.get('quest_presented_at', {})
+    ids.update(times)
+    for key in ids:
+        count, last = used.get(key, (0, 0))
+        used[key] = [count + 1, max(last, times.get(key, fallback_time))]
+    return used
+
+
+def refresh_quest_general(state, pool, usage, rng):
+    """Reallocate only unopened fixtures; preserve each fixture's camp/tie slots."""
+    if state['phase'] not in ('board', 'between') or state.get('paused') or state.get('used') or state.get('history') or state.get('selected') is not None or any(state['scores']):
+        return False
+    size = state['round_size']
+    bank = state['bank']
+    if len(bank) % size or len(bank) < size:
+        return False
+    frozen = set(completed_fixtures(state))
+    eligible = [q for q in pool if not q.get('camp')]
+    frozen_ids = {q['id'] for fixture in frozen for q in bank[fixture*size:(fixture+1)*size]}
+    eligible = [q for q in eligible if q['id'] not in frozen_ids]
+    slots = [i for i, q in enumerate(bank) if i//size not in frozen and not q.get('camp')]
+    if not slots or len(eligible) < len(slots):
+        return False
+    existing = {bank[i]['id'] for i in slots}
+    # Reuse the same allocation until the approved pool changes; a previously
+    # frozen fixture becoming completed alone must not cause a re-draw.
+    full_signature = ','.join(map(str, sorted(q['id'] for q in pool if not q.get('camp'))))
+    if state.get('quest_general_pool') == full_signature:
+        return False
+    if not {q['id'] for q in eligible} - existing:
+        return False
+    replacements = quest_rotation_deck(eligible, usage, rng)[:len(slots)]
+    rng.shuffle(replacements)
+    for index, replacement in zip(slots, replacements):
+        bank[index] = replacement
+    fixture = state['match']
+    state['board'] = bank[fixture*size:(fixture+1)*size]
+    state['quest_general_pool'] = full_signature
+    return True
+
+
 def lesson_day(reference):
     if not reference.strip().lower().startswith('[camp] '):
         return 0
@@ -66,7 +125,7 @@ def match_count(config):
     return 11 if config.get('preliminaries') else 7
 
 
-def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False, single_match=False):
+def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False, single_match=False, usage=None, previous=()):
     rounds = 1 if single_match else match_count(dict(preliminaries=preliminaries))
     require(len(teams) == 8, 'Exactly eight houses are required.')
     rng = secrets.SystemRandom()
@@ -77,8 +136,9 @@ def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, ste
     require(questions in (10, 20, 30), 'Choose 10, 20 or 30 questions for an exact 70/30 split.')
     camp_size = questions * 3 // 10
     general_size = questions - camp_size
-    camp = balanced_deck([q for q in bank if q.get('camp')], rng)
-    general = balanced_deck([q for q in bank if not q.get('camp')], rng)
+    order = (lambda rows: quest_rotation_deck(rows, usage, rng, previous)) if usage is not None else (lambda rows: balanced_deck(rows, rng))
+    camp = order([q for q in bank if q.get('camp')])
+    general = order([q for q in bank if not q.get('camp')])
     require(len(camp) >= rounds * camp_size and len(general) >= rounds * general_size,
             f'Approve {rounds * general_size} general and {rounds * camp_size} camp material questions for this class.')
     # Preserve the randomised subject mix within each lesson. Sample the
@@ -86,18 +146,39 @@ def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, ste
     if all(item.get('lesson_day') for item in camp):
         camp.sort(key=lambda item: item['lesson_day'])
         needed = rounds * camp_size
-        camp = [camp[i * (len(camp)-1) // (needed-1)] for i in range(needed)]
+        samples = [camp[i * (len(camp)-1) // (needed-1)]['lesson_day'] for i in range(needed)]
+        if usage is not None:
+            buckets = {}
+            for q in camp:
+                buckets.setdefault(q['lesson_day'], []).append(q)
+            # When a single match has fewer camp slots than lesson days,
+            # keep the first/last lessons, but rotate omitted middle days.
+            days = sorted(buckets)
+            if 2 <= needed < len(days):
+                middle = days[1:-1]
+                rng.shuffle(middle)
+                middle.sort(key=lambda day: sum(usage.get(str(q['id']), (0, 0))[0]
+                                                for q in buckets[day]) / len(buckets[day]))
+                samples = sorted([days[0], *middle[:needed-2], days[-1]])
+            camp = [buckets[day].pop(0) for day in samples]
+        else:
+            camp = [camp[i * (len(camp)-1) // (needed-1)] for i in range(needed)]
+    pool_signature = ','.join(map(str, sorted(q['id'] for q in general))) if usage is not None else ''
     bank = []
     for match in range(rounds):
         board = (general[match*general_size:(match+1)*general_size]
                  + camp[match*camp_size:(match+1)*camp_size])
         rng.shuffle(board)
         bank.extend(board)
-    rng.shuffle(ties)
+    ties = (quest_rotation_deck(ties, usage, rng, previous) if usage is not None
+            else list(ties))
+    if usage is None:
+        rng.shuffle(ties)
     return dict(phase='board', preliminaries=preliminaries, teams=teams, matches=[], match=0, pairs=[teams[i:i+2] for i in range(0, 8, 2)],
                 active=0, scores=[0, 0], used=[], selected=None, answer=None, question=None,
                 bank=bank, ties=ties, board=bank[:questions], round_size=questions, direct=direct, steal=steal,
-                direct_seconds=direct_seconds, steal_seconds=steal_seconds, deadline=None, paused=False, history=[], match_history=[])
+                direct_seconds=direct_seconds, steal_seconds=steal_seconds, deadline=None, paused=False, history=[], match_history=[],
+                **({'quest_general_pool': pool_signature} if usage is not None else {}))
 
 
 def active_seat(state):
@@ -171,6 +252,7 @@ def quest_action(state, action, data, now):
         require(phase == 'selection', 'Select a number first.')
         state['used'].append(state['selected'])
         state['question'] = state['board'][state['selected']]
+        state.setdefault('quest_presented_at', {})[str(state['question']['id'])] = now
         state.update(phase='question', answer=None, attempt=[], answer_generation=0)
         state.pop('pending_remaining', None)
         start_clock(state, state['direct_seconds'], now)
@@ -281,6 +363,7 @@ def live_action(state, action, now):
             state.update(phase='finished', deadline=None, question=None)
         else:
             state.update(phase='question', question=state['bank'][state['index']], answers={})
+            state.setdefault('question_presentations', {})[str(state['question']['id'])] = now
             start_clock(state, state['seconds'], now)
     elif action == 'resolve':
         require(state['phase'] == 'question' and (now >= state['deadline'] or
