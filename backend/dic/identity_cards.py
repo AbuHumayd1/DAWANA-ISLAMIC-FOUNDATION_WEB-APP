@@ -36,18 +36,22 @@ def command(enrollment, action, actor, reason):
     return issue
 
 
-def housing(enrollment):
+def housing(enrollment, *, allocations=None, tutor_status=None):
     if enrollment.source_item.order.registration_basis == 'tutor':
         return 'DIC Tutor'
-    from .housing_policy import validate_occupant
+    from .housing_policy import validate_occupant, validate_occupant_read_snapshot
     from django.core.exceptions import ValidationError
     rows = list(HouseAllocation.objects.filter(edition=enrollment.edition, participant=enrollment.participant,
-                                              status='allocated').select_related('house'))
+                                              status='allocated').select_related('house')) if allocations is None else allocations
     if len(rows) == 1:
         try:
             if rows[0].house.edition_id != enrollment.edition_id:
                 raise ValidationError('Edition mismatch.')
-            validate_occupant(enrollment.participant, enrollment.edition, rows[0].house)
+            if allocations is None or tutor_status is None:
+                validate_occupant(enrollment.participant, enrollment.edition, rows[0].house)
+            else:
+                validate_occupant_read_snapshot(enrollment.participant, enrollment.edition, rows[0].house,
+                                                tutor_status=tutor_status)
             return rows[0].house.name
         except ValidationError:
             return 'Housing awaiting supervisor review'

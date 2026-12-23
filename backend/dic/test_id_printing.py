@@ -240,24 +240,81 @@ class PrintingTests(PortalFixtures, TestCase):
         self.assertFalse(DICAdminAuditEvent.objects.filter(action='participant_ids_exported').exists())
 
     def test_missing_revoked_expired_unpaid_and_legacy_ids_rejected_without_export_audit(self):
+        directory = reverse('dic:id-printing')
+        self.assertEqual(self.client.get(directory).json()['results'], [])
         self.assertEqual(self.export().status_code, 400)
         issue = self.issue()
+        self.assertEqual(len(self.client.get(directory).json()['results']), 1)
         issue.verification_digest = None
         DigitalIDIssue.objects.filter(pk=issue.pk).update(verification_digest=None)
+        self.assertEqual(self.client.get(directory).json()['results'], [])
         self.assertEqual(self.export().status_code, 400)
         command(self.enrollment, 'issue', self.id_manager, 'Explicit activation')
         issue.refresh_from_db()
         issue.expires_at = timezone.now()-timedelta(seconds=1)
         DigitalIDIssue.objects.filter(pk=issue.pk).update(expires_at=issue.expires_at)
+        self.assertEqual(self.client.get(directory).json()['results'], [])
         self.assertEqual(self.export().status_code, 400)
         command(self.enrollment, 'reissue', self.id_manager, 'Authorized replacement')
         self.paid_order.payment_attempts.update(provider_status='pending')
+        self.assertEqual(self.client.get(directory).json()['results'], [])
         self.assertEqual(self.export().status_code, 400)
         self.paid_order.payment_attempts.update(provider_status='success')
         command(self.enrollment, 'revoke', self.id_manager, 'Authorized revocation')
         self.assertEqual(self.export().status_code, 400)
         self.assertFalse(DICAdminAuditEvent.objects.filter(action='participant_ids_exported').exists())
         self.assertEqual(self.client.get(reverse('dic:id-printing')).json()['results'], [])
+
+    def test_unissued_directory_does_not_read_enrollment_graph(self):
+        from django.db import connection
+        selects = []
+        def meter(execute, sql, params, many, context):
+            if sql.lstrip().upper().startswith('SELECT'):
+                selects.append(sql)
+            return execute(sql, params, many, context)
+        with connection.execute_wrapper(meter), patch('dic.printing_api.batch_operational_eligibility') as evaluator:
+            response = self.client.get(reverse('dic:id-printing'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['results'], [])
+        self.assertTrue(any('"dic_digitalidissue"' in sql for sql in selects))
+        self.assertFalse(any('"dic_campenrollment"' in sql for sql in selects))
+        evaluator.assert_not_called()
+
+    def test_directory_issued_scope_preserves_history_and_credentials(self):
+        from .registration_cleanup import archive_test_registration, delete_disposable_registration, restore_deleted_registration
+        manager = get_user_model().objects.create_superuser('synthetic-printing-scope', 'scope@example.test', 'test')
+        issue = self.issue()
+        url = reverse('dic:id-printing')
+        reference = str(self.paid_order.public_id)
+        before = DigitalIDIssue.objects.filter(pk=issue.pk).values().get()
+        self.assertEqual([row['id'] for row in self.client.get(url).json()['results']], [str(self.enrollment.pk)])
+        archive_test_registration(self.paid_order.public_id, manager, reference, 'Synthetic archive')
+        self.assertEqual(self.client.get(url).json()['results'], [])
+        archive_test_registration(self.paid_order.public_id, manager, reference, 'Synthetic restore', unarchive=True)
+        self.assertEqual(len(self.client.get(url).json()['results']), 1)
+        delete_disposable_registration(self.paid_order.public_id, manager, reference, 'Synthetic trash')
+        self.assertEqual(self.client.get(url).json()['results'], [])
+        restore_deleted_registration(self.paid_order.public_id, manager, reference, 'Synthetic restore')
+        self.assertEqual(len(self.client.get(url).json()['results']), 1)
+        self.assertEqual(DigitalIDIssue.objects.filter(pk=issue.pk).values().get(), before)
+        self.assertFalse(DICAdminAuditEvent.objects.filter(action__in=['participant_ids_exported','participant_ids_printed']).exists())
+
+    def test_directory_housing_snapshot_agrees_with_shared_policy(self):
+        from .models import House, HouseAllocation
+        self.issue()
+        house = House.objects.create(edition=self.edition, name='Synthetic valid house',
+            gender=self.enrollment.participant.sex.lower(), capacity=25, badge_colour='#123456')
+        HouseAllocation.objects.create(edition=self.edition, participant=self.enrollment.participant,
+            house=house, status='allocated')
+        url = reverse('dic:id-printing')
+        for expected in ((house.name, '#123456'), ('Housing awaiting supervisor review', None)):
+            # Compare the existing individual resolver to the new batch read.
+            self.assertEqual(house_details(self.enrollment), expected)
+            row = self.client.get(url).json()['results'][0]
+            self.assertEqual((row['house'], row['colour']), expected)
+            # Synthetic legacy mismatch: exercise the original policy's
+            # supervisor-review path, not a production house mutation.
+            House.objects.filter(pk=house.pk).update(gender='female' if house.gender=='male' else 'male')
 
     def test_authorization_and_csrf_are_enforced(self):
         self.issue()

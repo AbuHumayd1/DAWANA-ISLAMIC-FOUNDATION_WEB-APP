@@ -298,6 +298,16 @@ class TutorIntegrationTests(TestCase):
         from .models import CampCheckIn
         self.register(); enrollment = CampEnrollment.objects.get()
         credential = id_command(enrollment.pk, 'issue', actor=self.staff)
+        from django.urls import reverse
+        self.client.force_login(self.staff)
+        directory = reverse('dic:id-printing')
+        printed = self.client.get(directory)
+        self.assertEqual(printed.status_code, 200)
+        row, = printed.json()['results']
+        self.assertEqual(row['id'], str(enrollment.pk))
+        self.assertEqual(row['house'], 'DIC Tutor')
+        self.assertIsNone(row['colour'])
+        self.assertNotIn(credential.verification_secret, printed.content.decode())
         check_in_participant(self.edition, enrollment.participant_id, self.staff)
         grant = ParticipantPortalGrant.objects.create(credential_digest=digest_value('synthetic-grant'),
             channel='email', contact_digest='synthetic', expires_at=timezone.now()+timedelta(minutes=10))
@@ -306,6 +316,7 @@ class TutorIntegrationTests(TestCase):
         credential.refresh_from_db(); scope.refresh_from_db()
         self.assertIsNotNone(credential.revoked_at); self.assertIsNotNone(scope.revoked_at)
         self.assertFalse(eligibility(enrollment)['eligible']); self.assertTrue(CampCheckIn.objects.exists())
+        self.assertEqual(self.client.get(directory).json()['results'], [])
 
     def test_housing_and_competition_are_excluded(self):
         from .allocation import paid_participants

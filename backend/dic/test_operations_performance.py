@@ -158,6 +158,8 @@ class OperationsPopulationPerformanceTests(TestCase):
                         self.assertEqual(payload['summary']['registration_revenue_kobo'], n//2*12500)
                     elif label=='ids':
                         self.assertEqual(payload['count'], n//2)
+                    elif label=='id-printing':
+                        self.assertEqual(payload['results'], [])
                     elif label=='class-assignments':
                         self.assertEqual(payload['count'],n)
                     elif label=='reporting':
@@ -167,3 +169,56 @@ class OperationsPopulationPerformanceTests(TestCase):
                         self.assertEqual(metrics['Trusted paid bookings'], n//2)
                         self.assertEqual(metrics['Duplicate participant sources'], 0)
                         self.assertEqual(metrics['Verified payment conversion'], 50.0)
+
+    def test_scaling_issued_printing_directory_query_counts(self):
+        from .models import DigitalIDIssue
+        from .identity_tokens import new_token
+        self.client.force_login(self.operator)
+        self.edition.housing_age_reference_date = self.edition.camp_start_date
+        self.edition.save(update_fields=['housing_age_reference_date'])
+        for house in self.houses:
+            house.badge_colour = '#123456'
+            house.save(update_fields=['badge_colour'])
+        previous, issued, first_count = 0, set(), None
+        for n in (100, 500, 1000):
+            with self.subTest(participants=n):
+                self.populate(previous, n)
+                previous = n
+                issues = []
+                for enrollment in CampEnrollment.objects.filter(edition=self.edition).exclude(pk__in=issued):
+                    digest, secret = new_token()
+                    issues.append(DigitalIDIssue(enrollment=enrollment, version=1, issued_by=self.operator,
+                        expires_at=timezone.now()+timedelta(days=30), verification_digest=digest,
+                        verification_secret=secret))
+                    issued.add(enrollment.pk)
+                # Synthetic fixture only. The authorization/issuance/export
+                # controls are independently exercised in PrintingTests.
+                DigitalIDIssue.objects.bulk_create(issues)
+                durations, counts = [], []
+                for _ in range(3):
+                    measured = [0]
+                    def meter(execute, sql, params, many, context):
+                        measured[0] += 1
+                        return execute(sql, params, many, context)
+                    started = time.perf_counter()
+                    with connection.execute_wrapper(meter):
+                        response = self.client.get(reverse('dic:id-printing'))
+                    durations.append((time.perf_counter()-started)*1000)
+                    counts.append(measured[0])
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn('no-store', response['Cache-Control'])
+                    payload = response.json()
+                    self.assertEqual(len(payload['results']), n//2)
+                    self.assertEqual({row['id'] for row in payload['results']}, {str(pk) for pk in issued})
+                    self.assertTrue(all(row['colour']=='#123456' and not row['printed'] and
+                                        not row['exported'] and row['version']==1 for row in payload['results']))
+                    self.assertNotIn(issues[0].verification_secret, response.content.decode())
+                    self.assertNotIn(issues[0].verification_digest, response.content.decode())
+                    self.assertEqual(payload['history'], [])
+                count = max(counts)
+                if first_count is None:
+                    first_count = count
+                print(f'ISSUED_PRINT_PERF n={n} issued={len(issued)} queries={count} median_ms={median(durations):.2f}', flush=True)
+                self.assertLessEqual(count, 35)
+                self.assertLessEqual(count, first_count+6)
+                self.assertEqual(DigitalIDIssue.objects.count(), n//2)

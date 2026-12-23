@@ -68,9 +68,23 @@ def validate_inventory(edition):
 
 def validate_occupant(participant, edition, house):
     """Shared model/service validation; the caller locks the edition for writes."""
-    from .models import GuardianRelationship, HouseAllocation
     from .tutor_registration import is_tutor
-    if is_tutor(participant.pk, edition.pk):
+    return _validate_occupant_rules(participant, edition, house,
+                                    tutor_status=is_tutor(participant.pk, edition.pk))
+
+
+def validate_occupant_read_snapshot(participant, edition, house, *, tutor_status):
+    """Read-only directory helper; tutor_status must be server-derived.
+
+    Mutation paths must always use validate_occupant, which reloads the
+    authoritative tutor evidence under their existing lock protocol.
+    """
+    return _validate_occupant_rules(participant, edition, house, tutor_status=tutor_status)
+
+
+def _validate_occupant_rules(participant, edition, house, *, tutor_status):
+    from .models import GuardianRelationship, HouseAllocation
+    if tutor_status:
         raise ValidationError('Tutor accommodation is managed offline; camper housing is unavailable.')
     if participant.eligible_for_dedicated_accommodation or house.purpose != 'participants':
         raise ValidationError('Dedicated accommodation policy is pending committee confirmation; hold for review.')
