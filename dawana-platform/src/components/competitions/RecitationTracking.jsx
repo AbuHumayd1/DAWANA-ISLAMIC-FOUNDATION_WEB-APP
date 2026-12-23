@@ -80,7 +80,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     try{
       const {prepareQuranStreaming}=await import('../../services/quranStreamingTracking')
       if(abort.signal.aborted)return
-      const engine=await prepareQuranStreaming({signal:abort.signal,modelFile,onProgress:p=>{
+      const engine=await prepareQuranStreaming({signal:abort.signal,modelFile,rehearsal:game.rehearsal===true,onProgress:p=>{
         if(live.current&&!abort.signal.aborted)setModelMessage(p.stage==='model'?`Downloading local model · ${Math.round(p.fraction*100)}%`:'Preparing local recognition…')
       }})
       if(!live.current||abort.signal.aborted){void engine.dispose();return}
@@ -189,7 +189,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     <summary>Experimental voice tracking · {active?'Microphone requested':remoteAutomatic?'Automatic position armed; not listening here':'Off'}</summary>
     <p>Optional on-device Arabic speech recognition. It only follows the open passage; it cannot assess recitation or change marks. Obtain consent and use an approved microphone before enabling.</p>
     <p>If no confirmed position update occurs for two minutes, the microphone stops and manual tracking remains available. Audio is not uploaded by this feature. If the browser cannot guarantee local Arabic recognition, manual tracking remains available. Rehearse before using with campers.</p>
-    {game.rehearsal&&<p>Keep reciting, including repeating earlier verses. After the final word, a brief natural pause lets the recogniser listen with fresh context. It will only move when the repeated words are clearly recognised. Use a nearby microphone and avoid clipping the input level.</p>}
+    {game.rehearsal&&<p>You can repeat an earlier verse without resetting or pausing. The recogniser searches the entire selected passage and holds when similar phrases cannot yet be distinguished. Use a nearby microphone and avoid clipping the input level.</p>}
     <p>Qur’an streaming model: one-time local preparation (about 25 MB model plus runtime/reference). No contestant audio is sent to the provider. Prepare before the competition. Recognition by Tilawa (MIT).</p>
     {['idle','failed'].includes(modelStatus)&&<button type="button" className="cc-button" disabled={active||!connected} onClick={()=>prepareModel()}>Prepare local Qur’an model</button>}
     {['idle','failed'].includes(modelStatus)&&<details><summary>Use a previously downloaded model</summary><p>Download the official model before camp, then choose the file here. The file remains on this device and is checksum verified.</p><a href="https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx" target="_blank" rel="noreferrer">Download Tilawa Lite model (MIT)</a><label className="cc-field">Choose local model file<input type="file" accept=".onnx" disabled={active||!connected} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void prepareModel(file)}}/></label></details>}

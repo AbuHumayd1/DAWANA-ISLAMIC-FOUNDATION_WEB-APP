@@ -22,7 +22,7 @@ const REASON_LABELS={
   'inference-error':'Recognition processing error',accepted:'Position accepted',off:'Automatic following off',
   other:'Other or unclassified reason'
 }
-const counters=['received','processed','queued','dropped','recognitionEvents','accepted','rejected']
+const counters=['received','processed','queued','dropped','recognitionEvents','accepted','rejected','relocations']
 const monotonic=counters.filter(key=>key!=='queued')
 const isCounter=value=>Number.isSafeInteger(value)&&value>=0&&value<=MAX_COUNTER
 const probability=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1
@@ -41,7 +41,7 @@ const validTime=(value,now)=>Number.isFinite(value)&&value>=0&&value<=now+5000&&
 export function initialVoicePipeline(){
   return {micStatus:null,engineStatus:null,inputDb:null,source:null,sampleRate:null,
     received:null,processed:null,queued:null,dropped:null,recognitionEvents:null,
-    accepted:null,rejected:null,latestCandidate:null,confidence:null,per:null,
+    accepted:null,rejected:null,relocations:null,latestCandidate:null,confidence:null,per:null,
     position:null,reason:null,lastRejectedReason:null,lastUpdateAt:null,
     lastEventAt:null,lastInputAt:null,lastProcessedAt:null,
     actualPosition:null,actualUpdateAt:null,observedRejections:{},rejectionReasons:null}

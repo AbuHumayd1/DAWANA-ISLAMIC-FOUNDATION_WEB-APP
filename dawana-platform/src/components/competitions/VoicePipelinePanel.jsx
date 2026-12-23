@@ -53,6 +53,7 @@ export function VoicePipelinePanel({pipelineRef,passage}){
       <div><small>Recognition events</small><strong>{numeric(s.recognitionEvents)}</strong></div>
       <div><small>Accepted by engine</small><strong>{numeric(s.accepted)}</strong></div>
       <div><small>Rejected / held by engine</small><strong>{numeric(s.rejected)}</strong></div>
+      <div><small>Passage re-localisations</small><strong>{numeric(s.relocations)}</strong></div>
       <div><small>Candidate confidence</small><strong>{percentage(s.confidence)}</strong></div>
       <div><small>Phoneme error rate (PER)</small><strong>{percentage(s.per)}</strong></div>
     </div>
