@@ -8,8 +8,9 @@ from rest_framework.response import Response
 from .operations_api import OperationsBaseView
 from .identity_cards import card_context, current_issue, require_staff
 from .identity_views import secured
-from .models import CampEnrollment, DICAdminAuditEvent, RegistrationOrder, Participant, DigitalIDIssue
-from .registration_scope import active_orders, batch_operational_eligibility, operational_eligibility as eligibility
+from .models import (CampEnrollment, DICAdminAuditEvent, RegistrationOrder, Participant,
+    DigitalIDIssue, RegistrationOrderItem, HouseAllocation)
+from .registration_scope import batch_operational_eligibility, operational_eligibility as eligibility
 from .portrait_pdf import house_details, render_pdf, require_pdf_dependencies
 from .media_delivery import safe_media
 
@@ -40,9 +41,19 @@ class PrintingDirectoryView(OperationsBaseView):
                 unversioned.update(event.details.get('enrollment_ids', []))
             for card in event.details.get('cards', []):
                 (printed if is_printed else exported).add((card['enrollment_id'], card['issue_id']))
+        from collections import defaultdict
         from django.db.models import Prefetch
-        rows, evaluators = [], {}
-        enrollments = CampEnrollment.objects.filter(source_item__order__in=active_orders()).select_related(
+        rows, evaluators, accepted = [], {}, []
+        # An enrollment without a current usable credential can never appear
+        # in this directory. Resolve candidate IDs before loading the source
+        # graph: stale PostgreSQL statistics otherwise cause a nested
+        # lifecycle/registration join across EVERY enrollment even for an
+        # empty printing directory. The current credential and eligibility
+        # are rechecked below before any participant row is returned.
+        issued_ids = list(DigitalIDIssue.objects.filter(revoked_at__isnull=True,
+            expires_at__gt=timezone.now(), verification_digest__isnull=False).exclude(
+                verification_digest='').exclude(verification_secret='').order_by().values_list('enrollment_id', flat=True))
+        enrollments = CampEnrollment.objects.filter(pk__in=issued_ids).select_related(
             'participant', 'edition', 'source_item__category', 'source_item__order').prefetch_related(
                 Prefetch('id_issues', queryset=DigitalIDIssue.objects.filter(revoked_at__isnull=True).order_by('-version'),
                          to_attr='_ops_current_issues')).order_by('participant_number')
@@ -54,7 +65,25 @@ class PrintingDirectoryView(OperationsBaseView):
                 evaluators[enrollment.edition_id] = batch_operational_eligibility(enrollment.edition)
             if not evaluators[enrollment.edition_id](enrollment)['eligible']:
                 continue
-            house, colour = house_details(enrollment)
+            accepted.append((enrollment, issue))
+        # Read the same current housing and tutor evidence once for all
+        # eligible directory rows. Keep actual policy validation and colour
+        # rules in the shared helpers; PDF/export commands still re-query.
+        allocations = defaultdict(list)
+        tutor_pairs = set()
+        if accepted:
+            people = {enrollment.participant_id for enrollment, _ in accepted}
+            editions = {enrollment.edition_id for enrollment, _ in accepted}
+            for allocation in HouseAllocation.objects.filter(edition_id__in=editions,
+                    participant_id__in=people, status='allocated').select_related('house'):
+                allocations[(allocation.edition_id, allocation.participant_id)].append(allocation)
+            # Match is_tutor(): include revoked/archived tutor sources as well.
+            tutor_pairs = set(RegistrationOrderItem.objects.filter(order__edition_id__in=editions,
+                participant_id__in=people, order__registration_basis='tutor').values_list(
+                    'order__edition_id', 'participant_id'))
+        for enrollment, issue in accepted:
+            pair = (enrollment.edition_id, enrollment.participant_id)
+            house, colour = house_details(enrollment, allocations=allocations[pair], tutor_status=pair in tutor_pairs)
             key = (str(enrollment.pk), str(issue.pk))
             rows.append(dict(id=str(enrollment.pk), name=enrollment.participant.full_name,
                 participant_number=enrollment.participant_number, house=house, colour=colour,

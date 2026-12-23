@@ -34,12 +34,16 @@ def geometry():
     return width * mm, height * mm, gap * mm
 
 
-def house_details(enrollment):
+def house_details(enrollment, *, allocations=None, tutor_status=None):
     from .identity_cards import housing
     from .models import HouseAllocation
-    name = housing(enrollment)
-    allocation = HouseAllocation.objects.filter(participant=enrollment.participant,
-        edition=enrollment.edition, status='allocated', house__name=name).select_related('house').first()
+    if allocations is None:
+        name = housing(enrollment)
+        allocation = HouseAllocation.objects.filter(participant=enrollment.participant,
+            edition=enrollment.edition, status='allocated', house__name=name).select_related('house').first()
+    else:
+        name = housing(enrollment, allocations=allocations, tutor_status=tutor_status)
+        allocation = next((row for row in allocations if row.house.name == name), None)
     colour = allocation.house.badge_colour if allocation else ''
     # None means no approved house colour; neutral presentation is not an assignment.
     return name, colour if re.fullmatch(r'#[0-9a-fA-F]{6}', colour) else None
