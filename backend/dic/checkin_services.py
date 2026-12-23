@@ -52,7 +52,7 @@ def checkin_summary(row):
         staff=row.checked_in_by.get_full_name() or row.checked_in_by.get_username())
 
 
-def checkin_directory(edition, search='', view='active', *, participant_ids=None):
+def checkin_directory(edition, search='', view='active', *, participant_ids=None, eligible_only=False):
     """Small camp directory. Totals describe the selected edition unless an explicit participant scope is supplied."""
     orders = active_orders() if view == 'active' else lifecycle_orders()
     items = RegistrationOrderItem.objects.filter(order__in=orders.filter(edition=edition)).select_related(
@@ -68,7 +68,7 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
     enrollments = {row.participant_id: row for row in enrollment_qs}
     arrivals = {row.participant_id: row for row in arrival_qs.select_related('checked_in_by')}
     houses = {row.participant_id: row.house.name for row in house_qs.select_related('house')}
-    seen, rows, needs_attention = set(), [], 0
+    seen, rows, needs_attention, hidden = set(), [], 0, 0
     checked_in = 0
     for item in items:
         if item.participant_id in seen:
@@ -83,6 +83,10 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
         arrival = arrivals.get(item.participant_id)
         checked_in += int(arrival is not None)
         needs_attention += int(not result['eligible'])
+        if eligible_only and arrival is None and not result['eligible']:
+            # Unverified registrations stay in Registrations and Finance, not at the gate.
+            hidden += 1
+            continue
         number = enrollment.participant_number if enrollment else str(item.order.public_id)
         row = dict(participant_id=str(item.participant_id), name=item.participant.full_name,
             registration_number=str(item.order.public_id), participant_number=number,
@@ -94,8 +98,9 @@ def checkin_directory(edition, search='', view='active', *, participant_ids=None
         terms = (row['name'], number, row['registration_number'], str(item.order_id))
         if not search or any(search.casefold() in value.casefold() for value in terms):
             rows.append(row)
-    return rows, dict(registered=len(seen), checked_in=checked_in,
-        not_yet_arrived=len(seen)-checked_in, needs_attention=needs_attention)
+    listed = len(seen) - hidden
+    return rows, dict(registered=listed, checked_in=checked_in,
+        not_yet_arrived=listed-checked_in, needs_attention=needs_attention)
 
 
 @transaction.atomic

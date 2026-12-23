@@ -5,7 +5,9 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError, PermissionDenied, NotFound, APIException
 from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
-from .models import AdditionalCampAttendee, CampEdition, CampCheckIn, DICAdminAuditEvent
+from .launch_models import AcademicAssignment
+from .models import (AdditionalCampAttendee, CampEdition, CampCheckIn, CampEnrollment,
+    DICAdminAuditEvent, HouseAllocation)
 from .registration_scope import active_orders
 from .models import RegistrationOrderItem
 
@@ -17,6 +19,24 @@ def additional_count(edition):
 def registered_arrivals(edition):
     ids = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).values('participant_id')
     return CampCheckIn.objects.filter(edition=edition,participant_id__in=ids).values('participant_id').distinct().count()
+
+def checked_in_campers(edition):
+    """The named people behind the registered check-in total: one row per participant."""
+    ids = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).values('participant_id')
+    arrivals = list(CampCheckIn.objects.filter(edition=edition, participant_id__in=ids)
+                    .select_related('participant').order_by('participant__full_name', 'participant_id'))
+    people = [row.participant_id for row in arrivals]
+    numbers = dict(CampEnrollment.objects.filter(edition=edition, participant_id__in=people)
+                   .values_list('participant_id', 'participant_number'))
+    classes = dict(AcademicAssignment.objects.filter(edition=edition, participant_id__in=people)
+                   .values_list('participant_id', 'academic_class__name'))
+    houses = dict(HouseAllocation.objects.filter(edition=edition, status='allocated', participant_id__in=people)
+                  .values_list('participant_id', 'house__name'))
+    return [dict(participant_id=str(row.participant_id), name=row.participant.full_name,
+                 participant_number=numbers.get(row.participant_id), academic_class=classes.get(row.participant_id),
+                 house=houses.get(row.participant_id), checked_in_at=row.checked_in_at.isoformat())
+            for row in arrivals]
+
 
 def normalize_name(value):
     if not isinstance(value,str):
@@ -42,14 +62,18 @@ class HeadcountView(OperationsBaseView):
     def get(self,request):
         edition = self.scope(request)
         rows = AdditionalCampAttendee.objects.filter(edition=edition,voided_at__isnull=True).order_by('name','pk')
-        checked = registered_arrivals(edition)
         summary = request.query_params.get('summary') == '1'
+        # Read full arrival rows once, then derive both list and subtotal from
+        # the same materialization; a concurrent check-in must not split them.
+        campers = None if summary else checked_in_campers(edition)
+        checked = registered_arrivals(edition) if summary else len(campers)
         attendees = None if summary else list(rows.values('id', 'name', 'recorded_at'))
         additional = rows.count() if summary else len(attendees)
         counts = dict(edition=dict(id=edition.pk, name=edition.name), registered=checked,
                       additional=additional, total=checked + additional)
         if attendees is not None:
             counts['attendees'] = attendees
+            counts['campers'] = campers
         return Response(counts)
 
     @transaction.atomic

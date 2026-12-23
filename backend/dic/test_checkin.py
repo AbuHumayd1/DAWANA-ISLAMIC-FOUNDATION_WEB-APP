@@ -61,7 +61,7 @@ class CampCheckInTests(SimpleTestCase):
             editions.order_by.return_value.values.return_value = []
             response = self.request(self.user(checkin=False), query='?edition=41&search=Person&page=2')
         self.assertEqual(response.status_code, 200)
-        directory.assert_called_once_with(edition, 'Person')
+        directory.assert_called_once_with(edition, 'Person', eligible_only=True)
         self.assertEqual(response.data['results'], rows[25:])
         self.assertEqual(response.data['totals'], totals)
         self.assertEqual(response.data['count'], 30)
