@@ -40,6 +40,18 @@ def active_orders(queryset=None):
     return queryset
 
 
+def active_order_ids(edition):
+    """Resolve one edition's read-only membership before dependent queries.
+
+    PostgreSQL can badly overestimate correlated audit/expiry subqueries when
+    nested inside joins, anti-joins, aggregates and another membership query.
+    Keep the existing lifecycle predicate as the only authority; materialize
+    just primary keys, not personal records, and only for the requested edition.
+    """
+    return list(active_orders(RegistrationOrder.objects.filter(edition=edition))
+                .order_by().values_list('pk', flat=True))
+
+
 def lifecycle_state(order):
     state = getattr(order, 'registration_lifecycle', None)
     return state or lifecycle_orders().values_list('registration_lifecycle', flat=True).get(pk=order.pk)

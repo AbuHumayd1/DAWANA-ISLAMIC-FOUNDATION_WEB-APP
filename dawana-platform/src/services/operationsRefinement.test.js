@@ -125,7 +125,14 @@ test('refined styles cover tablet and small mobile without body scroll locking o
 test('Operations overview distinguishes attempted registrations from confirmed eligible campers', () => {
   const backend = fs.readFileSync(new URL('../../../backend/dic/operations_api.py', import.meta.url), 'utf8')
   const ui = fs.readFileSync(new URL('../pages/Operations.jsx', import.meta.url), 'utf8')
-  assert.match(backend, /confirmed_participants = campsite_metrics\(edition\)\['eligible_participants'\]/)
+  const campsite = fs.readFileSync(new URL('../../../backend/dic/campsite_api.py', import.meta.url), 'utf8')
+  // Both endpoints must derive confirmed campers from the same distinct,
+  // authoritative eligibility snapshot, not the registration-attempt count.
+  assert.match(backend, /confirmed_participants = len\(campsite_registration_snapshot\(edition\)\['eligible'\]\) if edition else 0/)
+  assert.match(campsite, /def campsite_registration_snapshot\(edition\):[\s\S]*?eligibility = batch_operational_eligibility\(edition\)/)
+  assert.match(campsite, /result = eligibility\(candidate\)[\s\S]*?if result\['eligible'\]:\s*eligible\.add\(item\.participant_id\)/)
+  assert.match(campsite, /registration = campsite_registration_snapshot\(edition\)/)
+  assert.match(campsite, /registered_participants=len\(seen\), eligible_participants=len\(eligible\)/)
   assert.match(ui, /title="Confirmed campers" value=\{metrics\.confirmed_participants\}/)
   assert.match(ui, /title="Registration attempts" value=\{metrics\.participants\}/)
   assert.match(ui, /max-width: 900px/)

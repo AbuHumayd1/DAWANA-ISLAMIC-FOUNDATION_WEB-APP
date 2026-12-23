@@ -157,4 +157,10 @@ class OperationsPopulationPerformanceTests(TestCase):
                         self.assertEqual(payload['count'], n//2)
                     elif label=='class-assignments':
                         self.assertEqual(payload['count'],n)
-
+                    elif label=='reporting':
+                        metrics={metric['label']:metric['value'] for metric in payload['metrics']}
+                        self.assertEqual(metrics['Registered participants'], n)
+                        self.assertEqual(metrics['Bookings'], n)
+                        self.assertEqual(metrics['Trusted paid bookings'], n//2)
+                        self.assertEqual(metrics['Duplicate participant sources'], 0)
+                        self.assertEqual(metrics['Verified payment conversion'], 50.0)
