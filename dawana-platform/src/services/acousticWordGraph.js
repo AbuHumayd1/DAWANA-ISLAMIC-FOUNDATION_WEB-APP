@@ -79,7 +79,7 @@ export function ctcWordCost(frames,labels,from,to){
   }
   const cost=Math.min(prior.at(-1),prior.at(-2));return Number.isFinite(cost)?cost/Math.max(1,labels.length):null
 }
-export function createAcousticWordGraph(words,inventory,{ctc=true}={}){
+export function createAcousticWordGraph(words,inventory,{ctc=true,partialRelocalisation=false}={}){
   const chars=inventory?.vocab?.map(v=>v.char)??[],ids=new Map(chars.map((c,i)=>[c,i]))
   let phones=[],frames=new Map(),matches=new Map(),serial=0,lastFrame=-1,lastBoundary=-1,currentMatches=[]
   const forms=words.map(w=>[...new Set(w.forms)].filter(f=>f.length>=2&&f.length<=24))
@@ -159,6 +159,42 @@ export function createAcousticWordGraph(words,inventory,{ctc=true}={}){
     }
     return null
   }
+  // Backward recovery can be delayed by a missing greedy phoneme or a late
+  // boundary. A partial current word may establish a new location only
+  // after a supported preceding word plus a distinct, actually observed
+  // prefix. Every label in the prefix must have CTC posterior support;
+  // no expected suffix is matched and no guessed word is advanced.
+  function partial(){
+    const end=phones.at(-1),opts=[],cache=new Map()
+    if(!end||end.conf<.65||!ctc)return null
+    for(const previous of phones.slice(-9,-1)){
+      if(end.end-previous.end>75)continue
+      for(const prior of matches.get(previous.seq)??[]){
+        const position=prior.position+1
+        if(position>=words.length||prior.rate>.10||prior.support<4||prior.confidence<.65||end.end-prior.startFrame>=MAX_FRAMES)continue
+        const from=prior.frame+1
+        for(const form of forms[position])for(let n=4;n<=Math.min(8,form.length-1);n++){
+          const prefix=form.slice(0,n)
+          if(substitution(end,prefix.at(-1))>=.95||new Set([...prefix].filter(consonant)).size<2)continue
+          const labels=[...prefix].map(x=>ids.get(x));if(labels.some(x=>!Number.isInteger(x)))continue
+          const support=prior.support+n;if(support<9)continue
+          const key=from+':'+prefix
+          let v=cache.get(key);if(!cache.has(key)){v=ctcWordCost(frames,labels,from,end.end);cache.set(key,v)}
+          if(v===null||v>.35)continue
+          const cost=prior.cost+v*n*.45
+          opts.push({...prior,position,depth:Math.min(MAX_DEPTH,prior.depth+1),support,cost,rate:cost/support,
+            wordStart:from,frame:end.end,confidence:Math.min(prior.confidence,end.conf),partial:true})
+        }
+      }
+    }
+    for(let depth=MAX_DEPTH;depth>=2;depth--){
+     const ranked=opts.filter(c=>c.depth===depth&&c.rate<=.12).sort(rank)
+     const best=ranked[0],rival=ranked.find(c=>c.position!==best?.position)
+     if(!best||rival&&rival.rate-best.rate<.09)continue
+     return best
+    }
+    return null
+  }
   function push(e){
     addPosterior(e.posteriors)
     const out=[]
@@ -171,7 +207,13 @@ export function createAcousticWordGraph(words,inventory,{ctc=true}={}){
         lastBoundary=serial
         const winner=select()
         if(winner)out.push({...winner,word:words[winner.position].word,timeMs:(p.end+1)*e.frameMs})
-      }else if(typeof p.p==='string'&&p.p.length===1)append(p)
+      }else if(typeof p.p==='string'&&p.p.length===1){
+        append(p)
+        if(partialRelocalisation){
+          const candidate=partial()
+          if(candidate)out.push({...candidate,word:words[candidate.position].word,timeMs:(p.end+1)*e.frameMs})
+        }
+      }
     }
     return out
   }

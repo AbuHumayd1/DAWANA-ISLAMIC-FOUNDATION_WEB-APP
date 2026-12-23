@@ -2,6 +2,7 @@ import {createTilawa,cacheStorage} from '@tilawa/core/web'
 import {localisationWords} from './passageWideLocalisation.js'
 import {createHybridPassageTracking} from './hybridPassageTracking.js'
 import {QURAN_MODELS,modelAsset,digest} from './recognitionAssets.js'
+import {recognitionThreads} from './voiceRecognitionRuntime.js'
 import {createRehearsalPassageTracking} from './rehearsalPassageTracking.js'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
@@ -9,10 +10,11 @@ import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd
 export const MODEL_SHA=QURAN_MODELS.lite.sha
 let strategy='hybrid'
 let tilawa=null,session=null,sessionId=null,unsubscribe=null,rehearsalTracker=null,referenceAsset=null,rehearsalPrepared=false
-async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy){
+async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy,requestedThreads){
   const asset=modelAsset(tier), MODEL_SHA=asset.sha,MODEL_BYTES=asset.bytes,MODEL_KEY=asset.id+'@1/model.onnx'
   strategy=rehearsal&&['baseline','fifth','graph','hybrid'].includes(requestedStrategy)?requestedStrategy:'hybrid'
   rehearsalPrepared=rehearsal===true;referenceAsset=rehearsalPrepared?reference:null
+  const threads=recognitionThreads({rehearsal:rehearsalPrepared,singleThread:requestedThreads!==2})
   // The library validates downloads but only checks the size of cached bytes.
   // Independently verify every model load, including a local operator-selected file.
   let provided=null
@@ -39,11 +41,11 @@ async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy){
     async delete(key){try{await cache?.delete(key)}catch{}},
     async keys(){return []}
   }
-  tilawa=await createTilawa({models:'v3',tier:asset.id===QURAN_MODELS.full.id?'full':'lite',providers:['wasm'],threads:1,reference,
+  tilawa=await createTilawa({models:'v3',tier:asset.id===QURAN_MODELS.full.id?'full':'lite',providers:['wasm'],threads,reference,
     assetBase:'https://tilawa.dev/v3/',wasmPaths:{wasm:new URL(wasmUrl,self.location.origin).href,mjs:new URL(wasmModuleUrl,self.location.origin).href},
     telemetry:false,wordVerifier:false,recordEvidence:rehearsalPrepared&&strategy!=='baseline',onProgress:p=>self.postMessage({type:'progress',value:p}),storage})
   if(tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
-
+  return {runtimeThreads:threads}
 }
 function disposeSession(){
   unsubscribe?.();unsubscribe=null
@@ -78,7 +80,8 @@ self.onmessage=({data})=>{operations=operations.then(()=>handle(data),()=>handle
 async function handle(data){
   const {id,type,value={}}=data
   try{
-    if(type==='init')await prepare(value.reference,value.modelFile,value.rehearsal,value.tier,value.strategy)
+    let response
+    if(type==='init')response=await prepare(value.reference,value.modelFile,value.rehearsal,value.tier,value.strategy,value.threads)
     else if(type==='open'){
       if(!tilawa||session||Boolean(value.rehearsal)!==rehearsalPrepared)throw new Error('Engine not available')
       sessionId=value.sessionId
@@ -99,6 +102,6 @@ async function handle(data){
     }else if(type==='close'){
       if(sessionId===value.sessionId)close()
     }else throw new Error('Unknown request')
-    self.postMessage({type:'result',id,ok:true})
+    self.postMessage({type:'result',id,ok:true,value:response})
   }catch{self.postMessage({type:'result',id,ok:false})}
 }

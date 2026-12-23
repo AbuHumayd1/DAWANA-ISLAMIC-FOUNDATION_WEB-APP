@@ -23,3 +23,29 @@ test('hybrid retains baseline forward, verifies new older run with fresh contigu
  assert.equal(positions.at(-1).position,0)
  t.close()
 })
+
+test('posterior-backed partial word may recover a rewind but never advances the normal forward track',()=>{
+  const tokens=['','|','ب','a','ت','ك','ص','م','د','u','ل','ن']
+  const inventory={vocab:tokens.map(char=>({char}))}
+  const formList=['بaتaكa','صaمaدu','بaتaكa','لaنaلa']
+  const refs=formList.map((form,i)=>({word:{surah:1,ayah:i+1,word:1},forms:[form]}))
+  const scope={declared:{surah:1,fromAyah:1,toAyah:4},words:formList,mapping:new Map(refs.map((w,i)=>['1:'+w.word.ayah,{start:i,count:1}]))}
+  function replay(initialPosition){
+    let n=0;const moves=[]
+    const tracker=createHybridPassageTracking({map:scope,words:refs,inventory,initialPosition,emit:e=>moves.push(e),
+      createForwardTracker(){return {push(){return []},dispose(){}}}})
+    const feed=(p,posterior)=>{
+      const row=posterior??[[tokens.indexOf(p),.99],[0,.01]]
+      tracker.process([{frameMs:40,phonemes:p?[{p,start:n,end:n,conf:.99}]:[],
+        posteriors:{k:2,startFrame:n++,nFrames:1,ids:row.map(x=>x[0]),probs:row.map(x=>x[1])}}],[])
+    }
+    for(const p of 'بaتaكa|')feed(p)
+    feed(null,[[0,.60],[tokens.indexOf('ص'),.40]])
+    for(const p of 'aمaد')feed(p)
+    tracker.close();return moves
+  }
+  assert.deepEqual(replay(0),[])
+  const backward=replay(3)
+  assert.deepEqual(backward.map(e=>e.position),[1])
+  assert.equal(backward[0].source,'relocated')
+})

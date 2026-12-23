@@ -3,7 +3,7 @@
 // device names, URLs, session tokens, scores or browser identifiers.
 const LIMIT=12000
 const kinds=new Set(['pipeline','alignment','acoustics','candidate','recognition','host-paint','projector-send','projector-ack','observer','marker'])
-const numbers=['eventMs','position','epoch','confidence','per','recognitionMs','inputDb','received','processed','queued','dropped','sampleRate','accepted','rejected','relocations','inferenceMs','alignmentMs','phones','boundaries','phoneConfidence','sequence','delivery','transport','paint','audioToPaint','expected','actual','capturedMs']
+const numbers=['eventMs','position','epoch','confidence','per','recognitionMs','inputDb','received','processed','queued','dropped','sampleRate','runtimeThreads','accepted','rejected','relocations','inferenceMs','alignmentMs','phones','boundaries','phoneConfidence','sequence','delivery','transport','paint','audioToPaint','expected','actual','capturedMs']
 const strings={
   source:['mic','file','sdk','sequential','relocated','localised'],
   engineStatus:['starting','processing','listening','stalled','stopped','error'],

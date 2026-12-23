@@ -39,6 +39,7 @@ export function VoicePipelinePanel({pipelineRef,passage}){
       <div><small>Inference</small><strong>{voiceEngineLabel(s.engineStatus)}</strong></div>
       <div><small>Audio source</small><strong>{s.source==='mic'?'Microphone':s.source==='file'?'Private audio file':'Not reported'}</strong></div>
       <div><small>Input sample rate</small><strong>{Number.isFinite(s.sampleRate)?numeric(s.sampleRate)+' Hz':'—'}</strong></div>
+      <div><small>Local inference threads</small><strong>{numeric(s.runtimeThreads)}</strong></div>
     </div>
     <section className="qr-pipeline-input" aria-label="Microphone input level">
       <div><strong>Input level</strong><span>{Number.isFinite(s.inputDb)?s.inputDb.toFixed(1)+' dBFS':'No level reported'}</span></div>

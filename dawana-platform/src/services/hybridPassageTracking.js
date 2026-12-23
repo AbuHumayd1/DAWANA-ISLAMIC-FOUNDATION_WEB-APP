@@ -7,7 +7,7 @@ import {evaluateStreamingPosition} from './quranStreamingAlignment.js'
 // On relocation the new logical tracker is anchored at the recovered ayah
 // and receives contiguous posterior evidence (not just greedy phones).
 export function createHybridPassageTracking({map,words,inventory,initialPosition,createForwardTracker,emit,observe=()=>{},ctc=true}){
-  const graph=createAcousticWordGraph(words,inventory,{ctc})
+  const graph=createAcousticWordGraph(words,inventory,{ctc,partialRelocalisation:true})
   let position=initialPosition,lastTime=-1,epoch=0,forwardEvidence=null,fresh=null,ring=[]
   let lastAcousticStart=-1
   const send=(next,timeMs,confidence,per,word,source,acousticStart=timeMs)=>{
@@ -36,6 +36,9 @@ export function createHybridPassageTracking({map,words,inventory,initialPosition
     if(c.timeMs<=lastTime||wordStart<lastAcousticStart)return
     if(c.position===position)return
     const delta=c.position-position
+    // Prefix evidence is solely for earlier localisation of a repeat.
+    // Ordinary forward following retains the existing fast SDK tracker.
+    if(c.partial&&delta>=0)return
     if(delta>=0&&delta<=2){
       if(lastTime<0||c.timeMs-lastTime>600||epoch>0)send(c.position,c.timeMs,c.confidence,Math.min(1,c.rate),c.word,'localised',wordStart)
       return

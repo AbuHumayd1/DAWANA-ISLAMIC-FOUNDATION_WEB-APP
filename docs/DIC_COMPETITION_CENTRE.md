@@ -363,3 +363,80 @@ The reproducible harness now waits for captured audio-clock progress and
 reports manual cancellation separately while retaining the hard stop
 on unexpected audio loss. It is not a substitute for physical acceptance.
 The independent variant remains private rehearsal only until those gates pass.
+
+### Seventh investigation: private preview responsiveness and backward evidence
+
+The pinned v3 Lite encoder uses 450 ms feature windows with a 320 ms
+shift, so a recognition callback cannot represent instant microphone
+word onset. A like-for-like Chromium emulated-microphone A/B used the
+same Alafasy 45.8 s Fatiha 1:4–7, then immediate 1:4–5 recording and
+same model, verified passage, input, and display code: one WASM thread
+versus two. Both processed 571/571 chunks, zero drops, matching 24 host
+and projector positions (including the initial word), no unexpected
+network requests, successful manual override and warm reload without
+another model download. Evidence-to-projector p95 fell from 509.62 to
+415.70 ms; inference push p95 from 47.58 to 41.85 ms. Mean browser process
+tree CPU was 35.0 versus 47.7% of one core. Two indices were skipped in
+both runs. That same sixth revision had previously recorded 2,302 ms
+p95 under slower cloud processing: device capacity matters. These
+measurements are not physical microphone-to-word-onset measurements.
+
+Only the private rehearsal build adds COOP/COEP headers to the
+standalone rehearsal document and its recognition worker/helper assets.
+The normal production build has neither the rehearsal HTML nor these
+headers; the official voice engine continues to request one WASM
+thread. The isolated rehearsal may request two threads when at least
+four logical cores are reported. An initialization rejection or a
+20-second threaded warmup stall recreates one single-thread worker
+from verified cached assets (no timeout on the model download).
+The selected participant's input stays disabled while preparing.
+Runtime thread diagnostics are local; no additional service, API or
+hardware identifier is required. A targeted localhost header test
+confirmed 193/193 audio chunks, two-thread startup, zero drops and
+matching projector; injected worker-init failure also passed with
+191/191 chunks, single-thread fallback, zero loss and no fresh model
+download. No changes to scoring or the official server writer.
+
+Authentic Husary Al-Ikhlas 112:1–3→2–4→2–4 exposed why waiting for a
+greedy word boundary misses the earlier current word: the model
+emitted no greedy ṣād in al-Ṣamad, while the actual CTC posterior
+carried that label at probability about 0.387. The private graph now
+considers a bounded, constrained prefix solely for a backward
+relocation, requiring a supported preceding word, a distinctive
+actually observed prefix (each label supported by CTC frames), and
+a separation margin against other positions. Ordinary forward
+behavior is unchanged; no expected suffix is used to move ahead.
+Identical contexts remain held, not guessed. On identical captured
+phoneme evidence, the first Ikhlas earlier-verse relocation moved
+440 ms sooner (3,375→2,935 ms from the annotated clip transition),
+second unchanged 2,020 ms; coverage remained 29/32 expected
+coordinates with 29/30 candidates in their ayah clips. Al-Fatiha was
+unchanged. A 175.4 s Alafasy Ar-Rahman 55:11–20 sequence with two
+rewinds into identical refrains advanced the first following
+distinguishing relocation 520 ms earlier with unchanged 69/89
+clip-annotated coordinate coverage and 69/75 candidates in their
+matching ayah clips; the isolated refrains still cannot be reliably
+distinguished. These clip-level coverage proxies are not independent
+word-level accuracy or physical microphone results. Adult test
+recordings from EveryAyah remain private local fixtures, not bundled
+or redistributed. The physical owner gate stays outstanding.
+
+Exact seventh combined compiled replay in Chromium: the 46.335 s
+Husary Al-Ikhlas 1–3→2–4→2–4 emulated getUserMedia device passed both
+backward movements and continued recitation; 573/573 chunks processed
+with zero drops, max sampled queue two, 30 matching positions each on
+host and projector including initial, 33 acknowledgements. Manual
+override and cached reload passed; zero page errors or unexpected
+requests. Evidence-to-projector p95 483.58 ms, callback 459 ms,
+inference push 43.45 ms and alignment 3.62 ms; summed process RSS
+peak 1,014.9 MiB, mean CPU 54.7% of one core. One initial sequential
+word index was skipped, one of 29 movements was outside its annotated
+ayah clip, and no A–B–A oscillations occurred. Both earlier-ayah
+recaptures appeared approximately 2,895 and 1,900 ms after estimated
+clip transitions, still not a sub-second backward-recognition result.
+Physical microphone, Windows laptop/mixer, hall noise, children,
+iOS Safari and Android remain unverified. 545 checked-in frontend
+tests, lint (nonblocking warnings), normal build and private preview
+build passed locally. The ordinary dist contains neither a rehearsal
+document nor COOP/COEP headers. This is a diagnostic draft, never an
+approval to activate automatic tracking during the actual competition.

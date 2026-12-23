@@ -3,6 +3,7 @@ import {verifiedReference,QURAN_MODELS,modelUrl,REFERENCE_SHA} from './recogniti
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
 import {verifiedPassageMap,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment'
 import {createVoiceCapturePump} from './voiceCapturePump.js'
+import {recognitionThreads,retrySingleThread} from './voiceRecognitionRuntime.js'
 import captureWorkletUrl from './voiceCaptureWorklet.js?url'
 
 export const MODEL_SHA=QURAN_MODELS.lite.sha
@@ -24,9 +25,10 @@ function lease(key,engine){
 // The SDK checks the immutable model asset's hash before inference. The reference
 // and ONNX runtime are packaged with this app; never download executable script
 // from the model publisher. Disable optional reporting, telemetry and verifier.
-export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy='hybrid'}={}){
+export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy='hybrid',singleThread=false}={}){
   if(!isSecureContext||!crypto.subtle||!navigator.mediaDevices?.getUserMedia||!window.AudioContext||!window.AudioWorkletNode)throw new Error('This browser cannot safely run local microphone tracking.')
   const key=JSON.stringify([rehearsal,tier,strategy])
+  const threads=recognitionThreads({rehearsal,singleThread})
   // Keep at most one idle initialized model; tier changes never retain
   // both 25 MB and 68 MB models/WASM sessions on a low-memory laptop.
   for(const [other,value] of warmSlots)if(other!==key){clearTimeout(value.timer);value.engine.dispose();warmSlots.delete(other)}
@@ -40,10 +42,10 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
   // evidence and projector acknowledgements do not compete with WASM decoding.
   const worker=new Worker(new URL('./quranInferenceWorker.js',import.meta.url),{type:'module'})
   const pending=new Map()
-  let requestId=0,failed=false,listener=null
+  let requestId=0,failed=false,listener=null,warmupTimer=null
   function fail(){
     if(failed)return
-    failed=true;worker.terminate()
+    failed=true;clearTimeout(warmupTimer);worker.terminate()
     for(const request of pending.values())request.reject(new Error('Recognition worker disconnected.'))
     pending.clear()
     listener?.ended?.()
@@ -51,12 +53,21 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
   worker.onerror=fail
   worker.onmessageerror=fail
   worker.onmessage=({data})=>{
-    if(data.type==='progress'){onProgress?.(data.value);return}
+    if(data.type==='progress'){
+      // A worker helper may be blocked without a rejection on partially
+      // supported threaded runtimes. Time only warmup, not the model
+      // download over the participant's connection.
+      if(threads===2&&data.value?.stage==='warmup'){
+        if(data.value.loaded===0&&!warmupTimer)warmupTimer=setTimeout(fail,20000)
+        if(data.value.fraction===1)clearTimeout(warmupTimer)
+      }
+      onProgress?.(data.value);return
+    }
     if(data.type==='result'){
       const request=pending.get(data.id)
       if(!request)return
       pending.delete(data.id)
-      data.ok?request.resolve():request.reject(new Error('Recognition worker request failed.'))
+      data.ok?request.resolve(data.value):request.reject(new Error('Recognition worker request failed.'))
       return
     }
     if(listener?.id!==data.sessionId)return
@@ -72,9 +83,16 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     })
   }
   signal?.addEventListener('abort',fail,{once:true})
-  try{await request('init',{reference,modelFile,rehearsal,tier,strategy});if(signal?.aborted)throw new Error('Preparation cancelled.')}
-  catch(error){fail();throw error}
-  finally{signal?.removeEventListener('abort',fail)}
+  let runtimeThreads=1
+  try{const ready=await request('init',{reference,modelFile,rehearsal,tier,strategy,threads});runtimeThreads=ready?.runtimeThreads===2?2:1;if(signal?.aborted)throw new Error('Preparation cancelled.')}
+  catch(error){
+    fail()
+    // ONNX thread initialization may leave that worker unusable. Retry in
+    // a fresh worker; the verified model/reference cache remains reusable.
+    if(retrySingleThread(threads,signal))return prepareQuranStreaming({signal,onProgress,modelFile,rehearsal,tier,strategy,singleThread:true})
+    throw error
+  }
+  finally{clearTimeout(warmupTimer);signal?.removeEventListener('abort',fail)}
   const monotonicNow=()=>performance.timeOrigin+performance.now()
   let active=null,disposed=false
   async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null,rehearsal=false,preparedMicrophone=null,deviceId=''}){
@@ -92,7 +110,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     const sessionId=crypto.randomUUID()
     let lastReport=0,previousEvidence=null,lastRehearsalTime=-1,lastRehearsalEpoch=0
     let state={micStatus:'requesting',engineStatus:'starting',source:sourceFile?'file':'mic',
-      inputDb:null,received:0,processed:0,queued:0,dropped:0,recognitionEvents:0,
+      inputDb:null,runtimeThreads,received:0,processed:0,queued:0,dropped:0,recognitionEvents:0,
       accepted:0,rejected:0,relocations:0,latestCandidate:null,confidence:null,per:null,
       position:getPosition(),reason:null,sampleRate:null,rejectionReasons:{}}
     const report=(updates={},force=false,reset=false)=>{

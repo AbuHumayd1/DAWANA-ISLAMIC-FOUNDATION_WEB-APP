@@ -28,6 +28,8 @@ p.add_argument('--tier',default='lite',choices=['lite','full'])
 p.add_argument('--output',required=True,type=pathlib.Path)
 p.add_argument('--lead-seconds',type=float,default=5,help='Silence before speech so capture setup cannot discard the recitation opening.')
 p.add_argument('--cold',action='store_true',help='Start directly and serve the local model bytes through the real download URL. Include ample initial silence.')
+p.add_argument('--expect-runtime-threads',type=int,choices=[1,2],help='Assert the actual initialized WASM thread setting.')
+p.add_argument('--fail-threaded-init',action='store_true',help='Local-only fault injection: first worker fails initialization, proving clean single-thread fallback.')
 args=p.parse_args()
 assert args.base.startswith('http://127.0.0.1:'),'Only isolated localhost is allowed.'
 meta=json.loads(args.manifest.read_text())
@@ -43,7 +45,7 @@ with wave.open(str(args.wav),'rb') as f:
 with wave.open(str(input_wav),'wb') as f:
     f.setparams(params);f.writeframes(bytes(round(args.lead_seconds*params.framerate)*2)+raw)
 
-errors=[];external=[];downloads=[];rss=[];cpu=[]
+errors=[];external=[];downloads=[];rss=[];cpu=[];worker_fault=[]
 def resources():
     children=psutil.Process(os.getpid()).children(recursive=True)
     return [c for c in children if 'chrom' in c.name().lower()]
@@ -67,7 +69,12 @@ with sync_playwright() as pw:
     ctx=browser.new_context(permissions=['microphone'],accept_downloads=True,viewport={'width':1366,'height':900})
     def request(route):
         url=route.request.url
-        if url.startswith('http://127.0.0.1:'):route.continue_()
+        if url.startswith('http://127.0.0.1:'):
+            if args.fail_threaded_init and '/assets/quranInferenceWorker-' in url and url.endswith('.js') and not worker_fault:
+                worker_fault.append(True)
+                route.fulfill(content_type='text/javascript',headers={'Cache-Control':'no-store','Cross-Origin-Embedder-Policy':'require-corp'},
+                    body="self.onmessage=({data})=>self.postMessage({type:'result',id:data.id,ok:false})")
+            else:route.continue_()
         elif url.startswith('https://tilawa.dev/v3/models/') and url.endswith('/model.onnx'):
             downloads.append(url.split('/')[-3])
             route.fulfill(path=str(args.model),content_type='application/octet-stream',headers={'Access-Control-Allow-Origin':'*'})
@@ -76,6 +83,7 @@ with sync_playwright() as pw:
     page=ctx.new_page()
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(args.base+'?strategy='+args.strategy,wait_until='domcontentloaded')
+    isolated=page.evaluate('self.crossOriginIsolated')
     page.locator('form select').first.select_option(str(meta['surah']))
     page.locator('form input[type=number]').nth(0).fill(str(min(s['ayah'] for s in meta['segments'])))
     page.locator('form input[type=number]').nth(1).fill(str(max(s['ayah'] for s in meta['segments'])))
@@ -99,6 +107,7 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Start voice tracking',exact=True).click()
     page.get_by_text('Live microphone',exact=True).wait_for(timeout=120000)
     print('Live input active',flush=True)
+    runtime_threads=page.get_by_text('Local inference threads',exact=True).locator('..').locator('strong').inner_text() if page.get_by_text('Local inference threads',exact=True).count() else None
     start=time.monotonic()
     stopped_early=None
     # Audio clocks on throttled machines can lag wall time. Don't cut off a
@@ -162,7 +171,7 @@ for i,s in enumerate(spans):
 hp=[j for _,j in host_positions];pp=[j for _,j in projector_positions]
 forward_gaps=sum(max(0,b-a-1) for a,b in zip(hp,hp[1:]))
 oscillations=sum(a==c and a!=b for a,b,c in zip(hp,hp[1:],hp[2:]))
-result={'strategy':args.strategy,'tier':args.tier,'duration':duration,'estimatedCaptureSpeechStartMs':speech_offset,'stoppedEarly':stopped_early,'errors':errors,'unexpectedNetworkRequests':external,
+result={'strategy':args.strategy,'tier':args.tier,'runtimeThreads':int(runtime_threads) if runtime_threads and runtime_threads.isdigit() else None,'crossOriginIsolated':isolated,'workerFailureInjected':bool(worker_fault),'duration':duration,'estimatedCaptureSpeechStartMs':speech_offset,'stoppedEarly':stopped_early,'errors':errors,'unexpectedNetworkRequests':external,
         'modelNetworkDownloads':len(downloads),'assetsBeforeReload':assets_before,'received':maxv('received'),'processed':maxv('processed'),'dropped':maxv('dropped'),'unexpectedDropped':max((e.get('dropped',0) for e in pipe if e.get('reason')!='off'),default=0),'captureTargetChunks':capture_target,'captureTargetReached':captured>=capture_target,'maxQueue':maxv('queued'),
         'hostPositions':hp,'projectorPositions':pp,'samePositions':hp==pp,'manualOverride':manual_ok,'ackCount':len(ack),
         'evidenceToProjectorP95Ms':p95([e['audioToPaint'] for e in ack if 'audioToPaint' in e]),
@@ -174,4 +183,5 @@ result={'strategy':args.strategy,'tier':args.tier,'duration':duration,'estimated
         'forwardIndexGapsIncludingJumps':forward_gaps,'abaOscillationsIncludingIntentionalRepeats':oscillations,'trace':trace}
 args.output.write_text(json.dumps(result,indent=2));tmp.cleanup()
 print(json.dumps({k:v for k,v in result.items() if k not in ['trace','hostPositions','projectorPositions']},indent=2))
+if (args.expect_runtime_threads and result['runtimeThreads']!=args.expect_runtime_threads) or (args.fail_threaded_init and not worker_fault):raise SystemExit(1)
 if errors or external or result['unexpectedDropped'] or not result['captureTargetReached'] or not manual_ok or len(hp)<2 or len(pp)<2 or (stopped_early and stopped_early['elapsed']<duration-3):raise SystemExit(1)

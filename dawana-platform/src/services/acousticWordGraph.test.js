@@ -29,3 +29,31 @@ test('connected hamzat al-wasl variant derives only from canonical wasl word',()
  assert.ok(result[0].forms.some(f=>f.startsWith('ل')))
  assert.ok(result[1].forms.every(f=>f.startsWith('ء')))
 })
+
+const alphabet=['','|','ب','a','ت','ك','ص','م','د','u','ل','ن']
+const prefixInventory={vocab:alphabet.map(char=>({char}))}
+function prefixTrace(wordForms,{supported=true}={}){
+ const graph=createAcousticWordGraph(wordForms.map((form,i)=>({word:{surah:1,ayah:i+1,word:1},forms:[form]})),prefixInventory,{partialRelocalisation:true})
+ let frame=0;const results=[]
+ const feed=(p,posterior)=>{
+  const row=posterior??[[alphabet.indexOf(p),.99],[0,.01]]
+  const e={frameMs:40,phonemes:p?[{p,start:frame,end:frame,conf:.99}]:[],
+    posteriors:{k:2,startFrame:frame++,nFrames:1,ids:row.map(x=>x[0]),probs:row.map(x=>x[1])}}
+  results.push(...graph.push(e))
+ }
+ for(const p of 'بaتaكa|')feed(p)
+ // The greedy decoder missed ṣād, but the actual acoustic posterior has
+ // evidence for it. Prefix recognition must not invent it when absent.
+ feed(null,[[0,supported?.60:.99],[alphabet.indexOf('ص'),supported?.40:.01]])
+ for(const p of 'aمaد')feed(p)
+ return results
+}
+test('partial backward evidence can establish the currently heard word before its boundary',()=>{
+ const partial=prefixTrace(['بaتaكa','صaمaدu','لaنaلa','مaلaنa']).filter(c=>c.partial)
+ assert.ok(partial.length)
+ assert.ok(partial.every(c=>c.position===1&&c.depth>=2&&c.support>=9))
+})
+test('partial evidence cannot invent an absent acoustic label or disambiguate an identical phrase',()=>{
+ assert.equal(prefixTrace(['بaتaكa','صaمaدu'],{supported:false}).filter(c=>c.partial).length,0)
+ assert.equal(prefixTrace(['بaتaكa','صaمaدu','بaتaكa','صaمaدu']).filter(c=>c.partial).length,0)
+})

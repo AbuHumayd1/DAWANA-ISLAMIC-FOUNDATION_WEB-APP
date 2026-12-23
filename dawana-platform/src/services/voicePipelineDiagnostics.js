@@ -39,7 +39,7 @@ function canonical(value){
 const validTime=(value,now)=>Number.isFinite(value)&&value>=0&&value<=now+5000&&value>=now-24*60*60*1000
 
 export function initialVoicePipeline(){
-  return {micStatus:null,engineStatus:null,inputDb:null,source:null,sampleRate:null,
+  return {micStatus:null,engineStatus:null,inputDb:null,source:null,sampleRate:null,runtimeThreads:null,
     received:null,processed:null,queued:null,dropped:null,recognitionEvents:null,
     accepted:null,rejected:null,relocations:null,latestCandidate:null,confidence:null,per:null,
     position:null,reason:null,lastRejectedReason:null,lastUpdateAt:null,
@@ -65,6 +65,7 @@ export function reduceVoicePipeline(previous,event,now=Date.now(),wordCount=400)
   if(own(event,'source')&&['mic','file',null].includes(event.source))next.source=event.source
   if(own(event,'inputDb')&&(event.inputDb===null||Number.isFinite(event.inputDb)&&event.inputDb>=-160&&event.inputDb<=0))next.inputDb=event.inputDb
   if(own(event,'sampleRate')&&(event.sampleRate===null||Number.isInteger(event.sampleRate)&&event.sampleRate>=8000&&event.sampleRate<=384000))next.sampleRate=event.sampleRate
+  if([1,2].includes(event.runtimeThreads))next.runtimeThreads=event.runtimeThreads
   for(const key of ['confidence','per'])if(own(event,key)&&(event[key]===null||probability(event[key])))next[key]=event[key]
   if(own(event,'latestCandidate')){
     const value=canonical(event.latestCandidate)
