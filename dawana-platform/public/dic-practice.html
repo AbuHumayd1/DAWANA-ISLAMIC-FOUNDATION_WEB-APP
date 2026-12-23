@@ -3,6 +3,7 @@
 @font-face{font-family:Hafs;src:url(UthmanicHafs-v-3.0.ttf)}
 *{box-sizing:border-box}body{margin:0;background:#f5f6ef;color:#123a31;font:17px/1.5 system-ui,sans-serif}header,footer,main{max-width:1140px;margin:auto;padding:18px 4%}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{border-bottom:1px solid #cdd9ce}b,small{font-size:.8rem;letter-spacing:1.4px;text-transform:uppercase}b{color:#88651b}h1,h2,p{margin:8px 0 18px}h1{font-size:clamp(2rem,5vw,3.7rem);letter-spacing:-.04em;line-height:1.12}h2{line-height:1.23;font-size:clamp(1.4rem,3vw,2.2rem)}section,aside{background:white;border:1px solid #d3dfd7;border-radius:22px;padding:clamp(16px,3vw,32px);margin:12px 0}aside{background:#103e30;color:white}aside b{color:#f7d889}button,input{font:inherit;border:1px solid #b8cfc1;border-radius:13px;padding:13px;color:#103e30;background:white;font-weight:650;cursor:pointer;min-width:0}button:hover:not(:disabled){background:#f6e4ad;color:#103e30}button:disabled{opacity:.43;cursor:default}.go{background:#135440;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px}.grid button{text-align:left}.row{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}.row button{flex:auto}time{color:#ffe1a5;font-size:1.6em;font-weight:bold}footer,a{font-size:14px;color:#48675e}.verse{font:clamp(26px,3.4vw,42px)/1.9 Hafs,serif;text-align:center}.verse button{font:inherit;padding:0 5px;border:0}.err{background:#ffe2d9;color:#a02013}.here{outline:2px solid #b58422}.pick{background:#d4ebdc}input{width:78px}label{display:inline-flex;align-items:center;gap:6px;margin:5px}body.stage{background:#103e30;color:white;text-align:center}.stage section{color:#103e30}.stage main{max-width:1400px}.stage button:disabled{opacity:1}.stage header{justify-content:center;color:#f5d595}.stage .grid{font-size:clamp(18px,2.6vw,34px)}.stage .verse{font-size:clamp(28px,3.5vw,54px)}
 .stage main{padding:9px 3%}.stage aside,.stage section{padding:12px;margin:7px 0}.stage .verse{font-size:min(3.05vw,6.6vh);line-height:1.7}.stage .bar{justify-content:center}.stage header{padding:8px}.stage h2{margin:5px auto}.verse button:disabled{opacity:1}
+.kahoot-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.kahoot-lane{min-width:0}.kahoot-lane button{display:block;width:100%;min-height:48px;text-align:left;margin:6px 0;overflow-wrap:anywhere}.kahoot-lane h3{margin:0 0 6px}.kahoot-lane [role=status]{min-height:1.5em}@media(max-width:480px){.kahoot-lanes{gap:8px}.kahoot-lane button{padding:8px}}
 </style>
 <header><small>Da’wānā &nbsp; / &nbsp; DIC ’26 &nbsp; • &nbsp; Practice only</small><div class=row><button onclick="home()">Sessions</button><button onclick="project()">Projector ↗</button></div></header>
 <main></main><footer>Practice only · No registration or official scores. Reload to clear all sessions. &nbsp; Ḥafṣ passages adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>
@@ -36,7 +37,7 @@ function timer(g,seconds){g.end=Date.now()+seconds*1000;g.left=null}
 function pause(){let g=state();if(g.end){g.left=Math.max(0,g.end-Date.now());g.end=0}else if(g.left!=null)timer(g,g.left/1000);draw()}
 function startBreak(){if(k.p!=='lobby'&&k.p!=='end'&&!confirm('Replace the current Kahoot practice round?'))return;back=mode;init(2);openGame(2)}
 function returnGame(){mode=back;back=0;draw()}
-function clock(g){return g.end?'<time></time>':g.left!=null?'Paused':''}
+function clock(g){return g.end?'<time>'+Math.max(0,Math.ceil((g.end-Date.now())/1000))+'s</time>':g.left!=null?'Paused':''}
 function tick(){if(!mode||mode===3)return;let g=state();if(!g.end)return;let t=Math.max(0,Math.ceil((g.end-Date.now())/1000));for(let d of [document,screenWin&&!screenWin.closed&&screenWin.document])if(d)d.querySelectorAll('time').forEach(x=>x.textContent=t+'s');if(!t){if(mode===1)resolveQ();else revealK()}}
 setInterval(tick,150)
 function score(g,labels){return labels.map((x,i)=>x+' &nbsp; '+g.s[i]).join(' &nbsp; · &nbsp; ')}
@@ -56,16 +57,16 @@ if(q.p==='end')return z+box('<h2>'+(q.s[0]===q.s[1]?'Practice draw':teams[+(q.s[
 if(q.p==='reveal')return z+box(reveal(quest[q.i])+(pub?'':row(go('Continue','nextQ()'))))
 return z+box('<p>'+who+(q.p==='steal'?' · Steal for 5':' · Direct for 10')+'</p>'+options(quest[q.i],'lock',pub||q.choice!=null)+(pub?'':row(q.choice!=null?go('Confirm locked answer · '+'ABCD'[q.choice],'resolveQ()'):btn('Pause main match','pause()'))))}
 function startK(){k.answers=[];k.p='play';timer(k,20);draw()}
-function answer(i){if(Date.now()>=k.end)return tick();k.answers.push([i,Math.min(500,Math.round((k.end-Date.now())/40))]);draw()}
-function revealK(){k.end=0;k.p='reveal';k.answers.forEach(([a,b],i)=>{if(a===live[k.i][5])k.s[i]+=500+b});draw()}
+function answer(player,option){if(k.p!=='play'||k.left!=null||k.answers[player])return;if(Date.now()>=k.end)return tick();k.answers[player]=[option,Math.min(500,Math.round((k.end-Date.now())/40))];if(players.every((_,i)=>k.answers[i]))return revealK();draw()}
+function revealK(){if(k.p!=='play')return;k.end=0;k.p='reveal';k.answers.forEach(([a,b],i)=>{if(a===live[k.i][5])k.s[i]+=500+b});draw()}
 function nextK(){if(++k.i===3){k.p='end';draw()}else startK()}
 function kahoot(pub){
-if(k.p==='lobby')return box('<b>Practice lobby · Shared laptop</b><h2>Aminah & Yusuf</h2>Two volunteers take turns on the host device. No PIN needed.'+(pub?'':row(go('Start Kahoot','startK()'))))
-let z='<aside class=bar>'+(k.p==='play'?('Round '+(k.i+1)+' / 3 · '+k.answers.length+' answers saved'):score(k,players))+clock(k)+'</aside>'
+if(k.p==='lobby')return box('<b>Practice lobby · Shared laptop</b><h2>Aminah & Yusuf</h2>Two players share one countdown. Tap once in your own column. No PIN needed.'+(pub?'':row(go('Start Kahoot','startK()'))))
+let z='<aside class=bar>'+(k.p==='play'?('Round '+(k.i+1)+' / 3 · '+k.answers.filter(Boolean).length+' / '+players.length+' locked'):score(k,players))+clock(k)+'</aside>'
 if(k.p==='end')return z+box('<h2>'+(k.s[0]===k.s[1]?'Practice draw':players[+(k.s[1]>k.s[0])]+' wins')+'</h2>'+(pub||!back?'':go('Return to '+names[back],'returnGame()')))
 if(k.p==='reveal')return z+box(reveal(live[k.i])+(pub?'':row(go(k.i===2?'Finish game':'Next question','nextK()'))))
 if(k.left!=null)return z+box(pub?'Timer paused':go('Resume timer','pause()'))
-return z+box('<p>'+(players[k.answers.length]?players[k.answers.length]+' to answer':'Both answers locked')+'</p>'+options(live[k.i],'answer',pub||k.answers.length===2)+(pub?'':row(btn('Pause timer','pause()')+(k.answers.length===2?go('Reveal results','revealK()'):''))))}
+let x=live[k.i];return z+box('<h2>'+x[0]+'</h2>'+(pub?'<div class=grid>'+x.slice(1,5).map((a,i)=>'<div>'+ 'ABCD'[i]+' · '+a+'</div>').join('')+'</div>':'<div class=kahoot-lanes>'+players.map((name,player)=>'<section class=kahoot-lane aria-label="'+name+'"><h3>'+name+'</h3><p role=status>'+(k.answers[player]?'✓ Answer locked':'Tap an answer')+'</p>'+x.slice(1,5).map((a,i)=>btn('ABCD'[i]+' · '+a,'answer('+player+','+i+')','',Boolean(k.answers[player]))).join('')+'</section>').join('')+'</div>'+row(btn('Pause timer','pause()'))))}
 function pick(i){Object.assign(r,{i,p:'read',at:0,log:[]});draw()}
 function interventions(){return r.log.filter(x=>x.cost===2).length}
 function left(){return Math.max(0,12.5-r.log.reduce((a,x)=>a+x.cost,0))}
