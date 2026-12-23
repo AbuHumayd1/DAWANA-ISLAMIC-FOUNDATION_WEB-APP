@@ -62,15 +62,18 @@ class HeadcountView(OperationsBaseView):
     def get(self,request):
         edition = self.scope(request)
         rows = AdditionalCampAttendee.objects.filter(edition=edition,voided_at__isnull=True).order_by('name','pk')
-        checked = registered_arrivals(edition)
         summary = request.query_params.get('summary') == '1'
+        # Read full arrival rows once, then derive both list and subtotal from
+        # the same materialization; a concurrent check-in must not split them.
+        campers = None if summary else checked_in_campers(edition)
+        checked = registered_arrivals(edition) if summary else len(campers)
         attendees = None if summary else list(rows.values('id', 'name', 'recorded_at'))
         additional = rows.count() if summary else len(attendees)
         counts = dict(edition=dict(id=edition.pk, name=edition.name), registered=checked,
                       additional=additional, total=checked + additional)
         if attendees is not None:
             counts['attendees'] = attendees
-            counts['campers'] = checked_in_campers(edition)
+            counts['campers'] = campers
         return Response(counts)
 
     @transaction.atomic
