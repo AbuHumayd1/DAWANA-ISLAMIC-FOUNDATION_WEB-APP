@@ -190,10 +190,11 @@ def id_command(enrollment_id, action, actor=None, reason=""):
     return issue
 
 
-def id_summary(enrollment):
-    current = enrollment.id_issues.order_by("-version").first()
+def id_summary(enrollment, *, result=None):
+    current = (next(iter(enrollment._ops_issues), None) if hasattr(enrollment, '_ops_issues')
+               else enrollment.id_issues.order_by("-version").first())
     status = "not_issued" if current is None else "revoked" if current.revoked_at else "expired" if current.expires_at <= timezone.now() else "current"
-    result = eligibility(enrollment)
+    result = eligibility(enrollment) if result is None else result
     return {"id": str(enrollment.pk), "participant_number": enrollment.participant_number, "name": enrollment.participant.full_name,
             "registration_basis": enrollment.source_item.order.registration_basis,
             "category": enrollment.source_item.category_name_snapshot, "eligibility": result,

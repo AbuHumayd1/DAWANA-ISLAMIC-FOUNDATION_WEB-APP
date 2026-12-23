@@ -922,6 +922,7 @@ class EventView(CompetitionOfficial):
             if role == 'seat':
                 valid(event.kind == 'quest' and s['phase'] != 'finished', 'No active match.')
                 seat = number(d.get('seat'), 0, 1)
+                valid(d.get('match', s['match']) == s['match'], 'The fixture changed. Refresh and issue a new link.')
                 Access.objects.filter(event=event, role='seat', match=s['match'], seat=seat).delete()
                 token, _ = issue(event, role, seat=seat, match=s['match'])
             elif role == 'participant':
@@ -1018,6 +1019,15 @@ class EventView(CompetitionOfficial):
                 seat = number(d.get('seat'), 0, 1)
                 s['scores'][seat] = number(d.get('score'), 0, 10000)
                 persist(event, a, request.user, {'reason': reason, 'before': before, 'after': s['scores']})
+                return Response(valid_event_state(event, 'host'))
+            if a == 'switch_fixture':
+                previous_match = s['match']
+                transition(engine.quest_action, s, a, d, now)
+                if previous_match != s['match']:
+                    # Old house links must not become valid again when a postponed
+                    # fixture returns. The independent projector is unaffected.
+                    Access.objects.filter(event=event, role='seat').delete()
+                    persist(event, a, request.user, {'from_fixture': previous_match, 'to_fixture': s['match']})
                 return Response(valid_event_state(event, 'host'))
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':

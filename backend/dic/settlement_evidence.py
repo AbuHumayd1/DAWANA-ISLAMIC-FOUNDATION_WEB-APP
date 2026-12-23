@@ -30,6 +30,8 @@ def settlement_reason(attempt, *, allow_refunded=False, timing_check=None):
             or (getattr(settings, 'SETTINGS_MODULE', '') in ('config.settings.production', 'config.settings.render', 'config.settings.zevcloud') and mode != 'live')):
         return 'provider_mode_review'
     revision = order.current_price_revision
+    if revision is None:
+        return 'unverified_evidence'
     expected = int(order.total_amount_ngn * 100)
     if (attempt.status != 'successful' or not revision or revision.order_id != order.pk
             or not revision.accepted_at or attempt.price_revision_id != revision.pk
@@ -44,10 +46,10 @@ def settlement_reason(attempt, *, allow_refunded=False, timing_check=None):
     return '' if timing_check(revision, attempt.provider_paid_at) else 'unverified_evidence'
 
 
-def order_has_verified_settlement(order):
+def order_has_verified_settlement(order, *, attempts=None):
     # Preserve all history. A conflicting attempt blocks new allocation rather
     # than being silently ignored in favour of a successful receipt.
-    attempts = list(order.payment_attempts.select_related('order__current_price_revision', 'price_revision'))
+    attempts = list(order.payment_attempts.select_related('order__current_price_revision', 'price_revision') if attempts is None else attempts)
     if any(row.status in ('reconcile', 'amount_mismatch', 'duplicate_success') for row in attempts):
         return False
     return any(not settlement_reason(row) for row in attempts)

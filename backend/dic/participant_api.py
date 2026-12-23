@@ -375,7 +375,13 @@ class StaffEnrollmentView(OperationsBaseView):
             raise PermissionDenied()
         view = operations_view(request.query_params, request.user)
         orders = active_orders() if view == 'active' else lifecycle_orders()
-        query = CampEnrollment.objects.filter(source_item__order__in=orders).select_related("participant", "source_item__order", "edition").order_by("participant_number")
+        from django.db.models import Prefetch
+        from .models import DigitalIDIssue
+        from .registration_scope import batch_operational_eligibility
+        query = CampEnrollment.objects.filter(source_item__order__in=orders).select_related(
+            "participant", "source_item__order", "edition").prefetch_related(
+                Prefetch("id_issues", queryset=DigitalIDIssue.objects.select_related('issued_by').order_by('-version'),
+                         to_attr='_ops_issues')).order_by("participant_number")
         number = request.query_params.get("q", "").strip()
         if number:
             from django.db.models import Q
@@ -386,19 +392,31 @@ class StaffEnrollmentView(OperationsBaseView):
             except ValueError:
                 pass
             query = query.filter(condition)
+        evaluators = {}
+        sources = {}
         def summary(enrollment):
-            data = id_summary(enrollment)
-            data['registration_lifecycle'] = lifecycle_state(enrollment.source_item.order)
-            data['eligibility'] = operational_eligibility(enrollment)
+            if enrollment.edition_id not in evaluators:
+                evaluators[enrollment.edition_id] = batch_operational_eligibility(enrollment.edition)
+            evaluate = evaluators[enrollment.edition_id]
+            data = id_summary(enrollment, result=evaluate(enrollment))
+            data['registration_lifecycle'] = evaluate.states.get(enrollment.source_item.order_id) or lifecycle_state(enrollment.source_item.order)
             if view == 'history':
                 data['issue_history'] = [dict(version=issue.version, issued_at=issue.created_at.isoformat(),
                     issued_by=issue.issued_by.get_username() if issue.issued_by else 'System',
                     expires_at=issue.expires_at.isoformat(),
                     revoked_at=issue.revoked_at.isoformat() if issue.revoked_at else None)
-                    for issue in enrollment.id_issues.select_related('issued_by').order_by('-version')]
+                    for issue in enrollment._ops_issues]
             if _can(request.user, "can_review_dic_enrollment_sources"):
                 data["restriction_reason"] = enrollment.restriction_reason
-                data["sources"] = [{"id": i.pk, "reference": str(i.order.public_id), "status": i.order.status, "payment_status": i.order.payment_status} for i in RegistrationOrderItem.objects.filter(participant=enrollment.participant, order__edition=enrollment.edition).filter(**({'order__in': active_orders()} if view == 'active' else {})).select_related("order")]
+                if enrollment.edition_id not in sources:
+                    by_person = {}
+                    source_rows = RegistrationOrderItem.objects.filter(order__edition=enrollment.edition).filter(
+                        **({'order__in': active_orders()} if view == 'active' else {})).select_related("order")
+                    for item in source_rows:
+                        by_person.setdefault(item.participant_id, []).append(item)
+                    sources[enrollment.edition_id] = by_person
+                data["sources"] = [{"id": i.pk, "reference": str(i.order.public_id), "status": i.order.status,
+                    "payment_status": i.order.payment_status} for i in sources[enrollment.edition_id].get(enrollment.participant_id, ())]
             return data
         data = _paginate(query, request, summary)
         from django.db.models import Exists, OuterRef

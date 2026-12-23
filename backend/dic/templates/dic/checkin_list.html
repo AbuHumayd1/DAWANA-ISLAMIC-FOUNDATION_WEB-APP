@@ -7,7 +7,7 @@ body{font:14px/1.5 system-ui,sans-serif;color:#163c2d;margin:24px}h1{font-size:2
 <button type="button" onclick="window.print()">Print list</button>
 <p>{{ scope_label }}</p><h1>DIC Camp Check-in — {{ edition.name|default:'No camp edition' }}</h1>
 <p>Generated {{ generated_at|date:'d M Y H:i T' }}. Physical arrival only; this is not daily attendance.</p>
-{% if totals %}<p>Registered: {{ totals.registered }} · Checked In: {{ totals.checked_in }} · Not Yet Arrived: {{ totals.not_yet_arrived }} · Needs Attention: {{ totals.needs_attention }}</p>{% endif %}
+{% if totals %}<p>Listed campers: {{ totals.registered }} · Checked In: {{ totals.checked_in }} · Not Yet Arrived: {{ totals.not_yet_arrived }} · Needs Attention: {{ totals.needs_attention }}</p>{% endif %}
 {% if search %}<p>Filtered list: {{ search }}. Totals above cover the entire edition.</p>{% endif %}
 <table><thead><tr><th>Name / registration number</th><th>Registration / payment</th><th>Eligibility</th><th>House</th><th>Check-in time / staff</th></tr></thead><tbody>
 {% for row in rows %}<tr><td>{{ row.name }}<br>{{ row.registration_number }}{% if row.participant_number != row.registration_number %}<br>{{ row.participant_number }}{% endif %}</td><td>{{ row.registration_lifecycle }}<br>{{ row.registration_status }} / {{ row.payment_status }}</td><td>{{ row.eligibility.label }}</td><td>{{ row.house|default:'Pending assignment' }}</td><td>{% if row.check_in %}{{ row.check_in.time }}<br>{{ row.check_in.staff }}{% else %}Not yet arrived{% endif %}</td></tr>

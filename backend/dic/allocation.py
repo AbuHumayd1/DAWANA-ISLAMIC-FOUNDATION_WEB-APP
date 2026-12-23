@@ -51,28 +51,36 @@ def allocation_configuration_fingerprint(edition):
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def paid_participants(edition, participant_ids=None):
+def paid_participants(edition, participant_ids=None, *, read_snapshot=False):
     from .settlement_evidence import order_has_verified_settlement
     from .registration_scope import active_orders
     orders = active_orders().filter(edition=edition, registration_basis='paid',
         status='confirmed', payment_status='paid').select_related('current_price_revision')
     if participant_ids is not None:
         orders = orders.filter(items__participant_id__in=participant_ids).distinct()
-    verified = [order.pk for order in orders.iterator(chunk_size=100) if order_has_verified_settlement(order)]
+    if read_snapshot:
+        # Read views only. Load settlement evidence once per edition, but keep
+        # exactly the existing evidence/amount/timing and conflict decisions.
+        # Mutation paths still recheck under their established locks.
+        orders = orders.prefetch_related('current_price_revision__items', 'payment_attempts')
+        verified = [order.pk for order in orders
+                    if order_has_verified_settlement(order, attempts=order.payment_attempts.all())]
+    else:
+        verified = [order.pk for order in orders.iterator(chunk_size=100) if order_has_verified_settlement(order)]
     paid_items = RegistrationOrderItem.objects.filter(participant_id=OuterRef('pk'), order_id__in=verified)
     return Participant.objects.exclude(registration_items__order__edition=edition,
         registration_items__order__registration_basis='tutor').annotate(
         has_paid_registration=Exists(paid_items)).filter(has_paid_registration=True)
 
 
-def unallocated_paid_participants(edition):
+def unallocated_paid_participants(edition, *, read_snapshot=False):
     active_allocations = HouseAllocation.objects.filter(
         participant_id=OuterRef("pk"),
         edition=edition,
         status=HouseAllocation.Status.ALLOCATED,
     )
     return (
-        paid_participants(edition)
+        paid_participants(edition, read_snapshot=read_snapshot)
         .annotate(has_active_allocation=Exists(active_allocations))
         .filter(has_active_allocation=False)
         .order_by("full_name", "pk")

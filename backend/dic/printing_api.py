@@ -9,7 +9,7 @@ from .operations_api import OperationsBaseView
 from .identity_cards import card_context, current_issue, require_staff
 from .identity_views import secured
 from .models import CampEnrollment, DICAdminAuditEvent, RegistrationOrder, Participant, DigitalIDIssue
-from .registration_scope import active_orders, operational_eligibility as eligibility
+from .registration_scope import active_orders, batch_operational_eligibility, operational_eligibility as eligibility
 from .portrait_pdf import house_details, render_pdf, require_pdf_dependencies
 from .media_delivery import safe_media
 
@@ -40,10 +40,19 @@ class PrintingDirectoryView(OperationsBaseView):
                 unversioned.update(event.details.get('enrollment_ids', []))
             for card in event.details.get('cards', []):
                 (printed if is_printed else exported).add((card['enrollment_id'], card['issue_id']))
-        rows = []
-        for enrollment in CampEnrollment.objects.filter(source_item__order__in=active_orders()).select_related('participant', 'edition', 'source_item__category').order_by('participant_number'):
-            issue = current_issue(enrollment)
-            if not printable(enrollment, issue):
+        from django.db.models import Prefetch
+        rows, evaluators = [], {}
+        enrollments = CampEnrollment.objects.filter(source_item__order__in=active_orders()).select_related(
+            'participant', 'edition', 'source_item__category', 'source_item__order').prefetch_related(
+                Prefetch('id_issues', queryset=DigitalIDIssue.objects.filter(revoked_at__isnull=True).order_by('-version'),
+                         to_attr='_ops_current_issues')).order_by('participant_number')
+        for enrollment in enrollments:
+            issue = next(iter(enrollment._ops_current_issues), None)
+            if not (issue and issue.verification_digest and issue.verification_secret and issue.expires_at > timezone.now()):
+                continue
+            if enrollment.edition_id not in evaluators:
+                evaluators[enrollment.edition_id] = batch_operational_eligibility(enrollment.edition)
+            if not evaluators[enrollment.edition_id](enrollment)['eligible']:
                 continue
             house, colour = house_details(enrollment)
             key = (str(enrollment.pk), str(issue.pk))

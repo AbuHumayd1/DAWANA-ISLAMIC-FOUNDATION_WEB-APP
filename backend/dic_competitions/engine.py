@@ -122,6 +122,30 @@ def quest_submit(state, option, seat, now):
     state['phase'] = 'answer' if state['phase'] == 'question' else 'steal_answer'
 
 
+def completed_fixtures(state):
+    # Existing saved tournaments recorded completed fixtures in bracket order.
+    # New completions retain the canonical fixture slot even when played out of order.
+    return {match.get('fixture', index): match for index, match in enumerate(state['matches'])}
+
+
+def available_fixtures(state):
+    if (state.get('single_match') or state.get('paused') or state['phase'] not in ('board', 'between')
+            or state['used'] or state['history'] or state['selected'] is not None
+            or any(state['scores'])):
+        return []
+    completed = completed_fixtures(state)
+    return [i for i, pair in enumerate(state['pairs']) if i not in completed and len(pair) == 2]
+
+
+def load_fixture(state, fixture, phase):
+    size = state['round_size']
+    state.update(match=fixture, phase=phase, scores=[0, 0], used=[], active=0, history=[],
+                 selected=None, answer=None, question=None, deadline=None, attempt=[],
+                 answer_generation=0, board=state['bank'][fixture*size:(fixture+1)*size])
+    state.pop('pending_remaining', None)
+    state.pop('reveal_until', None)
+
+
 def quest_action(state, action, data, now):
     if action == 'pause':
         return pause(state, now)
@@ -129,6 +153,12 @@ def quest_action(state, action, data, now):
         return resume(state, now)
     require(not state['paused'], 'Resume the match first.')
     phase = state['phase']
+    if action == 'switch_fixture':
+        fixture = integer(data.get('fixture'), 0, len(state['pairs'])-1)
+        require(fixture in available_fixtures(state), 'Choose an unplayed, ready fixture before opening its first question.')
+        if fixture != state['match']:
+            load_fixture(state, fixture, phase)
+        return
     if action == 'select':
         quest_select(state, data.get('tile'), state['active'])
         if state.get('instant'):
@@ -184,25 +214,26 @@ def quest_action(state, action, data, now):
             state['phase'] = 'board'
         else:
             winner = state['pairs'][state['match']][int(state['scores'][1] > state['scores'][0])]
-            state['matches'].append(dict(teams=state['pairs'][state['match']], scores=list(state['scores']), winner=winner))
+            state['matches'].append(dict(fixture=state['match'], teams=state['pairs'][state['match']], scores=list(state['scores']), winner=winner))
             state['match_history'].append(deepcopy(state['history']))
             n = len(state['matches'])
             offset = 4 if state.get('preliminaries') else 0
             if state.get('single_match') or n == offset + 7:
                 state.update(phase='finished', winner=winner)
             else:
+                completed = completed_fixtures(state)
                 if offset and n == 4:
                     # Cross-pair opposite halves so a rematch can only occur in the final.
-                    wins = [m['winner'] for m in state['matches']]
-                    losses = [next(t for t in m['teams'] if t != m['winner']) for m in state['matches']]
+                    wins = [completed[i]['winner'] for i in range(4)]
+                    losses = [next(t for t in completed[i]['teams'] if t != wins[i]) for i in range(4)]
                     state['pairs'].extend([[wins[i], losses[(i+2)%4]] for i in range(4)])
                 if n == offset + 4:
-                    w = [m['winner'] for m in state['matches'][offset:]]
+                    w = [completed[i]['winner'] for i in range(offset, offset+4)]
                     state['pairs'].extend([w[:2], w[2:4]])
                 if n == offset + 6:
-                    state['pairs'].append([m['winner'] for m in state['matches'][offset+4:offset+6]])
-                state.update(match=n, phase='between', scores=[0, 0], used=[], active=0, history=[],
-                             board=state['bank'][n * state['round_size']:(n+1)*state['round_size']])
+                    state['pairs'].append([completed[i]['winner'] for i in range(offset+4, offset+6)])
+                next_fixture = next(i for i in range(len(state['pairs'])) if i not in completed)
+                load_fixture(state, next_fixture, 'between')
     elif action == 'start_match':
         require(phase == 'between', 'No next match.')
         state['phase'] = 'board'
@@ -333,6 +364,7 @@ def projection(state, kind, role, now, access=None):
             result['history'] = state['history']
             result['pairings'] = [[{k: t[k] for k in ('id', 'name', 'colour')} for t in pair]
                                   for pair in state['pairs']]
+            result['available_fixtures'] = available_fixtures(state)
         if state['question']:
             question = state['question']
             result['question'] = dict(prompt=question['prompt'], options=question['options'])

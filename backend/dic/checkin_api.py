@@ -27,7 +27,7 @@ class CampCheckInView(OperationsBaseView):
         rows, totals = checkin_directory(edition, search, **({'view': view} if view != 'active' else {'eligible_only': True})) if edition else ([], None)
         if printing:
             html = render_to_string('dic/checkin_list.html', dict(edition=edition,
-                rows=rows, totals=totals, search=search, scope_label='Active registrations' if view == 'active' else 'Historical registrations: all lifecycle states', generated_at=timezone.now()))
+                rows=rows, totals=totals, search=search, scope_label='Active registrations: eligible or already checked in' if view == 'active' else 'Historical registrations: all lifecycle states', generated_at=timezone.now()))
             response = HttpResponse(html, content_type='text/html; charset=utf-8')
             response['Cache-Control'] = 'private, no-store'
             return response
@@ -39,7 +39,7 @@ class CampCheckInView(OperationsBaseView):
             raise ValidationError('Choose a valid page.') from exc
         return Response(dict(edition=dict(id=edition.pk, name=edition.name) if edition else None,
             editions=list(CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year')),
-            view=view, scope_label='Active registrations' if view == 'active' else 'Historical registrations: all lifecycle states',
+            view=view, scope_label='Active registrations: eligible or already checked in' if view == 'active' else 'Historical registrations: all lifecycle states',
             totals=totals, count=len(rows), page=page, page_size=25,
             results=rows[(page-1)*25:page*25]))
 

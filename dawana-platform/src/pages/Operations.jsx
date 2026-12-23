@@ -5,6 +5,7 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSea
 import {
   forgetPages,
   recallPage,
+  pageCacheGeneration,
   rememberPage,
   downloadOperationsReport,
   changeOperationsPassword,
@@ -92,7 +93,7 @@ function ErrorState({ error, onRetry }) {
   return <div className="ops-error" role="alert"><Icon name="alert" /><div><strong>We couldn’t load this information.</strong><p>{error?.message || 'Please try again.'}</p></div>{onRetry && <button className="ops-button ops-button-secondary" onClick={onRetry}>Try again</button>}</div>
 }
 
-function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {}) {
+function useData(path, { refreshOnFocus = true, pollMs = 0, probe = false } = {}) {
   const [state, setState] = useState({ path: null, data: null, error: null })
   const [refresh, setRefresh] = useState(0)
   const cached = state.path === path ? null : recallPage(path)
@@ -103,6 +104,7 @@ function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {
       if ((!force && (document.hidden || Date.now() - lastStarted < 2000)) || pending) return
       pending = true
       lastStarted = Date.now()
+      const generation = pageCacheGeneration()
       const options = {signal: controller.signal, cache: 'no-store'}
       try {
         if (probe && !force && Date.now() - lastFull < 60000) {
@@ -118,9 +120,9 @@ function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {
         const data = await getOperationsData(path, options)
         registrationVersion = data.registration_version
         lastFull = Date.now()
-        if (!controller.signal.aborted) { rememberPage(path, data); setState({path, data, error: null}) }
+        if (!controller.signal.aborted) { if (!document.hidden) rememberPage(path, data, generation); setState({path, data, error: null}) }
       } catch (error) {
-        if (!controller.signal.aborted) setState(previous => ({path, data: previous.path === path ? previous.data : null, error}))
+        if (!controller.signal.aborted) setState(previous => ({path, data: previous.path === path && ![401,403].includes(error.status) ? previous.data : null, error}))
       } finally {
         pending = false
       }
@@ -175,8 +177,16 @@ function Operations() {
       forgetPages()
       setError('Your session expired. Please sign in again.')
     }
+    const hideCache = () => { if (document.hidden) forgetPages() }
     window.addEventListener('operations-session-expired', expire)
-    return () => window.removeEventListener('operations-session-expired', expire)
+    window.addEventListener('blur', forgetPages)
+    document.addEventListener('visibilitychange', hideCache)
+    return () => {
+      window.removeEventListener('operations-session-expired', expire)
+      window.removeEventListener('blur', forgetPages)
+      document.removeEventListener('visibilitychange', hideCache)
+      forgetPages()
+    }
   }, [])
 
   useEffect(() => {
@@ -254,12 +264,14 @@ function Operations() {
 function LoginPage({ onSubmit, error }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const submit = async (event) => {
     event.preventDefault()
     setSubmitting(true)
     setFormError('')
+    setPasswordVisible(false)
     await onSubmit(username, password)
       .catch((submitError) => setFormError(submitError.message))
       .finally(() => setSubmitting(false))
@@ -273,7 +285,7 @@ function LoginPage({ onSubmit, error }) {
         <div className="ops-login-heading"><span className="ops-eyebrow">Private workspace</span><h1>DIC Operations</h1><p>Sign in with your Dawana staff account to continue.</p></div>
         <form className="ops-login-form" onSubmit={submit}>
           <label>Username<input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-          <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <div className="ops-login-password"><label htmlFor="ops-login-password">Password</label><div className="ops-login-password-input"><input id="ops-login-password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-pressed={passwordVisible} aria-controls="ops-login-password" onClick={() => setPasswordVisible(value => !value)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{passwordVisible && <path d="M3 3l18 18"/>}</svg></button></div></div>
           {(error || formError) && <p className="ops-form-error" role="alert">{formError || error}</p>}
           <button className="ops-button ops-button-primary" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in securely'}<Icon name="arrow" /></button>
         </form>
