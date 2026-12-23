@@ -97,16 +97,54 @@ function ErrorState({ error, onRetry }) {
   return <div className="ops-error" role="alert"><Icon name="alert" /><div><strong>We couldn’t load this information.</strong><p>{error?.message || 'Please try again.'}</p></div>{onRetry && <button className="ops-button ops-button-secondary" onClick={onRetry}>Try again</button>}</div>
 }
 
-function useData(path) {
+function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {}) {
   const [state, setState] = useState({ path: null, data: null, error: null })
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
-    let live = true
-    getOperationsData(path)
-      .then((data) => { if (live) setState({ path, data, error: null }) })
-      .catch((error) => { if (live) setState({ path, data: null, error }) })
-    return () => { live = false }
-  }, [path, refresh])
+    const controller = new AbortController()
+    let pending = false, lastStarted = 0, lastFull = 0, registrationVersion = null
+    async function load(force = false) {
+      if ((!force && (document.hidden || Date.now() - lastStarted < 2000)) || pending) return
+      pending = true
+      lastStarted = Date.now()
+      const options = {signal: controller.signal, cache: 'no-store'}
+      try {
+        if (probe && !force && Date.now() - lastFull < 60000) {
+          // During a rolling deployment an older backend may not understand probes.
+          if (!registrationVersion) return
+          const summaryPath = path + (path.includes('?') ? '&' : '?') + 'summary=1'
+          const latest = await getOperationsData(summaryPath, options)
+          if (latest.registration_version === registrationVersion) {
+            if (!controller.signal.aborted) setState(previous => previous.error ? {...previous, error: null} : previous)
+            return
+          }
+        }
+        const data = await getOperationsData(path, options)
+        registrationVersion = data.registration_version
+        lastFull = Date.now()
+        if (!controller.signal.aborted) setState({path, data, error: null})
+      } catch (error) {
+        if (!controller.signal.aborted) setState(previous => ({path, data: previous.path === path ? previous.data : null, error}))
+      } finally {
+        pending = false
+      }
+    }
+    const resume = () => load()
+    load(true)
+    const timer = pollMs ? window.setInterval(resume, pollMs) : null
+    if (refreshOnFocus) {
+      window.addEventListener('focus', resume)
+      document.addEventListener('visibilitychange', resume)
+    }
+    return () => {
+      controller.abort()
+      if (timer !== null) window.clearInterval(timer)
+      if (refreshOnFocus) {
+        window.removeEventListener('focus', resume)
+        document.removeEventListener('visibilitychange', resume)
+      }
+    }
+  }, [path, refresh, refreshOnFocus, pollMs, probe])
   return {
     ...state,
     loading: state.path !== path,
@@ -325,9 +363,9 @@ function MetricCard({ title, value, note, icon, to, tone = '' }) {
 function DashboardPage() {
   const [activity, setActivity] = useState('')
   const [period, setPeriod] = useState('14')
-  const { data, loading, error, retry } = useData(`/dashboard/?days=${period}`)
+  const { data, loading, error, retry } = useData(`/dashboard/?days=${period}`, { refreshOnFocus: true, pollMs: 8000, probe: true })
   if (loading) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" description="A live view of registrations, payments and camp readiness." /><LoadingState rows={7} /></>
-  if (error) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" /><ErrorState error={error} onRetry={retry} /></>
+  if (error && !data) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" /><ErrorState error={error} onRetry={retry} /></>
   const metrics = data.metrics
   const edition = data.edition
   const paidRate = metrics.orders ? Math.round((metrics.verified_paid_orders / metrics.orders) * 100) : 0
@@ -335,6 +373,8 @@ function DashboardPage() {
     <>
       <PageHeading eyebrow={edition?.name || 'DIC Operations'} title="Operations overview" description="A clear picture of registrations, payment verification and camp readiness." action={<span className={`ops-registration-state state-${edition?.registration_status || 'draft'}`}><i /> Registration {statusLabel(edition?.registration_status || 'not configured')}</span>} />
       {edition && <div className="ops-edition-banner"><span className="ops-banner-mark"><Icon name="home" /></span><div><strong>{edition.name}</strong><span>{formatDate(edition.camp_start_date)} – {formatDate(edition.camp_end_date)} <b>·</b> {edition.venue}</span></div><span className="ops-edition-status">Registration {statusLabel(edition.registration_status)}</span></div>}
+      <button className="ops-button ops-button-secondary" type="button" onClick={retry}>Refresh figures</button>
+      {error && <p role="alert">Could not refresh. Showing the last available figures.</p>}
       {activity && <p role="status">{activity}</p>}
       <section className="ops-metric-grid" aria-label="Registration metrics">
         <MetricCard title="Confirmed campers" value={metrics.confirmed_participants} note="Verified payment or authorized complimentary tutor" icon="users" tone="green" to="/dic/operations/participants" />

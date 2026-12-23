@@ -677,6 +677,25 @@ class OperationsFiltersView(OperationsBaseView):
         )
 
 
+def _registration_dashboard_version(edition, orders):
+    """Opaque fingerprint for the registration totals, not a second eligibility definition."""
+    from django.db.models import CharField, Max
+    from django.db.models.functions import Cast
+    from django.utils.crypto import salted_hmac
+
+    # No item names, references or amounts are selected. Group actual order
+    # state rather than relying on an updated_at field orders do not have.
+    profile = list(orders.values('status', 'payment_status', 'registration_basis')
+                   .annotate(count=Count('pk'), latest=Max(Cast('pk', CharField()))).order_by(
+                       'status', 'payment_status', 'registration_basis'))
+    items = RegistrationOrderItem.objects.filter(order_id__in=orders.values('pk')).aggregate(
+        count=Count('pk'), latest=Max(Cast('pk', CharField())), participants=Count('participant_id', distinct=True))
+    payments = PaymentAttempt.objects.filter(order_id__in=orders.values('pk')).aggregate(
+        count=Count('pk'), latest=Max(Cast('pk', CharField())), updated=Max('updated_at'))
+    return salted_hmac('dic-registration-overview-v1', str((getattr(edition, 'pk', None),
+        getattr(edition, 'registration_status', None), profile, items, payments)), algorithm='sha256').hexdigest()
+
+
 class OperationsDashboardView(OperationsBaseView):
     def get(self, request):
         try:
@@ -688,6 +707,10 @@ class OperationsDashboardView(OperationsBaseView):
         edition = _edition_from_request(request)
         orders = _base_orders(edition)
         orders = active_orders(orders)
+        registration_version = _registration_dashboard_version(edition, orders)
+        if request.query_params.get('summary') == '1':
+            return Response({'registration_version': registration_version})
+
         items = RegistrationOrderItem.objects.filter(order__in=orders)
         verified_orders = _verified_order_queryset(orders)
         unpaid_orders = orders.filter(
@@ -808,6 +831,7 @@ class OperationsDashboardView(OperationsBaseView):
                 )
         return Response(
             {
+                "registration_version": registration_version,
                 "edition": {
                     "id": edition.pk,
                     "name": edition.name,

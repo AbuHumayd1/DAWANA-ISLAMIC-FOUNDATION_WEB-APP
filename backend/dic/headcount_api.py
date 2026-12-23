@@ -43,7 +43,14 @@ class HeadcountView(OperationsBaseView):
         edition = self.scope(request)
         rows = AdditionalCampAttendee.objects.filter(edition=edition,voided_at__isnull=True).order_by('name','pk')
         checked = registered_arrivals(edition)
-        return Response(dict(edition=dict(id=edition.pk,name=edition.name),registered=checked,additional=rows.count(),total=checked+rows.count(),attendees=list(rows.values('id','name','recorded_at'))))
+        summary = request.query_params.get('summary') == '1'
+        attendees = None if summary else list(rows.values('id', 'name', 'recorded_at'))
+        additional = rows.count() if summary else len(attendees)
+        counts = dict(edition=dict(id=edition.pk, name=edition.name), registered=checked,
+                      additional=additional, total=checked + additional)
+        if attendees is not None:
+            counts['attendees'] = attendees
+        return Response(counts)
 
     @transaction.atomic
     def post(self,request):
