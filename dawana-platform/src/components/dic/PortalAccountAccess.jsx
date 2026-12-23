@@ -14,6 +14,7 @@ export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, 
   if (recoveryOpen) return <section className="cp-account-login cp-recovery-screen" aria-label="Recover sign-in details">
     <button type="button" className="cp-text-button" onClick={() => setRecoveryOpen(false)}>Back to sign in</button>
     <h2>Recover your account</h2>
+    <p>Forgot your username or password? Visit a camp official and have your participant ID or registration reference ready. They can help you sign in without registering again.</p>
     <PortalCredentialRecovery busy={busy || !enabled} onSubmit={onTransition} />
     {recoveryAvailable ? <div className="portal-id-actions"><button type="button" disabled={busy} onClick={() => onRecover('reset')}>Forgot Password</button><button type="button" disabled={busy} onClick={() => onRecover('setup')}>First-Time Account Setup</button></div> : onCheckRecovery ? <button type="button" className="cp-text-button" disabled={busy} onClick={onCheckRecovery}>Recover using booking contact</button> : <p role="status">{recoveryLoading ? 'Checking secure recovery options…' : 'Contact DIC support for account recovery.'}</p>}
   </section>
@@ -22,7 +23,7 @@ export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, 
       <label className="cp-remember-device"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Keep me signed in</label>
       <button className="button" type="submit">{busy ? 'Signing in…' : 'Sign In'}</button></fieldset>
   </form>{!enabled && <p role="status">Password sign-in is currently unavailable. Please try again or use booking verification.</p>}
-    <button type="button" className="cp-text-button cp-recovery-link" onClick={() => setRecoveryOpen(true)}>Forgot your sign-in details?</button>
+    <div className="portal-id-actions" aria-label="Forgot your sign-in details?"><button type="button" onClick={() => setRecoveryOpen(true)}>Forgot username?</button><button type="button" onClick={() => setRecoveryOpen(true)}>Forgot password?</button></div>
   </div>
 }
 

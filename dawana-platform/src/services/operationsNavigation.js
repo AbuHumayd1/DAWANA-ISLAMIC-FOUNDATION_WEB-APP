@@ -9,6 +9,7 @@ export const navigation = [
   { label: 'Finance', to: '/dic/operations/finance', icon: 'card', permission: 'finance', campsite: true },
   { label: 'Participant IDs & Cards', to: '/dic/operations/participant-ids', icon: 'card', anyPermission: ['ids','manage_ids'] },
   { label: 'Registrations', to: '/dic/operations/registrations', icon: 'clipboard' },
+  { label: 'Camper Account Recovery', to: '/dic/operations/camper-account-recovery', icon: 'users', campsite: true, permission: 'camper_account_recovery' },
   { label: 'Participants', to: '/dic/operations/participants', icon: 'users' },
   { label: 'Payments', to: '/dic/operations/payments', icon: 'card', permission: 'finance' },
   { label: 'House allocation', to: '/dic/operations/houses', icon: 'home' },
@@ -31,7 +32,7 @@ export function visibleOperationsNavigation(user) {
 
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
-  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'participant-ids', 'houses'] },
+  { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'camper-account-recovery', 'participant-ids', 'houses'] },
   { label: 'Camp Activities', paths: ['competitions', 'classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },
