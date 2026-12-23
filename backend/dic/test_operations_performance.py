@@ -143,6 +143,8 @@ class OperationsPopulationPerformanceTests(TestCase):
                     if label=='overview':
                         self.assertEqual(payload['metrics']['participants'],n)
                         self.assertEqual(payload['metrics']['confirmed_participants'],n//2)
+                        self.assertEqual(payload['metrics']['verified_paid_orders'],n//2)
+                        self.assertEqual(payload['metrics']['verified_paid_participants'],n//2)
                     elif label in ('registrations','participants','payments'):
                         self.assertEqual(payload['count'],n)
                     elif label in ('headcount','headcount-summary'):
@@ -151,6 +153,7 @@ class OperationsPopulationPerformanceTests(TestCase):
                         self.assertEqual(payload['count'],n//2)
                     elif label=='houses':
                         self.assertEqual(sum(h['allocated_count'] for h in payload['houses']),n//2)
+                        self.assertEqual(payload['eligible_unallocated'],0)
                     elif label=='finance':
                         self.assertEqual(payload['summary']['registration_revenue_kobo'], n//2*12500)
                     elif label=='ids':

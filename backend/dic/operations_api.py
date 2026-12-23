@@ -771,7 +771,10 @@ class OperationsDashboardView(OperationsBaseView):
         # Materialize active person IDs once. Use precisely this membership
         # for the registered total and the house/unallocated read aggregates.
         registered_people = set(items.order_by().values_list('participant_id', flat=True))
-        verified_orders = _verified_order_queryset(orders)
+        # Preserve the existing confirmed/paid/successful-attempt predicate,
+        # but resolve it once so the participant count does not join the
+        # registration table twice inside a nested membership query.
+        verified_order_ids = list(_verified_order_queryset(orders).order_by().values_list('pk', flat=True))
         unpaid_orders = orders.filter(
             payment_status__in=(
                 RegistrationOrder.PaymentStatus.PENDING,
@@ -914,9 +917,9 @@ class OperationsDashboardView(OperationsBaseView):
                     "orders": orders.count(),
                     "participants": registered_participants,
                     "confirmed_participants": confirmed_participants,
-                    "verified_paid_orders": verified_orders.count(),
-                    "verified_paid_participants": items.filter(
-                        order__in=verified_orders.values("pk")
+                    "verified_paid_orders": len(verified_order_ids),
+                    "verified_paid_participants": RegistrationOrderItem.objects.filter(
+                        order_id__in=verified_order_ids
                     ).values("participant_id").distinct().count(),
                     "pending_unpaid_orders": len(pricing_orders),
                     "complimentary_tutor_orders": orders.filter(registration_basis='tutor').count(),
@@ -1230,8 +1233,13 @@ class OperationsHouseView(OperationsBaseView):
         edition = _edition_from_request(request)
         if edition is None:
             return Response({"edition": None, "houses": [], "allocations": [], "eligible_unallocated": 0})
-        active_people = RegistrationOrderItem.objects.filter(
-            order__in=active_orders().filter(edition=edition)).values("participant_id")
+        # Compute the operational membership once, not inside housing's
+        # settlement and allocation joins. The authoritative paid eligibility
+        # checks remain unchanged.
+        from .registration_scope import active_order_ids
+        active_people = list(RegistrationOrderItem.objects.filter(
+            order_id__in=active_order_ids(edition)).order_by().values_list(
+                "participant_id", flat=True).distinct())
         houses = House.objects.filter(edition=edition).annotate(
             allocated_count=Count(
                 "allocations",

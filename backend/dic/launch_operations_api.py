@@ -220,7 +220,11 @@ class OperationsAssignmentsView(LaunchOperationsBase):
         edition = edition_for(request)
         from .registration_scope import active_order_ids
         registered = RegistrationOrderItem.objects.filter(order_id__in=active_order_ids(edition)).exclude(order__registration_basis='tutor')
-        rows = Participant.objects.filter(pk__in=registered.values('participant_id')).order_by('full_name', 'pk')
+        # Resolve distinct membership before pagination. A nested semi-join
+        # underestimated as one row can rescan the registration join for every
+        # participant when PostgreSQL's statistics lag a burst of registrations.
+        registered_people = list(registered.order_by().values_list('participant_id', flat=True).distinct())
+        rows = Participant.objects.filter(pk__in=registered_people).order_by('full_name', 'pk')
         assignments = AcademicAssignment.objects.filter(edition=edition).select_related('academic_class')
         if request.query_params.get('q'):
             rows = rows.filter(full_name__icontains=request.query_params['q'].strip()[:200])
