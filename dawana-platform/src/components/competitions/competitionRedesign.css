@@ -47,10 +47,67 @@
 .cc-arena .cc-option.cc-incorrect{background:#69302d;border-color:var(--dic-error);color:var(--dic-ivory)}
 .cc-arena.cc-quran .cc-stage-main{padding-block:clamp(1rem,4cqw,4rem)}
 .cc-arena.cc-quran .cc-hero h1{font-weight:500}
-.cc-arena .cc-podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.8rem;width:min(100%,900px);margin-inline:auto;text-align:center}
-.cc-podium-entry{padding:1rem;background:var(--dic-emerald);border-top:2px solid var(--dic-gold);border-radius:8px;overflow-wrap:anywhere;animation:cc-announce .45s ease-out both}
-.cc-podium-entry h2{margin:.3rem 0}
-.cc-podium-place,.cc-projector-status{color:#ead29c}
+.cc-arena.cc-live .cc-podium {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
+  align-items:end;gap:clamp(.65rem,1.6cqw,1.5rem);
+  width:min(100%,1120px);margin-inline:auto;text-align:center;
+}
+.cc-arena.cc-live .cc-podium-entry {
+  display:grid;align-content:center;justify-items:center;gap:.65rem;
+  min-width:0;min-height:clamp(9rem,23cqw,17rem);padding:clamp(.85rem,2cqw,2rem);
+  background:#103e30;color:#f7f8f5;border:1px solid #b79b58;border-top-width:3px;
+  border-radius:12px;overflow-wrap:anywhere;animation:cc-announce .45s ease-out both;
+}
+.cc-arena.cc-live .cc-podium-entry h2 {
+  margin:0;max-width:100%;color:#f7f8f5;
+  font:650 clamp(1.12rem,3.4cqw,3rem)/1.14 var(--dic-head);
+  overflow-wrap:anywhere;text-wrap:balance;
+}
+.cc-arena.cc-live .cc-podium-place {
+  color:#ead29c;font-size:clamp(.75rem,1.3cqw,1.1rem);font-weight:700;letter-spacing:.09em;
+  text-transform:uppercase;
+}
+.cc-arena.cc-live .cc-podium-entry strong {
+  color:#ead29c;font:650 clamp(1rem,2.3cqw,1.75rem)/1.15 var(--dic-numbers);
+}
+.cc-arena.cc-live .cc-podium-entry[data-place="1"] {
+  min-height:clamp(12rem,29cqw,22rem);background:#174b3a;border:2px solid #e9cc89;border-top-width:5px;
+  box-shadow:0 16px 45px #0004;
+}
+.cc-arena.cc-live .cc-podium-entry[data-place="1"] h2 {
+  font-size:clamp(1.7rem,4.7cqw,4rem);font-weight:750;
+}
+.cc-arena.cc-live .cc-podium-entry[data-place="1"] strong {
+  font-size:clamp(1.3rem,3.1cqw,2.25rem);
+}
+/* Reveal order stays server-controlled; no placeholders or hidden future winners.
+   When all three are published, the champion occupies the raised centre position. */
+.cc-arena.cc-live .cc-podium:has([data-place="1"]):has([data-place="2"]):has([data-place="3"]) {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+.cc-arena.cc-live .cc-podium-entry[data-place="2"] {order:1}
+.cc-arena.cc-live .cc-podium-entry[data-place="1"] {order:2}
+.cc-arena.cc-live .cc-podium-entry[data-place="3"] {order:3}
+.cc-arena.cc-live .cc-live-leaderboard-heading,
+.cc-arena.cc-live .cc-result > strong {color:#f7f8f5;overflow-wrap:anywhere;min-width:0}
+.cc-arena.cc-live .cc-live-leaderboard-heading {
+  width:min(100%,800px);margin:.4rem auto 0;font-size:clamp(1.15rem,2.4cqw,2rem);
+}
+.cc-arena.cc-live .cc-result {grid-template-columns:auto minmax(0,1fr) auto}
+.cc-arena.cc-live .cc-option strong {color:inherit}
+.cc-projector-status{color:#ead29c}
+@container (max-width:640px) {
+  .cc-arena.cc-live .cc-podium,
+  .cc-arena.cc-live .cc-podium:has([data-place="1"]):has([data-place="2"]):has([data-place="3"]) {
+    grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;
+  }
+  .cc-arena.cc-live .cc-podium-entry {min-height:8rem;padding:.85rem .55rem;gap:.45rem}
+  .cc-arena.cc-live .cc-podium-entry[data-place="1"] {
+    grid-column:1/-1;order:0;min-height:11rem;
+  }
+  .cc-arena.cc-live .cc-podium-entry:only-child {grid-column:1/-1}
+}
+
 .cc-centre .cc-projector-status{color:inherit}
 .cc-open-play-label{color:#ead29c;letter-spacing:.09em;font-size:.75rem;font-weight:700}
 .cc-arena .cc-lobby-names{display:flex;flex-wrap:wrap;gap:.5rem;max-height:8rem;overflow:auto}
@@ -428,3 +485,4 @@
 .cc-judge-assessments dl>div {display:flex;justify-content:space-between;gap:.3rem;}
 .cc-judge-assessments dd {margin:0;font-weight:600;}
 @media(max-width:340px){.cc-judge-slot{grid-template-columns:minmax(0,1fr)}}
+

@@ -137,15 +137,16 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       {game.kind==='live' && game.podium && <div className="cc-hero">
         <h1>{game.podium.length ? 'The podium' : 'Time is up'}</h1>
         {!game.podium.length && <p>{game.podium_size ? 'The results are ready. Await the announcement.' : 'This session has ended.'}</p>}
-        <div className="cc-podium">{game.podium.map(row=><article className="cc-podium-entry" key={row.place}>
+        <div className="cc-podium" aria-label="Revealed podium places" aria-live="polite">{game.podium.map(row=><article className="cc-podium-entry" data-place={row.place} key={row.place}>
           <span className="cc-podium-place">{['Champion','Second place','Third place'][row.place-1]}</span>
           <h2>{row.label}</h2><strong>{row.score} pts</strong>
         </article>)}</div>
       </div>}
-      {game.kind==='live' && game.leaderboard && <><h2>{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
+      {game.kind==='live' && game.leaderboard && <><h2 className="cc-live-leaderboard-heading">{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
       {game.kind==='quran' && !game.ended_early && (game.guided&&game.count>0&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)&&!game.question_number?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p><div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage&&!game.closed&&!game.paused?<Passage game={game} publicView/>:game.phase==='finished' ? <div><h1>Category results</h1>{[...new Set(game.results?.map(row=>row.category))].map(category=><section key={category}><h2>{category}</h2><Results rows={game.results.filter(row=>row.category===category)}/></section>)}</div> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.question_number ? 'Question '+game.question_number+' / '+(game.question_total??game.count) : game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
       {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}
     </main>
     <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? game.me?.label+(game.me?.score!=null?' · '+game.me.score+' pts':'') : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
   </section>
 }
+
