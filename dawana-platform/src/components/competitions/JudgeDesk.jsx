@@ -86,12 +86,12 @@ export default function JudgeDesk() {
   },[id,path,retry,invite])
 
   async function run(work) {
-    if (inFlight.current) return
+    if (inFlight.current) return false
     inFlight.current = true
     setBusy(true)
     setError('')
-    try { await work() }
-    catch (err) { setError(err.message) }
+    try { await work(); return true }
+    catch (err) { setError(err.message); return false }
     finally { inFlight.current=false;setBusy(false) }
   }
 
@@ -106,19 +106,34 @@ export default function JudgeDesk() {
     })
   }
 
-  function action(action, details) {
+  async function action(action, details) {
+    if(action==='track_position'&&details.mode==='auto_move'){
+      // Automatic highlighting must not set the marking desk's busy lock.
+      // The server serializes the independent tracking and marking writes.
+      try{
+        const next=await judgeRequest(path,{action,version:game.version,...details},null,invite)
+        if(inviteRef.current!==invite||next.tracking_only!==true)return false
+        if(next.version>=acceptedVersion.current){
+          acceptedVersion.current=next.version
+          setGame(previous=>previous&&previous.id===next.id&&previous.current_id===next.entry&&
+            previous.slot===next.slot&&previous.version<=next.version?
+            {...previous,version:next.version,tracking:next.tracking}:previous)
+        }
+        return true
+      }catch{return false}
+    }
     return run(async ()=>{
       if(['mark_question','official_intervention'].includes(action)) setPending({...details,_type:action})
       let next
       try {
         next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
       } catch (failure) {
-        if (inviteRef.current!==invite) return
+        if (inviteRef.current!==invite) throw failure
         if (failure.status && failure.status < 500) setPending(null)
         if (invite && [401,403,404,410].includes(failure.status)) setRetry(value=>value+1)
         throw failure
       }
-      if (inviteRef.current!==invite) return
+      if (inviteRef.current!==invite) throw new Error('Judging invitation changed.')
       if(['mark_question','official_intervention'].includes(action)) setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
@@ -146,7 +161,7 @@ export default function JudgeDesk() {
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
           !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
-            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action}/>
+            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action} connected={connected}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
         <button className="cc-button" disabled={busy} onClick={()=>run(async ()=>{
