@@ -26,6 +26,7 @@ from dic.models import AcademicAssignment, AcademicClass, CampEdition, CampEnrol
 from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition_from_request
 from .camper_points import freeze_kahoot_points
 from . import engine, recitation
+from .kahoot_bank import APTITUDE_REFERENCE, aptitude_question_filter
 from .models import Access, Audit, Event, Question
 from .rehearsal import make_open_play_state
 
@@ -164,7 +165,8 @@ def snapshot(question):
 
 
 def questions(e, bank):
-    return [snapshot(q) for q in Question.objects.filter(edition=e, bank=bank, approved_by__isnull=False)]
+    approved = Question.objects.filter(edition=e, bank=bank, approved_by__isnull=False)
+    return [snapshot(question) for question in approved.exclude(aptitude_question_filter())]
 
 
 def reserved_kahoot_questions(edition):
@@ -177,7 +179,7 @@ def reserved_kahoot_questions(edition):
 def kahoot_availability(edition, ranked=False):
     available = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
         Q(bank='live') | Q(bank__startswith='live:')
-    )
+    ).exclude(aptitude_question_filter())
     if ranked:
         available = available.exclude(pk__in=reserved_kahoot_questions(edition))
     return dict(available.values('bank').annotate(total=Count('pk')).values_list('bank', 'total'))
@@ -517,7 +519,8 @@ class BankView(CompetitionOfficial):
                 requirements[name] = dict(allocated=False, **quest_counts(primary, ties),
                     matches=engine.match_count(event.state['config']) if event else 7,
                     required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 7*AUTOMATIC_QUEST_QUESTIONS)
-        return Response(dict(classes=classes, readiness=requirements, rows=list(Question.objects.filter(edition=e).order_by('-pk').values(
+        bank_questions = Question.objects.filter(edition=e).exclude(aptitude_question_filter())
+        return Response(dict(classes=classes, readiness=requirements, rows=list(bank_questions.order_by('-pk').values(
             'id', 'bank', 'prompt', 'options', 'correct', 'reference', 'subject', 'difficulty', 'approved_by_id')[:2000])))
 
     @transaction.atomic
@@ -532,7 +535,8 @@ class BankView(CompetitionOfficial):
                   and len(set(ids)) == len(ids), 'Select 1–200 distinct questions.')
             if data['action'] == 'approve_bulk':
                 valid(data.get('confirmed') is True, 'Confirm that all answers and references have been reviewed.')
-            selected = list(Question.objects.select_for_update().filter(edition=e, pk__in=ids))
+            selected = list(Question.objects.select_for_update().filter(edition=e, pk__in=ids)
+                            .exclude(aptitude_question_filter()))
             valid(len(selected) == len(ids), 'One or more questions cannot be approved.')
             for q in selected:
                 if q.approved_by_id is None:
@@ -562,6 +566,8 @@ class BankView(CompetitionOfficial):
                               subject=string(row.get('subject', ''), 120, False),
                               difficulty=string(row.get('difficulty', ''), 20, False))
                 ref = values['reference'].lower()
+                if bank == 'live' or bank.startswith('live:'):
+                    valid(ref != APTITUDE_REFERENCE.lower(), 'The general aptitude pack has been retired from DIC Kahoot.')
                 valid(not ref.startswith('[camp]') or ref.startswith('[camp] '),
                       'Include a textbook reference after [camp].')
                 duplicate = Question.objects.filter(edition=e, bank=bank, prompt__iexact=values['prompt'])
@@ -569,7 +575,8 @@ class BankView(CompetitionOfficial):
                     duplicate = duplicate.exclude(pk=row['id'])
                 valid(not duplicate.exists(), 'This question already exists in the bank.')
                 if row.get('id'):
-                    q = get_object_or_404(Question.objects.select_for_update(), edition=e, pk=row['id'], approved_by__isnull=True)
+                    editable = Question.objects.select_for_update().exclude(aptitude_question_filter())
+                    q = get_object_or_404(editable, edition=e, pk=row['id'], approved_by__isnull=True)
                     for key, value in values.items():
                         setattr(q, key, value)
                     q.save()
