@@ -458,10 +458,28 @@ class RegistrationApiTests(APITestCase):
         from .models import PortalAccount, PortalAccountBooking, CampEnrollment
         get_user_model().objects.create_user(username='synthetic-registrant', password='Unrelated-Cedar!84')
         response = self.create_order()
-        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn('username', response.data)
         for model in (RegistrationOrder, RegistrationOrderItem, PrimaryRegistrant,
                       Participant, PortalAccount, PortalAccountBooking, CampEnrollment):
             self.assertFalse(model.objects.exists(), model.__name__)
+
+    def test_apostrophe_signup_and_duplicate_variants_are_atomic(self):
+        from .models import PortalAccount, PortalAccountBooking
+        from .portal_accounts import password_account
+        credentials = {'username': "DarunSal'eemwal Qur'anilTest", 'mode': 'create',
+            'password': 'x', 'password_confirmation': 'x'}
+        response = self.create_order(self.order_payload(portal_account=credentials))
+        self.assertEqual(response.status_code, 201, response.data)
+        account = PortalAccount.objects.get()
+        self.assertEqual(account.username_key, "darunsal'eemwal qur'aniltest")
+        self.assertEqual(password_account("DarunSal’eemwal Qur’anilTest", 'x').pk, account.pk)
+        before = RegistrationOrder.objects.count()
+        duplicate = self.create_order(self.order_payload(portal_account={**credentials, 'username': "DARUNSAL’EEMWAL QUR’ANILTEST"}))
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        self.assertIn('username', duplicate.data)
+        self.assertEqual(RegistrationOrder.objects.count(), before)
+        self.assertEqual(PortalAccountBooking.objects.count(), 1)
 
     def test_registration_prepares_enrollment_once_without_issuing_credentials(self):
         from .models import CampEnrollment, DigitalIDIssue
@@ -1300,6 +1318,71 @@ class PaymentApiTests(APITestCase):
         )
         provider.initialize_transaction.assert_called_once()
         self.assertEqual(PaymentAttempt.objects.count(), 1)
+
+    def test_grouped_checkout_recovers_legacy_account_and_reuses_payment_attempt(self):
+        from .models import PortalAccount, PortalAccountBooking
+
+        account = PortalAccount.objects.get()
+        account.username_key = 'legacy  guardian'
+        account.login_email = 'guardian@example.test'
+        account.user.set_password('  Legacy! Guardian Pass  ')
+        account.user.save(update_fields=['password'])
+        account.save(update_fields=['username_key', 'login_email'])
+        original_token_digest = self.order.access_token_digest
+        self.category.fee_ngn = Decimal('15000.00')
+        self.category.save(update_fields=['fee_ngn'])
+        payload = {
+            **self.order_payload,
+            'participants': [
+                {
+                    **self.order_payload['participants'][0], 'full_name': name,
+                    'date_of_birth': date(2013, 1, 1).isoformat(),
+                    'academic_status': Participant.AcademicStatus.SECONDARY,
+                }
+                for name in ('Camper One', 'Camper Two')
+            ],
+            'portal_account': {
+                'mode': 'existing', 'username': '  Legacy  Guardian  ',
+                'password': '  Legacy! Guardian Pass  ',
+            },
+        }
+        headers = {'HTTP_IDEMPOTENCY_KEY': str(uuid.uuid4())}
+        created = self.client.post(reverse('dic:order-create'), payload, format='json', **headers)
+        self.assertEqual(created.status_code, 201, created.data)
+        repeated = self.client.post(reverse('dic:order-create'), payload, format='json', **headers)
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(repeated.data['order_id'], created.data['order_id'])
+        order = RegistrationOrder.objects.get(public_id=created.data['order_id'])
+        self.assertEqual(order.items.count(), 2)
+        self.assertEqual(order.total_amount_ngn, Decimal('30000.00'))
+        self.assertEqual(PortalAccount.objects.count(), 1)
+        self.assertEqual(PortalAccountBooking.objects.get(order=order).account, account)
+        self.assertEqual(RegistrationOrder.objects.count(), 2)
+
+        recovery = self.client.post(reverse('dic:portal-order-recovery'), {
+            'identifier': ' Guardian@Example.test ', 'password': '  Legacy! Guardian Pass  ',
+            'order_id': str(order.public_id),
+        }, format='json')
+        self.assertEqual(recovery.status_code, 200, recovery.data)
+        self.assertEqual(len(recovery.data['orders']), 1)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.access_token_digest, original_token_digest)
+        auth = {'HTTP_AUTHORIZATION': f"Bearer {recovery.data['orders'][0]['access_token']}"}
+        self.assertFalse(PaymentAttempt.objects.exists())
+        with patch('dic.payment_views.PaystackClient') as factory:
+            provider = factory.return_value
+            provider.initialize_transaction.side_effect = lambda **kwargs: {
+                'authorization_url': 'https://checkout.paystack.com/test-access-code',
+                'reference': kwargs['reference'],
+            }
+            first = self.client.post(self.initialize_url(order.public_id), {}, format='json', **auth)
+            retry = self.client.post(self.initialize_url(order.public_id), {}, format='json', **auth)
+            provider.initialize_transaction.assert_called_once()
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data['amount_kobo'], 3_000_000)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(retry.data['payment_reference'], first.data['payment_reference'])
+        self.assertEqual(PaymentAttempt.objects.filter(order=order).count(), 1)
 
     def test_failed_payment_attempt_can_be_retried_with_new_reference(self):
         failed = self.create_pending_attempt()

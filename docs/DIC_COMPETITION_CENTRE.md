@@ -1,76 +1,170 @@
-# DIC '26 Competition Centre — feature review
+# DIC ’26 games master manual
 
-This feature is isolated from paid registration, house allocation, existing general
-house scoring, Paystack and camper identities. Its database migration only adds
-competition tables. It is disabled by default via `DIC_COMPETITIONS_ENABLED`.
-Do not enable or migrate this in production before the owner's explicit approval.
+## Set up the hall
 
-## Programme configuration (WAT)
+1. In Operations, open **Competition Centre**. Use **Schedule** to check start
+   times in WAT and **Results** to reopen completed official competitions.
+2. Plug in the projector. On Windows, press **Win + P**, then select **Extend**.
+   In a session, choose **Create projector link**. Open that link in a separate
+   window and move it to the projector, or use **Copy projector link** to
+   send it to the operator on a different computer. Click the fullscreen
+   button in that window. Leave the private
+   controls on the laptop. Check **Projector connected** on the host screen.
+3. Try reading a projected question from the last row. Check Wi-Fi on two phones
+   and keep instrument-free audio muted during recitation.
 
-Use the latest programme timetable to schedule each event: provisional Quest
-competition slots are 24, 26, 27, 29 and 30 December (17:00–18:30); provisional
-Qur'an sessions are 24–30 December (21:00–22:00), with winners recognised on the
-31st. Confirm any changes with the Programmes Director; event creation allows a
-timezone-aware date within the edition rather than hardcoding a contested slot.
+## Play any time
 
-## Officer setup
+In Competition Centre, open **DIC Quest** or **Qur’an Competition** and choose
+**Play now**. Quest uses the loaded class bank and the real house draw. Qur’an Competition supplies a sample contestant. Both keep open-play results separate from official records. **Play now** resumes your existing
+game. **Start over** clears that game's scores and progress. Issue new house
+links after restarting Quest. An already connected projector stays connected.
 
-Use existing Operations identities. Grant only the required new permissions
-(`dic_competitions.host_event`, `judge_event`, `manage_bank`, `approve_bank`,
-`correct_event`) in addition to existing Operations access. No permissions are
-automatically granted to existing accounts. Host/judge/bank access is separated.
-The owner must verify role assignments before rehearsals.
+- **DIC Quest.** Pick a question, try an incorrect answer and a successful steal, then check the scores. Use the house links to try the contestant view.
+- **Qur’an Competition.** Choose the sample contestant’s ajzā’, call the contestant, follow the passage, record deductions and save marks. The host needs judging permission to play both roles.
+- **DIC Kahoot.** Open an unranked game and choose **Reset game** or **Play again** when you want a fresh lobby.
 
-## Preparation
+## DIC Kahoot
 
-- In Competition Centre > Question studio, create or paste TSV drafts from a
-  spreadsheet. Review and explicitly approve each question. Banks use exact
-  existing class names, `tie:<class name>`, or `live`. Each row contains:
-  bank, prompt, A, B, C, D, correct letter, source/reference, subject, difficulty.
-  Approved items are immutable and used as snapshots. No AI-authored or unverified
-  religious questions are silently published. The repository is public: do not commit
-  real event questions or answer keys to Git. Use the private question studio instead.
-- Create one eight-house tournament per class. Select one eligible, assigned
-  camper for every active participant house. A shuffled single-elimination
-  bracket (four quarterfinals, two semifinals, final) and numbered board persist.
-  For 4 questions per match approve at least 28 main questions plus 7 class
-  tie-breakers; prepare additional tie-breakers. Defaults (30s, 15s, +10, +5)
-  are editable proposals, not rules ratified by the committee.
-- Contestant laptop links are issued per match and rotate when reissued.
-  Projector links are read-only bearer capabilities; rotate if disclosed.
-  Use separate browsers/tabs on the internet. The games master confirms the
-  requested number and starts the question and countdown; select an answer on
-  the contestant laptop, wait for confirmation, and permit a steal if wrong
-  or expired. Correct answers only become public on the reveal.
-- Pause Quest before creating DIC Live. Show its independent PIN/QR lobby and
-  start. Audience answers must reach the server before the deadline; points
-  are server calculated and separate from house scoring. Finish Live, return
-  to the Quest tournament, and resume. Nicknames only; 300-player provisional
-  cap is not a load-test guarantee.
-- For Qur'an, specify categories, private recitation prompts and criteria
-  totalling 100. Set required judge count, select individual eligible campers,
-  call each contestant, and have judges independently submit criteria. No
-  results appear on the projector until the host publishes after all required
-  marks. The host can apply authorised audited pre-publication corrections.
-- Optional Quest audio accepts a local host-selected vocals-only recording.
-  No music, recording, or autoplay is supplied. Keep Qur'an silent.
+Select **Classic** or **Sprint** and choose the session type. Standalone uses
+the approved open bank. Classroom uses the selected class bank and camper
+portal. Intermission uses the open bank and links to a paused official event.
+Confirm there are enough approved, unused questions in the selected bank.
 
-## Acceptance checklist before event use
+Turn on **Counts toward camper leaderboard** for a ranked session. Once a full
+game is completed and its podium is revealed, the server adds up to 10 camper
+points based on the fraction of the session’s maximum score earned. This credits
+signed-in campers once per session. Guests, rehearsals, unranked sessions and
+early-ended games stay off the camper leaderboard. These credits affect
+individual standings and leave house totals unchanged.
 
-1. Run existing full frontend and PostgreSQL acceptance workflow (all editions'
-   data stays separate) and confirm migration drift check.
-2. Verify the frontend and API in the existing test suite with synthetic campers
-   and authorized roles; use the normal PR workflow, not a separate hosted service. Exercise host, both seats and projector on distinct
-   devices, disconnections, repeated answers, lost responses, timer expiration,
-   tie-breaks and full bracket, then rehearse the audience game at expected
-   attendance and network conditions. The default 300 cap is not a verified
-   concurrency or latency claim.
-3. Confirm judges do not see each other's marks, projector does not expose
-   answers/prompts, and corrections require a reason and special permission.
-4. Confirm the existing programme team approves actual questions, final judging
-   categories and points before enablement.
-5. After owner approval, follow the existing reviewed production migration and
-   deployment procedure; the additive competition migration remains subject to
-   the existing approval, backup, target identity and schema readiness checks.
-   Enable the competition flag and assign official permissions only after the
-   approved schema is deployed. No new infrastructure is needed.
+The live default is 15 questions. Use a normal unranked game for committee
+practice and the opening ceremony. Leave the camper points box off. **Reset
+game** or **Play again** clears the scores and players, draws from the approved bank and issues a new PIN. It prioritizes questions outside the previous round. The projector stays connected. Share the new PIN with
+players. Use a new ranked session when it should count toward camper points.
+
+Click **Open lobby**, launch the projector and let participants use the PIN
+and QR code. Classroom players join through **Camper Portal → My Day**.
+Check the names and count, then click **Start game**. One tap sends an answer.
+Classic keeps individual correctness and scores private until the host reveals
+the result after the countdown expires or all lobby players have answered.
+Show the leaderboard before advancing. Sprint runs on one schedule with no
+per-question reveal. The default is 120 seconds of play. Speed points use the
+same server formula as Classic.
+
+Leave the final suspense screen up until ready. Reveal the available places
+from lowest to highest. A competition intermission can be resumed after the
+Kahoot session finishes.
+
+## DIC Quest
+
+Open the DIC Quest page and choose Ta’lim, Tahdheeb Lower, Tahdheeb Upper or
+Da’wah. Leave Da’wah unopened if it does not take part. The four boys’ houses
+and four girls’ houses form four same-gender quarter-final pairs. The winners
+advance to two semi-finals and one final. House names come from the edition’s
+active participant houses. There is no registration or representative form.
+
+**Play separate match** opens one match using the loaded class bank and keeps
+its scores separate. **Open official match** returns to the existing class
+tournament, including a paused match. Start a new official tournament only
+when the class bank has enough approved questions. New matches use twenty
+questions. The 30-second direct question is worth 10 points and the
+15-second steal is worth five.
+
+Launch the projector. Have the active house call a number and select it on the
+host board, or share its optional contestant link. When a contestant picks on
+their device, use **Show question and start timer**. The house can answer on
+its own device or say the answer and have the host tap it. A selection pauses
+the clock and highlights the option in champagne without evaluating it. Ask
+the house whether the answer is final, then select **Confirm & Reveal Answer**.
+Use **Allow Answer Change** to reopen the selection with its remaining time.
+An incorrect direct answer transfers the opportunity to the opposing house;
+the correct option stays hidden until that attempt is resolved. Scores change
+only on confirmation (or an unanswered timeout), and the host advances with
+**Next Question**. At the end of the board, show the match result or
+open a tie-breaker. Use **Start next match** when both houses are ready.
+**End match** closes a separate match. **End tournament** ends the official
+class tournament early without naming a winner. Recorded progress remains
+available for review.
+
+## Qur’an Competition
+
+Use **Open camper sign-up** to let campers choose their ajzā’ in the Camper Portal. Assign three or four judges. **Try with a sample contestant** opens a separate session.
+Use **Individual judge invitations** to give each assigned judge a separate,
+24-hour link to their Judges’ Desk. Each judge needs an active staff identity
+with the competition Judge permission but can use their invitation instead
+of signing in. All assigned judges can record corrections. Each judge saves
+their own private marks. Keep Operations access with the games master and
+authorised staff.
+
+Campers select their memorised ajzā’ in their portal. Use **Schedule** beside
+a contestant if they have an assigned time. Calling the first contestant closes
+registration. Verify passage boundaries with the judging panel on the camp muṣḥaf.
+
+| Category | Assigned passages |
+| --- | --- |
+| One juz | Four questions, ten lines each |
+| Two ajzā’ | Six questions, fifteen lines each |
+| Three ajzā’ | Six questions, fifteen lines each |
+
+Call the contestant and ask them to choose an unused number. On the judge’s
+screen, follow the current word. **Self-correction** deducts one and **Judge
+correction** deducts two. The third judge correction costs two and closes the
+question. The count resets for each question. Use **Undo** before moving on
+if a correction was recorded accidentally. Each panel judge submits Tajweed
+out of 30, fluency out of 10 and voice out of 10. Memorisation is calculated out
+of 50. A host can mark a called contestant absent before their first question.
+
+The projector shows the current contestant, category and number for newly
+configured sessions. Verify category results privately and choose
+**Publish results** after all required scores are saved.
+
+## Question Studio
+
+Download the spreadsheet template. Set the bank for each question. For camp
+material rows, use a `[camp]` reference with the lesson and source. Preview
+and fix validation errors, then import drafts, review the answers and approve.
+The class readiness panel shows approved questions and tie-breakers. Each
+Quest match uses 70% general Islamic knowledge and 30% camp materials.
+A new eight-house tournament needs 98 general, 42 camp and seven reserves
+per class.
+
+## Recover during a session
+
+- **Projector disconnected.** Check the audience window and Wi-Fi. Click Launch
+  projector again if needed. The game continues from its stored state.
+- **Phone disconnected.** Reopen on the same browser or rejoin through the same
+  camper profile. Check the saved choice before retrying. Expired answers close
+  on the server. Sprint continues to follow the original timeline.
+- **Score dispute.** Pause if available. An authorized official can record an
+  exceptional correction and reason before completion or publication. Keep
+  administrative links and private marks on the host or judge screen.
+
+### Live Hifz between host, judges, participant and projector
+
+New guided live Hifz events use three or four individually assigned judges, including passwordless named judges, with equal private marking permissions and a designated lead for official interventions. Before an existing guided event starts, the games master can enable live Hifz and assign its panel. This replaces any existing projector link; reopen the projector after switching modes. Started events and their saved allocations/marks are not converted. The sample open-play flow stays separate.
+
+1. Check registrations, selected ajzā’ and availability. Choose passage regions before there are registrations in that category. The existing QPC Hafs/Uthmani data and approved ayah-aligned 10- and 15-line windows are used; the two documented line-metadata boundary anomalies remain excluded. There is no automatic reuse if the eligible windows run out. In particular, many entrants choosing the same Juz can exhaust it. The host checks existing decks before the first live call.
+2. Open **Manage judges**. Enter three names (or add a fourth), select the lead judge, and save the panel to generate missing individual invitations. Copy each invitation to its intended judge privately; copy all labelled invitations only for the host’s private use. An invitation opens only its named judge’s desk for this competition, not Operations. Existing invitations stay valid until expiry or revocation; use the individual regenerate action if the original link is unavailable. Review the connected and submitted indicators, and revoke any invitation sent to the wrong person.
+3. Call a contestant. Use **Open participant window** to give that contestant a number-only display, and **Create projector link** for the audience. Copy from the host controls, not the projector address bar. Open it on the TV or second computer, not the private host tab. **Close projector link** revokes access when the ceremony ends. Treat all three kinds of links as private bearer credentials; do not include them in public announcements or logs.
+4. The contestant taps a number. The host opens it. Only host, judges and projector see the verified passage. The projector leaves the passage when it closes; never mirror the Judges’ Desk. Results remain private until published by the host.
+5. Each judge selects a word and records their own private assessment: memorisation (self-correction −1, judge correction −2), Tajweed, Fluency and Voice. No other judge sees that private annotation, score or undo. A private correction does not affect the official intervention count. The designated lead records official interventions separately. Use the same word and occurrence number for the same incident, so an official correction is not counted twice in a judge’s score if that judge has already assessed the same incident. The third distinct official judge correction deducts its marks and closes the passage; the contestant retains the remaining marks. Only official judge corrections count toward that limit. Each judge submits after the passage closes; all must submit before the next selection. The host may privately review the individual assessments and provisional results. Each question begins with 50 divided by the number of questions for memorisation; each judge’s question memorisation marks sum to a maximum of 50. Tajweed, Fluency and Voice retain their existing question averages of 30, 10 and 10 respectively, with the final total averaged across the panel. Official memorisation deductions remain applied once per judge, preserving the approved policy. Previously saved assessments retain their legacy shared scoring calculation; completed historical scores are not rewritten. Submitted marks require an authorised, reasoned audit correction.
+6. Use the existing internet connection. Marking and submission state survive refresh; no WebSocket service, local network server or offline copy is required. A signal bell sounds on the judge’s own device. Test browser audio and the extended display on site.
+
+### Camp-day registration, named judges and reading position
+
+For live Hifz, the host may open **Camper sign-up** before assigning judges. Campers use the Camper Portal to choose their registered ajzā’; category totals are visible to the host. In **Registered contestants**, search by name or participant number, filter by category, house or Camp Class, and export each category as CSV. Register eligible paid campers or correct their memorised Juz’ before the first recitation using **Register or edit a camper**; corrections keep their existing identity and are audited. Registration may be closed and reopened before the first recitation. Starting the official recitation requires three or four eligible assigned judges and a valid passage allocation; starting closes sign-up. Existing registration, allocation, and scoring records are retained.
+
+The host may use existing authorised staff judges or configure named judging slots (no staff account or password needed). Save and generate individual invitations in Manage judges, then copy each complete invitation privately to the intended judge. It expires after 24 hours; revoke or replace it if necessary. A named slot is not an Operations account. The recent-connection indicator is advisory; judge submissions are authoritative. Do not distribute the general Judges’ Desk address instead of an individual invitation.
+
+The host or lead judge can move the shared manual reading position forward/backward, select an exact word, pause and resume tracking. Tracking is separate from marking: it never changes a score, counts an intervention, or closes a passage. All assigned judges retain equal private scoring controls; only the lead’s separate official intervention controls affect the shared count and passage closure. The independent audience display shows the current opened passage only and automatically follows the shared reading position; the contestant device still shows question numbers only. The displayed words and lines come from the existing verified dataset and its existing line metadata; the layout is Mushaf-inspired, not a claim of exact physical-page fidelity.
+
+Automated voice following and contestant camera are not enabled. A reliable live speech-alignment model, actual audio/noise/repetition validation, privacy and consent controls would be required before introducing them; camp operation is deliberately independent of these experimental features. No new services or database migrations are needed for the manual workflow.
+
+### Camp bandwidth conservation
+
+Competition screens keep the established active polling cadence. After a full authorised snapshot, subsequent GETs send an opaque role-projection revision in `sync`; if the authorised projection has not changed, the server returns only that revision, the current event version and authoritative server clock. Changes to visible state return a full snapshot. Private-only scoring writes do not re-send an unchanged public passage; permission and deadline checks still run for every request. The client discards its polling snapshot after an error, uses a full snapshot on reconnection or a new link, and reconciles actions with the existing event-version protections. Hidden waiting or finished tabs back off and fetch immediately when visible. Sensitive state remains `no-store`; no public or shared cache, new service or data migration is needed.
+
+Homepage promotional/archive videos retain their existing posters and attach the playback source only on a deliberate play gesture. They no longer autoplay, prefetch video metadata or loop automatically. Current Render-mediated R2 delivery continues to verify the object's published status on each request. The existing private R2 buckets must not be made public: a separate, guarded direct-delivery design would need current publication checks, short-lived bearer URLs, byte-range and CORS testing, and withdrawal/revocation validation. Cloudflare's [presigned URL documentation](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) explains temporary bearer access and the separate S3 API host. Do not combine this change with a bucket, credential, or billing change.
+
+Isolated transfer measurement: `python manage.py test dic_competitions.test_arena dic_competitions.test_named_judges dic_competitions.test_sync` prints equal-count full-vs-conditional response-body bytes across Quest, Live Classic/Sprint, and the Hifz roles. This measures JSON payload bytes exclusive of HTTP/TLS overhead; it is not a hosted bill or production load test. Browser video measurements must use synthetic media and compare idle transfer before and after. Preserve active timing and treat a compact state heartbeat as a successful response, not a reason to slow visible gameplay.

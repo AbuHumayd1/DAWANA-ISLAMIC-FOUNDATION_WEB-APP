@@ -596,7 +596,8 @@ test('homepage journal mixed video orientations form a three-card collage withou
   const archive = read('../components/media/PublishedStudioArchive.jsx')
   const css = read('../components/media/PublishedStudioArchive.css').split('/* Homepage journal: natural card heights')[1]
   assert.match(archive, /video\.videoWidth \/ video\.videoHeight < \.85/)
-  assert.match(archive, /preload=\{destination === 'foundation_home' \? 'metadata' : 'none'\}/)
+  assert.match(archive, /<video controls=\{requested\} ref=\{player\} preload="none"/)
+  assert.doesNotMatch(archive, /<video[^>]*\bsrc=/)
   assert.match(css, /\.published-studio-archive--foundation_home/)
   assert.match(css, /align-self:flex-start/)
   assert.match(css, /\.promo-showcase--portrait/)

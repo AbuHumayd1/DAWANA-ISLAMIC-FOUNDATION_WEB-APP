@@ -166,15 +166,29 @@ class TimetablePolicyTests(SimpleTestCase):
 
     def test_portal_filters_published_and_scoped_edition(self):
         from .timetable_api import ParticipantTimetableView
-        with patch('dic.camp_content.audience_rows',side_effect=lambda query,*args:query), patch('dic.timetable_api.portal_item', return_value=SimpleNamespace(participant=SimpleNamespace(),order=SimpleNamespace(edition=self.edition))), patch('dic.timetable_api.connection') as connection, patch('dic.timetable_api.TimetableEntry.objects') as entries:
+        with patch('dic.camp_content.audience_rows',side_effect=lambda query,*args:query), patch('dic.timetable_api.portal_item', return_value=SimpleNamespace(participant=SimpleNamespace(),order=SimpleNamespace(edition=self.edition))), patch('dic.timetable_api.connection') as connection, patch('dic.timetable_api.TimetableEntry.objects') as entries, patch('dic.timetable_api.timezone.now') as clock:
             self.edition.name = 'DIC 2026'
             connection.introspection.table_names.return_value = [TimetableEntry._meta.db_table]
             entries.filter.return_value.values_list.return_value = []
             entries.filter.return_value.filter.return_value = []
-            response = ParticipantTimetableView().get(SimpleNamespace(query_params={'item_id': '9', 'edition': '999', 'date': '2026-12-23'}))
-            entries.filter.assert_called_once_with(edition=self.edition, timetable_type='activities', status='published')
-            self.assertEqual(response.data['entries'], [])
-            self.assertEqual(response.data['state'], 'scheduled')
+            # Freeze the clock across the Lagos arrival-day and departure-day
+            # boundaries. Otherwise this contract depends on the CI run date.
+            for instant, expected in (
+                (datetime(2026, 12, 22, 22, 59, tzinfo=utc.utc), 'scheduled'),
+                (datetime(2026, 12, 22, 23, 0, tzinfo=utc.utc), 'unpublished'),
+                (datetime(2027, 1, 1, 23, 0, tzinfo=utc.utc), 'completed'),
+            ):
+                with self.subTest(state=expected):
+                    clock.return_value = instant
+                    entries.filter.reset_mock()
+                    response = ParticipantTimetableView().get(SimpleNamespace(query_params={'item_id': '9', 'edition': '999', 'date': '2026-12-23'}))
+                    entries.filter.assert_called_once_with(edition=self.edition, timetable_type='activities', status='published')
+                    self.assertEqual(response.data['entries'], [])
+                    self.assertEqual(response.data['state'], expected)
+                    if expected == 'unpublished':
+                        entries.filter.return_value.filter.assert_called_once_with(date=self.edition.camp_start_date)
+                    else:
+                        entries.filter.return_value.filter.assert_not_called()
 
     def test_staff_preview_escapes_untrusted_descriptions(self):
         admin = TimetableEntryAdmin(TimetableEntry, AdminSite())

@@ -42,7 +42,7 @@ test('official branding is shared by authenticated header, login, OTP and handof
   const markup = render(Experience, { orders: [order], expiresAt: '2026-12-23T12:30:00Z' })
   assert.match(markup, /<header class="cp-header">.*dawana-official-logo.png/s)
   const portal = fs.readFileSync(new URL('../pages/ParticipantPortal.jsx', import.meta.url), 'utf8')
-  assert.match(portal, /!profile && <div className="participant-page-heading cw-auth-heading">.*<LaunchBrand\/>/)
+  assert.match(portal, /<div className="cw-auth-content">\s*<div className="participant-page-heading cw-auth-heading">.*<LaunchBrand\/>/)
   assert.match(portal, /function LaunchBrand\(\)[\s\S]*?src="\/dawana-official-logo\.png"/)
   assert.match(portal, /function LaunchSplash\(\)[\s\S]*?src="\/dawana-official-logo\.png"/)
   const registration = fs.readFileSync(new URL('../pages/DIC.jsx', import.meta.url), 'utf8')

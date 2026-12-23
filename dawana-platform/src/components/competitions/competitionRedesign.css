@@ -1,0 +1,430 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/outfit';
+@import '@fontsource-variable/space-grotesk';
+
+.cc-centre,.cc-public,.cc-join {
+  --dic-emerald:#103e30;
+  --dic-midnight:#091c15;
+  --dic-gold:#b79b58;
+  --dic-ivory:#f7f8f5;
+  --dic-ink:#172420;
+  --dic-success:#2bb673;
+  --dic-error:#e15656;
+  --dic-head:'Outfit Variable',system-ui,sans-serif;
+  --dic-numbers:'Space Grotesk Variable',system-ui,sans-serif;
+  font-family:'Inter Variable',system-ui,sans-serif;
+}
+.cc-centre :is(h1,h2,h3),.cc-join h1,.cc-arena :is(h1,h2,h3){font-family:var(--dic-head);letter-spacing:-.027em}
+.cc-centre .cc-centre-title{
+  border:0;border-radius:20px;background:var(--dic-emerald);color:var(--dic-ivory);
+  padding:clamp(1.25rem,4vw,3.5rem);margin-bottom:1rem;
+}
+.cc-centre .cc-centre-title h1{color:inherit;font-size:clamp(2.2rem,5vw,4rem);line-height:1.08}
+.cc-centre .cc-centre-title span{color:#e8d39e}
+.cc-centre .cc-tabs button,.cc-centre .cc-primary,.cc-join .cc-primary{border-radius:9px}
+.cc-centre .cc-primary,.cc-join .cc-primary,.cc-centre .cc-tabs .cc-tab-active{background:var(--dic-emerald);color:var(--dic-ivory)}
+.cc-centre .cc-card{box-shadow:none;border-radius:12px}
+.cc-centre .cc-summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:.6rem 1rem;margin:.8rem 0}
+.cc-centre .cc-event small{text-transform:uppercase}
+.cc-arena.cc-stage {
+  --arena-serif:var(--dic-head);
+  background:var(--dic-midnight);
+  color:var(--dic-ivory);
+  font-family:'Inter Variable',system-ui,sans-serif;
+}
+.cc-arena .cc-stage-header,.cc-arena .cc-stage-footer{border-color:#b79b5855}
+.cc-arena .cc-brand b,.cc-arena .cc-question h1,.cc-arena .cc-hero h1{font-family:var(--dic-head)}
+.cc-arena :is(.cc-clock span,.cc-pin,.cc-team-points b,.cc-tiles button,.cc-result b,.cc-result span,.cc-podium-place){font-family:var(--dic-numbers)}
+.cc-arena .cc-option,
+.cc-arena .cc-option:not(:disabled):hover{
+  background:var(--dic-emerald);border:1px solid #5d8676;box-shadow:none;
+  color:var(--dic-ivory);border-radius:10px;
+}
+.cc-arena .cc-option:not(:disabled):is(:hover,:focus-visible){border-color:#f4d99c}
+.cc-arena .cc-option span{border-radius:6px;background:#ffffff12;border:0;color:inherit;font-family:var(--dic-numbers)}
+.cc-arena .cc-option.cc-selected{background:#d9bc79;color:var(--dic-midnight);border-color:#f1d99f}
+.cc-arena .cc-option.cc-correct{background:#165833;border-color:var(--dic-success);color:var(--dic-ivory)}
+.cc-arena .cc-option.cc-incorrect{background:#69302d;border-color:var(--dic-error);color:var(--dic-ivory)}
+.cc-arena.cc-quran .cc-stage-main{padding-block:clamp(1rem,4cqw,4rem)}
+.cc-arena.cc-quran .cc-hero h1{font-weight:500}
+.cc-arena .cc-podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.8rem;width:min(100%,900px);margin-inline:auto;text-align:center}
+.cc-podium-entry{padding:1rem;background:var(--dic-emerald);border-top:2px solid var(--dic-gold);border-radius:8px;overflow-wrap:anywhere;animation:cc-announce .45s ease-out both}
+.cc-podium-entry h2{margin:.3rem 0}
+.cc-podium-place,.cc-projector-status{color:#ead29c}
+.cc-centre .cc-projector-status{color:inherit}
+.cc-open-play-label{color:#ead29c;letter-spacing:.09em;font-size:.75rem;font-weight:700}
+.cc-arena .cc-lobby-names{display:flex;flex-wrap:wrap;gap:.5rem;max-height:8rem;overflow:auto}
+.cc-arena .cc-lobby-names span{background:#ffffff15;padding:.25rem .6rem;border-radius:6px}
+.cc-arena .cc-feedback{min-height:1.6em;color:#eddaa8}
+.cc-arena .cc-question{overflow-wrap:anywhere}
+.cc-arena .cc-statistics{display:flex;flex-wrap:wrap;gap:.65rem;justify-content:center}
+.cc-join .cc-primary:focus-visible,.cc-centre button:focus-visible,.cc-arena button:focus-visible{outline:2px solid #d6af5c;outline-offset:3px}
+@keyframes cc-announce{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.cc-arena *{animation:none!important;transition:none!important}}
+
+@media(min-width:1050px){
+  .cc-match-workspace:has(.cc-control-grid):has(.cc-arena){
+    grid-template-columns:minmax(300px,1fr) minmax(0,1.8fr);
+  }
+}
+.cc-centre .qr-operate{max-height:min(47dvh,440px)}
+.cc-match-workspace .cc-control-grid,.cc-match-workspace .cc-arena{min-width:0}
+.cc-centre .cc-bank-list small{display:block}
+.cc-match-workspace .cc-session-access { order:-2 }
+
+.cc-centre .cc-centre-title p { color:#deeee6 }
+.cc-centre .cc-centre-title img { background:#f7f8f5; border-radius:9px; padding:.25rem }
+.cc-centre .cc-class-setup { margin:0 }
+.cc-centre .cc-class-setup > summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.5rem;
+  padding:.35rem 0;
+  min-height:44px;
+}
+.cc-class-setup > summary strong { font-family:var(--dic-head); font-size:1.08rem }
+.cc-class-setup > summary span { color:var(--text-muted); font-size:.83rem; text-align:right }
+.cc-class-setup > summary::before { content:'+'; order:3; margin-inline-start:.3rem }
+.cc-class-setup[open] > summary::before { content:'−' }
+.cc-class-setup > summary::-webkit-details-marker { display:none }
+.cc-bank-availability { margin:.75rem 0; padding:.5rem .75rem; border-inline-start:2px solid var(--dic-gold) }
+@media(max-width:720px) {
+  .cc-centre .cc-centre-title { padding:1rem; gap:.65rem }
+  .cc-centre .cc-centre-title h1 { font-size:clamp(1.45rem,6vw,2.15rem) }
+  .cc-centre .cc-centre-title img { width:48px; flex:none }
+  .cc-centre .cc-tabs { gap:.18rem }
+  .cc-centre .cc-tabs button { padding:.42rem .2rem; font-size:.86rem }
+}
+
+.cc-centre .cc-command-card .cc-actions > p {
+  flex-basis:100%;
+  margin:.25rem 0 0;
+  line-height:1.45;
+}
+.cc-centre .cc-bank-availability > p { margin:.35rem 0 }
+.cc-centre .cc-kahoot-invite { margin-top:.65rem }
+.cc-centre .cc-kahoot-invite a { font-weight:700; text-underline-offset:.2em }
+
+.cc-centre .cc-kahoot-setup {
+  inline-size:min(100%,36rem);
+  padding:clamp(1rem,3vw,1.5rem);
+}
+.cc-kahoot-setup > h2 {
+  margin:0 0 1rem;
+  font-size:clamp(1.35rem,3vw,1.75rem);
+  line-height:1.15;
+}
+.cc-kahoot-setup form { gap:1rem }
+.cc-kahoot-setup .cc-mode-set { min-width:0; border:0; padding:0; margin:0 }
+.cc-kahoot-setup .cc-mode-set legend { margin-bottom:.45rem; padding:0; font-size:.85rem; font-weight:700 }
+.cc-format-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem }
+.cc-format-options label {
+  position:relative;
+  display:grid;
+  place-items:center;
+  min-height:44px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--panel-soft);
+  color:var(--text-main);
+  font-weight:700;
+  cursor:pointer;
+}
+.cc-centre .cc-format-options input[type=radio] {
+  position:absolute;
+  width:1px;
+  height:1px;
+  min-height:0;
+  margin:0;
+  padding:0;
+  clip-path:inset(50%);
+}
+.cc-format-options label:has(:checked) { background:var(--dic-emerald); border-color:var(--dic-gold); color:var(--dic-ivory) }
+.cc-format-options label:has(:focus-visible),.cc-kahoot-options summary:focus-visible { outline:2px solid var(--dic-gold); outline-offset:3px }
+.cc-kahoot-defaults p { margin:0; color:var(--text-muted) }
+.cc-kahoot-defaults p:first-child { color:var(--text-main) }
+.cc-kahoot-defaults strong { font-family:var(--dic-numbers); font-weight:700 }
+.cc-kahoot-defaults span { margin-inline:.15em }
+.cc-centre .cc-kahoot-options { border-block:1px solid var(--line); margin:0; padding:0 }
+.cc-kahoot-options summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-height:44px;
+  font-size:.88rem;
+}
+.cc-kahoot-options summary::-webkit-details-marker { display:none }
+.cc-kahoot-options summary::after { content:'+'; font-size:1.05rem }
+.cc-kahoot-options[open] summary::after { content:'−' }
+.cc-kahoot-option-fields { display:grid; gap:.85rem; padding:.25rem 0 1rem }
+.cc-ranked-option { display:flex; align-items:flex-start; gap:.5rem; font-size:.88rem; cursor:pointer }
+.cc-centre .cc-ranked-option input[type=checkbox] { width:1.125rem; height:1.125rem; flex:none; margin:.13rem 0 0 }
+.cc-ranked-option small { display:block; color:var(--text-muted); margin-top:.2rem; line-height:1.4 }
+.cc-kahoot-setup button[type=submit] { min-height:46px }
+
+.cc-centre-nav {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:.75rem;
+  padding-block:.15rem .6rem;
+}
+.cc-centre-nav h1 {
+  margin:0;
+  font-size:clamp(1.65rem,4vw,2.4rem);
+}
+.cc-centre-nav a {
+  color:inherit;
+  font-weight:700;
+  text-underline-offset:.2em;
+}
+.cc-centre-nav select { min-height:44px }
+.cc-sr-only {
+  position:absolute;
+  inline-size:1px;
+  block-size:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+}
+.cc-competition-hub {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+  gap:.75rem;
+}
+.cc-competition-hub a {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:1rem;
+  min-height:70px;
+  padding:1rem 1.15rem;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--panel-soft);
+  color:var(--text-main);
+  text-decoration:none;
+}
+.cc-competition-hub a:nth-child(-n+3) {
+  background:var(--dic-emerald);
+  color:var(--dic-ivory);
+}
+.cc-competition-hub a:focus-visible,.cc-competition-hub a:hover { outline:2px solid var(--dic-gold); outline-offset:2px }
+.cc-competition-hub strong { font:650 1.25rem/1.12 var(--dic-head) }
+.cc-quest-draw p { margin:.25rem 0 .85rem }
+.cc-bracket {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));
+  gap:.75rem;
+}
+.cc-bracket h3 { margin:0 0 .5rem; font-size:.95rem }
+.cc-fixture {
+  display:grid;
+  gap:.3rem;
+  border-left:2px solid var(--dic-gold);
+  background:var(--panel-soft);
+  padding:.55rem .67rem;
+  margin-bottom:.4rem;
+  font-size:.84rem;
+  line-height:1.2;
+}
+.cc-fixture > div { display:flex; justify-content:space-between; gap:.5rem }
+.cc-fixture strong { font-family:var(--dic-numbers) }
+.cc-fixture-winner { font-weight:800 }
+.cc-quest-classes .cc-quest-class .cc-primary { width:auto; margin:0 }
+.cc-quest-class button,.cc-stage-host-action button { min-height:44px }
+.cc-stage-host-action {
+  display:flex;
+  justify-content:center;
+  gap:.5rem;
+}
+.cc-stage-host-action:empty { display:none }
+.cc-stage-host-action button { background:var(--dic-gold); border-color:var(--dic-gold); color:var(--dic-midnight); font-weight:800 }
+.cc-stage-host-action button:hover { background:#eed49c !important }
+.cc-centre .cc-quest-workspace .cc-session-access { order:0 }
+@media(min-width:1050px){
+  .cc-match-workspace.cc-quest-workspace:has(.cc-control-grid):has(.cc-arena) {
+    grid-template-columns:minmax(0,2fr) minmax(16rem,1fr);
+  }
+}
+@media(max-width:520px){
+  .cc-bracket { grid-template-columns:1fr }
+  .cc-centre-nav > label { width:100% }
+}
+
+.cc-centre-nav h1 {
+  font-size:clamp(2.15rem,4.25vw,3.6rem);
+  font-weight:650;
+  line-height:1.05;
+  letter-spacing:-.035em;
+}
+.cc-competition-hub { margin-top:.8rem }
+@media(min-width:1100px){
+  .cc-competition-hub { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+.cc-competition-hub a strong {
+  font-family:var(--dic-head);
+  font-weight:600;
+  letter-spacing:-.017em;
+}
+.cc-workspace-head h2 { font-weight:640; line-height:1.12 }
+.cc-action-hint { max-width:64ch; color:var(--text-muted); line-height:1.5 }
+.cc-centre .cc-event > button:not(.cc-primary) { align-self:center }
+
+.cc-quest-classes {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));
+  align-items:stretch;
+}
+.cc-quest-classes .cc-quest-class {
+  display:flex;
+  flex-direction:column;
+  padding:clamp(1rem,2.4vw,1.6rem);
+  border-top:2px solid var(--dic-gold);
+}
+.cc-quest-class h3 {
+  margin:0;
+  font:650 clamp(1.25rem,2vw,1.6rem)/1.12 var(--dic-head);
+  letter-spacing:-.02em;
+}
+.cc-quest-class p { margin:.55rem 0 1.1rem }
+.cc-quest-class .cc-actions { display:grid; margin-top:auto }
+.cc-quest-classes .cc-quest-class .cc-actions button { width:100%; min-height:44px }
+.cc-quest-draw > summary {
+  min-height:44px;
+  align-content:center;
+  font:650 1.25rem/1.2 var(--dic-head);
+}
+.cc-quest-draw[open] > summary { margin-bottom:.4rem }
+.cc-quest-workspace .cc-arena[data-role="host"] { box-shadow:none }
+.cc-quest-workspace .cc-arena[data-role="host"] .cc-board h1 { font-size:clamp(1.5rem,3vw,2.4rem) }
+.cc-quest-workspace .cc-arena[data-role="host"] .cc-tiles button {
+  min-height:44px;
+  font-size:clamp(1rem,2.2vw,1.65rem);
+}
+.cc-quest .cc-reveal-question { margin:0 0 .8rem }
+.cc-centre .cc-quest-workspace .cc-arena .cc-reveal-question button {
+  background:var(--dic-gold);
+  border-color:var(--dic-gold);
+  color:var(--dic-midnight);
+}
+
+/* Competition management uses the same type scale and surfaces as Operations Executive.
+   Audience stages retain their own distance-readable presentation. */
+.cc-centre {
+  --dic-head:var(--font-heading,Manrope,Inter,system-ui,sans-serif);
+  --dic-numbers:var(--font-body,Inter,system-ui,sans-serif);
+  font:400 .875rem/1.5 var(--font-body,Inter,system-ui,sans-serif);
+  padding:clamp(.5rem,1.5vw,1.25rem);
+  gap:.875rem;
+}
+.cc-centre :is(h1,h2,h3) { letter-spacing:-.015em; }
+.cc-centre .cc-centre-title {
+  padding:.75rem 0;
+  margin:0;
+  background:transparent;
+  border-radius:0;
+  border-bottom:1px solid var(--line);
+  color:var(--heading);
+}
+.cc-centre .cc-centre-title h1,.cc-centre .cc-centre-nav h1,.cc-join h1 {
+  font:600 clamp(1.45rem,2.5vw,2.125rem)/1.15 var(--dic-head);
+  letter-spacing:-.02em;
+  margin:0;
+}
+.cc-centre .cc-centre-title p { color:var(--text-muted);font-size:.875rem; }
+.cc-centre .cc-centre-title img { width:40px;height:40px;padding:0;background:transparent;border-radius:0; }
+.cc-centre .cc-workspace-head h2 {font:600 1.375rem/1.2 var(--dic-head);}
+.cc-centre .cc-card { padding:clamp(.8rem,1.5vw,1.15rem);border-radius:10px;box-shadow:none; }
+.cc-centre .cc-card h2 {font:600 1.0625rem/1.25 var(--dic-head);margin:0 0 .75rem;}
+.cc-centre .cc-card h3,.cc-centre .cc-quest-class h3,.cc-centre .cc-quest-draw > summary {
+  font:600 1rem/1.3 var(--dic-head);
+}
+.cc-centre .cc-card p,.cc-centre .cc-card li {font-size:.875rem;line-height:1.5;}
+.cc-centre .cc-card details {margin-top:.65rem;padding-top:.65rem;}
+.cc-centre .cc-card form,.cc-centre .cc-fields,.cc-centre .cc-columns,.cc-centre .cc-control-grid {gap:.65rem;}
+.cc-centre .cc-field > span {font-size:.8125rem;font-weight:600;}
+.cc-centre :is(.cc-button,.cc-primary) {
+  display:inline-flex;align-items:center;justify-content:center;text-align:center;
+  min-height:44px;border-radius:7px;padding:.55rem .8rem;
+  font-family:var(--font-body,Inter,system-ui,sans-serif);font-size:.875rem;font-weight:600;
+  max-width:100%;white-space:normal;overflow-wrap:anywhere;
+}
+.cc-centre a.cc-button {text-decoration:none;}
+.cc-centre .cc-primary {background:var(--brand-solid,#103e30);color:var(--on-brand,#fff);border-color:var(--brand-solid,#103e30);}
+.cc-centre .cc-primary:not(:disabled):hover {background:#1d5d44;color:#fff;}
+.cc-centre .cc-primary:disabled {background:var(--panel-soft);color:var(--text-muted);border-color:var(--line);}
+.cc-centre .cc-actions {gap:.4rem;}
+.cc-centre .cc-competition-hub {gap:.6rem;margin-top:0;}
+.cc-centre .cc-competition-hub a {
+  min-height:56px;padding:.75rem .9rem;border-radius:9px;
+  background:var(--panel);color:var(--heading);
+}
+.cc-centre .cc-competition-hub a:nth-child(-n+3) {border-inline-start:3px solid var(--dic-gold);}
+.cc-centre .cc-competition-hub a strong {font:600 1rem/1.3 var(--dic-head);}
+.cc-centre .cc-event-list,.cc-centre .cc-quest-classes {gap:.65rem;}
+.cc-centre .cc-quest-class {padding:.9rem;}
+.cc-centre .cc-quest-class p {margin:.4rem 0 .7rem;}
+.cc-centre .cc-bank-list {max-height:none;overflow:visible;}
+.cc-centre .cc-bank-list article {border-radius:8px;padding:.65rem;}
+.cc-centre .cc-session-access {min-width:0;}
+.cc-centre .cc-session-access .cc-link {
+  display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;max-width:100%;
+  margin:.6rem 0;
+}
+.cc-centre .cc-session-access .cc-link b {flex:1 0 100%;}
+.cc-centre .cc-session-access .cc-link input {flex:1 1 12rem;width:auto;}
+.cc-centre .cc-judge-invites li {border-color:var(--line);}
+.cc-centre .cc-session-access :is(.cc-judge-invites,details) {width:100%;}
+.cc-centre .cc-session-access :is(.cc-actions, .cc-link) > * {min-width:0;}
+.cc-centre .cc-arena[data-role="host"],
+.cc-centre .cc-arena[data-role="host"] .cc-stage-main {gap:.75rem;}
+.cc-centre .cc-arena[data-role="host"] :is(.cc-board,.cc-hero,.cc-question,.cc-lobby) h1 {
+  font:600 clamp(1.25rem,2.4vw,1.8rem)/1.25 var(--dic-head);
+}
+.cc-centre .cc-arena[data-role="host"] .cc-hero {padding:.75rem 0;}
+.cc-centre .cc-arena[data-role="host"] .cc-stage-header img {width:36px;height:36px;}
+.cc-centre .cc-arena[data-role="host"] .cc-stage-header .cc-brand b {font-size:1rem;}
+.cc-centre .cc-arena[data-role="host"] .cc-tiles button {min-height:44px;}
+.cc-join {font-family:var(--font-body,Inter,system-ui,sans-serif);}
+.cc-join form {border-radius:12px;gap:.8rem;padding:clamp(1rem,4vw,1.7rem);}
+.cc-join img {height:44px;width:44px;}
+.cc-join .cc-primary {min-height:44px;padding:.7rem;font-weight:600;}
+.cc-centre :is(button,a,input,select,textarea,summary):focus-visible {outline:2px solid var(--dic-gold);outline-offset:2px;}
+@media(max-width:720px){
+  .cc-centre :is(input:not([type=checkbox]),select,textarea),.cc-join input {font-size:16px;}
+  .cc-centre .cc-centre-title h1,.cc-centre .cc-centre-nav h1 {font-size:1.5rem;}
+  .cc-centre .cc-card {padding:.8rem;}
+  .cc-centre .cc-control-grid,.cc-centre .cc-columns {grid-template-columns:minmax(0,1fr);}
+}
+.cc-page-links {display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;min-width:0;}
+.cc-centre-nav .cc-page-links a {display:inline-flex;align-items:center;min-height:44px;padding:.45rem .65rem;font-weight:600;font-size:.8125rem;text-decoration:none;border-radius:7px;color:var(--heading);}
+.cc-centre-nav .cc-page-links a[aria-current="page"] {background:var(--panel-green);color:var(--heading);box-shadow:inset 0 -2px var(--dic-gold);}
+@media(max-width:720px){.cc-page-links {width:100%;}.cc-centre-nav .cc-page-links a {min-height:44px;}}
+/* Independent judging and joining screens are outside the Operations wrapper. */
+.qr-judge-page,.cc-join {
+  --font-body:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-heading:Manrope,Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --dic-head:var(--font-heading);
+  --dic-numbers:var(--font-body);
+}
+
+/* A single visible judge-management workflow; never wrap invitation URLs into the workspace. */
+.cc-judge-management {display:grid;gap:.65rem;margin-block:.9rem 0;padding-block:.8rem 0;border-top:1px solid var(--line);min-width:0;}
+.cc-judge-management h3,.cc-judge-management p {margin:0;}
+.cc-judge-slots {display:grid;gap:.5rem;}
+.cc-judge-slot {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:.4rem .65rem;padding:.6rem;border:1px solid var(--line);border-radius:8px;background:var(--panel-soft);}
+.cc-judge-lead {display:flex;align-items:center;min-height:44px;gap:.4rem;font-weight:500;white-space:nowrap;}
+.cc-centre .cc-judge-lead input[type=radio] {width:auto;min-height:0;accent-color:var(--brand-solid,#103e30);padding:0;}
+.cc-judge-slot>.cc-button {grid-column:1/-1;justify-self:start;}
+.cc-judge-invitations-head,.cc-judge-row-title {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.4rem;}
+.cc-judge-row-title small {font-weight:600;color:var(--text-muted);white-space:nowrap;}
+.cc-judge-management .cc-judge-invites {margin:0;padding:0;display:grid;gap:.45rem;}
+.cc-judge-management .cc-judge-invites li {padding:.55rem .65rem;border:1px solid var(--line);border-radius:8px;}
+.cc-judge-management .cc-judge-invites .cc-actions {justify-content:flex-start;}
+.cc-judge-assessments {display:grid;gap:.5rem;}
+.cc-judge-assessments article {padding:.65rem;border:1px solid var(--line);border-radius:8px;}
+.cc-judge-assessments dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;margin:.6rem 0;}
+.cc-judge-assessments dl>div {display:flex;justify-content:space-between;gap:.3rem;}
+.cc-judge-assessments dd {margin:0;font-weight:600;}
+@media(max-width:340px){.cc-judge-slot{grid-template-columns:minmax(0,1fr)}}

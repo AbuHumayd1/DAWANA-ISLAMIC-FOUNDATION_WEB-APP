@@ -4,6 +4,7 @@ import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 import { joinLink } from './competitionApi'
 import './competition.css'
 import './competitionArena.css'
+import './competitionRedesign.css'
 
 export function QR({ value }) {
   const canvas = useRef(null)
@@ -29,12 +30,12 @@ export function Clock({ game }) {
     const timer = setInterval(() => setTime(Date.now()), 100)
     return () => clearInterval(timer)
   }, [])
-  if (game.deadline == null && !game.paused) return null
-  const left = game.paused ? game.remaining : game.deadline - (game.server_time + Math.max(0, time - (game.receivedAt || time))/1000)
+  if (game.deadline == null && !game.paused && game.pending_remaining == null) return null
+  const left = game.pending_remaining ?? (game.paused ? game.remaining : game.deadline - (game.server_time + Math.max(0, time - (game.receivedAt || time))/1000))
   if (left == null) return null
   const seconds = Math.max(0, Math.ceil(left))
   return <div className={'cc-clock '+(seconds <= 5 ? 'cc-urgent' : '')} aria-label={seconds+' seconds remaining'}>
-    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused ? 'PAUSED' : 'SECONDS'}</small>
+    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused || game.pending_remaining != null ? 'PAUSED' : 'SECONDS'}</small>
   </div>
 }
 
@@ -50,9 +51,12 @@ export function Options({ game, select, disabled, selected }) {
   return <div className="cc-options">
     {game.question?.options.map((option,i) => {
       const revealed = game.phase === 'reveal'
+      const pending = ['answer','steal_answer'].includes(game.phase)
+      const confirmedWrong = game.kind==='quest' && game.attempts?.some(attempt=>attempt.option===i && !attempt.correct)
+      const wrong = (confirmedWrong && !(pending && selected===i)) || (revealed && selected === i && game.question.correct !== i)
       return <button key={i} type="button" disabled={disabled || !select} onClick={() => select?.(i)}
-        className={'cc-option '+(revealed && game.question.correct === i ? 'cc-correct' : '')+(selected===i ? ' cc-selected' : '')}>
-        <span>{'ABCD'[i]}</span><strong>{option}</strong>{revealed && game.question.correct === i && <b aria-label="Correct">✓</b>}
+        className={'cc-option '+(revealed && game.question.correct === i ? 'cc-correct' : '')+(selected===i && !wrong && !revealed ? ' cc-selected' : '')+(wrong ? ' cc-incorrect' : '')}>
+        <span>{'ABCD'[i]}</span><strong>{option}</strong>{wrong && <b aria-label="Incorrect">×</b>}{revealed && game.question.correct === i && <b aria-label="Correct">✓</b>}
       </button>
     })}
   </div>
@@ -68,29 +72,30 @@ function Results({ rows, quran=false }) {
 export default function CompetitionStage({ game, role, onAction, connected=true, submitting=false }) {
   const [selected, setSelected] = useState(null)
   const stageRef = useRef(null)
-  const key = game ? [game.id, game.match, game.index, game.selected, game.active].join(':') : ''
+  const key = game ? [game.id, game.match, game.index, game.selected, game.active, game.answer_generation].join(':') : ''
   useEffect(() => setSelected(null), [key])
   if (!game) return <div className="cc-stage cc-loading"><img src="/dawana-official-logo.png" alt="Dawana"/><h1>Connecting to DIC…</h1></div>
   const seat = role === 'seat'
   const player = role === 'player'
+  const host = role === 'host' && game.kind === 'quest' && Boolean(onAction)
   const canAnswer = connected && !submitting && !game.paused && ((seat && game.seat === game.active && game.seat_match === game.match && ['question','steal'].includes(game.phase)) ||
-      (player && game.phase === 'question' && !game.submitted))
-  const canSelect = connected && !submitting && seat && game.phase === 'board' && game.active===game.seat && !game.paused
+      (player && game.phase === 'question' && !game.submitted) || (host && ['question','steal'].includes(game.phase)))
+  const canSelect = connected && !submitting && (host || seat && game.active===game.seat) && game.phase === 'board' && !game.paused
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
-  const status = game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'STEAL LOCKED',answer:'ANSWER LOCKED',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
+  const status = game.ended_early ? 'SESSION ENDED' : game.paused ? 'MATCH PAUSED' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'AWAITING CONFIRMATION',answer:'AWAITING CONFIRMATION',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
   const selectAnswer = option => {
     setSelected(option)
-    onAction?.({action:'answer',option,tile:game.selected,match:game.match,index:game.index})
+    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index,answer_generation:game.answer_generation})
   }
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
       <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC KAHOOT':'QUR’AN COMPETITION'}</b></div></div>
-      <span className="cc-arena-event">{game.class_label || game.name}</span>
+      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : game.class_label || game.name}</span>
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
     </header>
-    {game.kind==='quest' && <div className="cc-scoreboard">
+    {game.kind==='quest' && game.phase!=='between' && game.phase!=='finished' && <div className="cc-scoreboard">
       <HouseScore side="a" team={game.teams?.[0]} score={game.scores?.[0]} active={!game.paused && game.active===0}/>
       <span className="cc-versus"><span>VS</span><small>{knockout<0?'PRELIMINARY '+(game.match+1):knockout<4?'QUARTERFINAL '+(knockout+1):knockout<6?'SEMIFINAL '+(knockout-3):'FINAL'}</small></span>
       <HouseScore side="b" team={game.teams?.[1]} score={game.scores?.[1]} active={!game.paused && game.active===1}/>
@@ -99,25 +104,48 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       <div className="cc-stage-heading"><span className="cc-kicker">{status}</span><Clock game={game}/></div>
       {game.kind==='quest' && ['board','selection'].includes(game.phase) && <div className="cc-board" key={'board-'+game.match}>
         <h1>{game.phase==='selection' ? 'Number '+(game.selected+1)+' selected' : 'Choose your question'}</h1>
+        {game.phase==='selection' && host && !game.paused && <div className="cc-stage-host-action cc-reveal-question">
+          <button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'reveal_question'})}>Show question and start timer</button>
+        </div>}
         <div className="cc-tiles" style={{'--cc-columns':Math.min(5,game.tiles)}}>{Array.from({length:game.tiles},(_,i)=><button type="button" key={i} disabled={!canSelect || game.used.includes(i)}
           className={(game.used.includes(i)?'cc-used ':'')+(game.selected===i?'cc-picked':'')} onClick={()=>onAction?.({action:'select',tile:i,version:game.version})}>{game.used.includes(i)?'✓':String(i+1).padStart(2,'0')}</button>)}</div>
-        <p>{game.phase==='selection' ? 'Awaiting the games master’s confirmation.' : seat && !canSelect ? 'Waiting for the other house.' : game.teams?.[game.active]?.name+' selects a number.'}</p>
+        {(game.phase!=='selection' || !host) && <p>{game.phase==='selection' ? 'Waiting for the games master to show the question.' : seat && !canSelect ? 'Waiting for the other house.' : game.teams?.[game.active]?.name+' selects a number.'}</p>}
       </div>}
-      {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><h1>Next match</h1><p>Get ready for the next two houses.</p></div>}
-      {game.kind==='quest' && game.phase==='finished' && <div className="cc-hero cc-winner"><span>✦</span><p>CLASS CHAMPION</p><h1>{game.winner?.name}</h1></div>}
-      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} connected</p></div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
-      {question && <div className="cc-question" key={key+'-'+game.phase}>
+      {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><small>Match result</small><h1>{game.matches?.at(-1)?.winner?.name} advances</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p><p>Up next · {game.teams?.map(team=>team.name).join(' vs ')}</p></div>}
+      {game.ended_early && <div className="cc-hero"><h1>Session ended</h1></div>}
+      {game.kind==='quest' && game.phase==='finished' && !game.ended_early && <div className="cc-hero cc-winner"><span>✦</span><p>{game.single_match?'MATCH WINNER':'CLASS CHAMPION'}</p><h1>{game.winner?.name}</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p></div>}
+      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} joined</p>{game.nicknames?.length>0 && <div className="cc-lobby-names" aria-label="Joined players">{game.nicknames.map(name=><span key={name}>{name}</span>)}</div>}</div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b></div>}</div>}
+      {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
-        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.selected_answer ?? selected}/>
-        {game.submitted && <p className="cc-lock" role="status">✓ {game.kind==='live' ? 'Answer locked' : 'Answer saved'}</p>}
-        {game.kind==='live' && submitting && !game.submitted && <p className="cc-lock" role="status">Locking answer…</p>}
-        {game.phase==='reveal' && <p className="cc-lock">Answer revealed</p>}
+        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : null) : game.selected_answer ?? selected}/>
+        {game.kind==='quest' && ['answer','steal_answer'].includes(game.phase) && <p className="cc-lock" role="status">Awaiting confirmation</p>}
+        {game.kind==='live' && !player && game.phase==='question' && <p>{game.answered} / {game.players} answered</p>}
+        {(player || seat) && <div className="cc-feedback" aria-live="polite">
+          {submitting ? 'Saving answer…' : game.submitted && game.phase!=='reveal' ? '✓ Answer saved' : ''}
+        </div>}
+        {player && game.feedback && <p className="cc-feedback">{game.feedback.correct ? 'Correct' : 'Incorrect'} · +{game.feedback.points} · Rank {game.feedback.rank} · Streak {game.feedback.streak}</p>}
+        {game.distribution && <div className="cc-statistics" aria-label="Answer distribution">{game.distribution.map((count,i)=><span key={i}>{'ABCD'[i]} · {count}</span>)}</div>}
+        {game.phase==='reveal' && <p className="cc-lock">{game.kind==='quest' && question.correct!=null ? 'Correct answer: '+'ABCD'[question.correct] : 'Answer revealed'}</p>}
+      </div>}
+      {host&&!game.paused&&<div className="cc-stage-host-action">
+        {game.phase==='reveal'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
+        {game.phase==='between'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'start_match'})}>Start next match</button>}
+        {['answer','steal_answer'].includes(game.phase)&&<><button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>Confirm &amp; Reveal Answer</button><button type="button" className="cc-button" disabled={submitting} onClick={()=>onAction({action:'reopen_answer'})}>Allow Answer Change</button></>}
+        {['question','steal'].includes(game.phase)&&game.deadline!=null&&game.server_time>=game.deadline&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>{game.phase==='question'?'Transfer to Opposing House':'Reveal Answer'}</button>}
+      </div>}
+      {game.kind==='live' && game.podium && <div className="cc-hero">
+        <h1>{game.podium.length ? 'The podium' : 'Time is up'}</h1>
+        {!game.podium.length && <p>{game.podium_size ? 'The results are ready. Await the announcement.' : 'This session has ended.'}</p>}
+        <div className="cc-podium">{game.podium.map(row=><article className="cc-podium-entry" key={row.place}>
+          <span className="cc-podium-place">{['Champion','Second place','Third place'][row.place-1]}</span>
+          <h2>{row.label}</h2><strong>{row.score} pts</strong>
+        </article>)}</div>
       </div>}
       {game.kind==='live' && game.leaderboard && <><h2>{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
-      {game.kind==='quran' && (game.guided&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p>{game.closed&&game.errors?.length>0&&<p lang="ar" dir="rtl" className="qr-summary">{[...new Set(game.errors)].map(i=>game.passage.lines.flat()[i]).join(' • ')}</p>}<div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage?<Passage game={game}/>:game.phase==='finished' ? <Results rows={game.results} quran/> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
+      {game.kind==='quran' && !game.ended_early && (game.guided&&game.count>0&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)&&!game.question_number?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p><div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage&&!game.closed&&!game.paused?<Passage game={game} publicView/>:game.phase==='finished' ? <div><h1>Category results</h1>{[...new Set(game.results?.map(row=>row.category))].map(category=><section key={category}><h2>{category}</h2><Results rows={game.results.filter(row=>row.category===category)}/></section>)}</div> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.question_number ? 'Question '+game.question_number+' / '+(game.question_total??game.count) : game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
       {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}
     </main>
-    <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? game.me?.label+' · '+game.me?.score+' pts' : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
+    <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? game.me?.label+(game.me?.score!=null?' · '+game.me.score+' pts':'') : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
   </section>
 }

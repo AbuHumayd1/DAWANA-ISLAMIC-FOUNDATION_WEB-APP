@@ -78,3 +78,8 @@
 .cc-quest-classes .cc-card { min-width: 0; margin: 0; }
 .cc-quest-classes summary { cursor: pointer; padding-block: .75rem; }
 .cc-quest-classes .cc-primary { width: 100%; margin-top: .75rem; }
+
+.cc-judge-invites ul { list-style:none; padding:0; margin:.5rem 0; }
+.cc-judge-invites li { display:grid; gap:.45rem; padding-block:.65rem; border-block-end:1px solid currentColor; min-width:0; }
+.cc-judge-invites li p { margin:0; }
+.cc-judge-invites input { width:100%; min-width:0; }

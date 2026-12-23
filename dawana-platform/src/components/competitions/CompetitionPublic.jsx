@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import CompetitionStage from './CompetitionStage'
-import { publicGame } from './competitionApi'
+import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
 
 function retrieve(key) { try { return localStorage.getItem(key) } catch { return null } }
-function store(key,value) { try { localStorage.setItem(key,value) } catch { /* private mode */ } }
+function store(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } }
 
 export function CompetitionJoin() {
   const [params] = useSearchParams()
@@ -36,57 +36,91 @@ export function CompetitionJoin() {
   </form></div>
 }
 
-export function CompetitionPlay() {
+export function CompetitionPlay({ projector = false }) {
   const { id }=useParams()
-  const [token]=useState(()=>window.location.hash.slice(1)||retrieve('dic-competition:'+id))
+  const tokenKey = (projector ? 'dic-projector:' : 'dic-competition:') + id
+  const [token]=useState(()=>window.location.hash.slice(1)||retrieve(tokenKey))
   const [game,setGame]=useState(null)
   const [connected,setConnected]=useState(false)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const pendingKey='dic-pending:'+id
   const pending=useRef(null)
-  useEffect(()=>{try{pending.current=JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey])
+  useEffect(()=>{try{pending.current=projector ? null : JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey,projector])
   const inFlight=useRef(false)
+  const closed=useRef(false)
   useEffect(()=>{
-    if(token){store('dic-competition:'+id,token); if(window.location.hash)history.replaceState(null,'',window.location.pathname)}
-  },[id,token])
+    if(token && store(tokenKey,token) && window.location.hash)history.replaceState(history.state,'',window.location.pathname+window.location.search)
+  },[tokenKey,token])
   useEffect(()=>{
+    closed.current=false
     if(!token){setError('Open your contestant, projector or audience join link.');return}
     let stopped=false, timer
     const controller=new AbortController()
+    const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
     async function poll(){
+      timer=null
+      let interval = 1200
       try {
-        const next=await publicGame('/play/'+id+'/',token,null,controller.signal)
+        const next=await fetchState('/play/'+id+'/')
+        if (next.role === 'participant') throw new Error('Open this link in the dedicated participant window.')
+        if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
+        if (next.kind==='quran') interval = 650
+        if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
+          interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
+        }
+        interval=competitionPollDelay(interval,next)
         if(!stopped){
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
-          if(p&&((p.action==='select'&&next.selected===p.tile)||(p.action==='answer'&&next.submitted&&next.selected_answer===p.option&&(next.kind==='live'?next.index===p.index:next.match===p.match&&next.selected===p.tile)))){pending.current=null;store(pendingKey,'null')}
-          if(pending.current)setError('A selection was saved on this device but not confirmed by the server. Retry only while this turn is open.')
-          else setError('')
+          const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile && (next.answer_generation ?? 0)===(p.answer_generation ?? 0))
+          const saved = sameTurn && next.submitted && next.selected_answer===p.option
+          const obsolete = p && (p.action==='select' ? next.phase!=='board' : !sameTurn || !['question','steal','answer','steal_answer'].includes(next.phase))
+          if (saved || obsolete) {
+            pending.current=null
+            store(pendingKey,'null')
+          }
+          if (!inFlight.current) setError(pending.current ? 'Connection recovered. Retry your answer while time remains.' : '')
         }
-      }catch(e){if(!stopped){setConnected(false);setError(e.message)}}
-      if(!stopped)timer=setTimeout(poll,1500)
+      } catch(e) {
+        if(stopped)return
+        setConnected(false)
+        setError(e.message)
+        if(e.status===404){
+          closed.current=true
+          setGame(null)
+          pending.current=null
+          if (!projector) store(pendingKey,'null')
+          return
+        }
+      }
+      if(!stopped)timer=setTimeout(poll,interval)
     }
+    function visible() {
+      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
+    }
+    document.addEventListener('visibilitychange',visible)
     poll()
-    return ()=>{stopped=true;controller.abort();clearTimeout(timer)}
-  },[id,token,pendingKey])
+    return ()=>{document.removeEventListener('visibilitychange',visible);stopped=true;controller.abort();clearTimeout(timer)}
+  },[id,token,pendingKey,projector])
   async function action(body){
-    if(inFlight.current)return
+    if(inFlight.current || closed.current || projector)return
     inFlight.current=true
     setBusy(true);setError('')
     pending.current=body
     store(pendingKey,JSON.stringify(body))
     try {
       const next=await publicGame('/play/'+id+'/',token,body)
+      if(closed.current)return
       setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g)
       pending.current=null
       store(pendingKey,'null')
-    }catch(e){setError(e.message+' — check the saved state before retrying.')}
+    }catch(e){if(!closed.current)setError(e.message+' — check the saved state before retrying.')}
     finally{inFlight.current=false;setBusy(false)}
   }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
-    <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>
+    {(game || !error) && <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>}
   </div>
 }

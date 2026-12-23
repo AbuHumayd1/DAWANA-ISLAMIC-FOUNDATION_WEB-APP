@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { participantRequest } from '../../services/participantApi'
 import './PortalPhase3.css'
 
-export function PasswordField({ value, onChange, autoComplete = 'current-password', label = 'Password', required = true }) {
+export function PasswordField({ value, onChange, autoComplete = 'current-password', label = 'Password', required = true, name, error }) {
   const [visible, setVisible] = useState(false)
-  return <label>{label}<span className="cp-password-field"><input aria-label={label} required={required} maxLength={128} type={visible ? 'text' : 'password'} autoComplete={autoComplete} value={value} onChange={event => onChange(event.target.value)} /><button type="button" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{visible&&<path d="M3 3l18 18"/>}</svg></button></span></label>
+  return <label>{label}<span className="cp-password-field"><input name={name} aria-label={label} aria-invalid={error ? true : undefined} aria-describedby={error && name ? name + "-error" : undefined} required={required} maxLength={128} type={visible ? 'text' : 'password'} autoComplete={autoComplete} value={value} onChange={event => onChange(event.target.value)} /><button type="button" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{visible&&<path d="M3 3l18 18"/>}</svg></button></span>{error && <small id={name ? name + "-error" : undefined} role="alert" className="dic-field-validation">{error}</small>}</label>
 }
 
 export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, onTransition, recoveryAvailable = false, recoveryLoading = false, onCheckRecovery }) {
@@ -18,7 +18,7 @@ export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, 
     {recoveryAvailable ? <div className="portal-id-actions"><button type="button" disabled={busy} onClick={() => onRecover('reset')}>Forgot Password</button><button type="button" disabled={busy} onClick={() => onRecover('setup')}>First-Time Account Setup</button></div> : onCheckRecovery ? <button type="button" className="cp-text-button" disabled={busy} onClick={onCheckRecovery}>Recover using booking contact</button> : <p role="status">{recoveryLoading ? 'Checking secure recovery options…' : 'Contact DIC support for account recovery.'}</p>}
   </section>
   return <div className="cp-account-login"><form onSubmit={event => { event.preventDefault(); const secret = password; setPassword(''); onLogin({ identifier, password: secret, remember_device: remember }) }}>
-    <fieldset disabled={!enabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
+    <fieldset disabled={!enabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
       <label className="cp-remember-device"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Keep me signed in</label>
       <button className="button" type="submit">{busy ? 'Signing in…' : 'Sign In'}</button></fieldset>
   </form>{!enabled && <p role="status">Password sign-in is currently unavailable. Please try again or use booking verification.</p>}
@@ -33,7 +33,7 @@ export function PortalCredentialRecovery({ busy, onSubmit }) {
     <p>Enter the one-use code issued after DIC support verifies your booking. Valid for 15 minutes. Never share your password.</p>
     <form onSubmit={event => { event.preventDefault(); const body = { token, username, password, password_confirmation: confirmation }; setToken(''); setPassword(''); setConfirmation(''); onSubmit(body) }}><fieldset disabled={busy}>
       <label>Administrator-issued recovery code<input required minLength={43} maxLength={43} type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} /></label>
-      <label>Choose your username<input required maxLength={40} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} /></label>
+      <label>Choose your username<input required maxLength={40} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)} /></label>
       <PasswordField value={password} onChange={setPassword} autoComplete="new-password" label="New password" />
       <PasswordField value={confirmation} onChange={setConfirmation} autoComplete="new-password" label="Confirm password" />
       <button type="submit" className="button">Update credentials</button></fieldset></form>
@@ -57,7 +57,7 @@ export function PortalAccountSettings({ capabilities, run, onVerify, busy }) {
     {status && !status.fresh_otp && <><p>Verify your booking contact to update account access.</p><button type="button" className="button" onClick={onVerify}>Verify booking contact</button></>}
     {status?.fresh_otp && <>
       {!status.account ? <><form onSubmit={event => { event.preventDefault(); submit('/auth/account/activate/', { username, email, password, password_confirmation: passwordConfirmation }) }}><fieldset disabled={busy}>
-        <label>Choose a username<input required maxLength={40} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} /></label>
+        <label>Choose a username<input required maxLength={40} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)} /></label>
         <label>Verified booking email<input required type="email" maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /></label><small>Use the booking email you verified.</small>
         <PasswordField value={password} onChange={setPassword} autoComplete="new-password" label="New password (up to 128 characters)" /><PasswordField value={passwordConfirmation} onChange={setPasswordConfirmation} autoComplete="new-password" label="Confirm password" /><button type="submit" className="button">Create sign-in account</button></fieldset></form>
         <p>Already have an account and verified another booking with the same primary contact?</p><form onSubmit={event => { event.preventDefault(); submit('/auth/account/link-booking/', { identifier, password: linkPassword }) }}><fieldset disabled={busy}><label>Existing account email or username<input required maxLength={254} value={identifier} autoComplete="username" onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={linkPassword} onChange={setLinkPassword} /><button className="button">Link this verified booking</button></fieldset></form></>

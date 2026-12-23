@@ -1,26 +1,62 @@
 """Permissioned internet-only competition API. No mutations of camper records."""
 import hashlib
 import secrets
+from datetime import timedelta
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.contrib.auth import get_user_model, logout
 from django.db import transaction
+from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.authentication import BaseAuthentication, SessionAuthentication, get_authorization_header
+from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.renderers import JSONRenderer
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from dic.participant_api import PortalView
 from dic.feedback_services import portal_item
 from dic.allocation import paid_participants
-from dic.models import AcademicAssignment, AcademicClass, CampEdition, House, HouseAllocation
-from dic.operations_api import OperationsBaseView, _edition_from_request
+from dic.models import AcademicAssignment, AcademicClass, CampEdition, CampEnrollment, House, HouseAllocation
+from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition_from_request
+from .camper_points import freeze_kahoot_points
 from . import engine, recitation
+from .kahoot_bank import APTITUDE_REFERENCE, aptitude_question_filter
 from .models import Access, Audit, Event, Question
+from .rehearsal import make_open_play_state
+
+
+def sync_response(request, state):
+    """Opt-in role-specific conditional polling; never bypass authentication or deadline handling.
+
+    A revision is a digest of the actual authorized projection (not merely the
+    event version: access/connection metadata can change independently).
+    Always send current server time and event version, even if the visible
+    projection has not changed. Private-only writes do not resend public state.
+    No intermediary or browser caching of sensitive representations.
+    """
+    known = request.query_params.get('sync')
+    if request.method != 'GET' or known is None:
+        response = Response(state)
+        response['Cache-Control'] = 'no-store'
+        return response
+    # Draft Quest/number-only participant omit a clock in legacy projections.
+    server_time = state.get('server_time', timezone.now().timestamp())
+    material = {key: value for key, value in state.items() if key not in ('server_time', 'version')}
+    revision = hashlib.sha256(JSONRenderer().render(material)).hexdigest()
+    if known.isascii() and secrets.compare_digest(known, revision):
+        response = Response({'sync_revision': revision, 'unchanged': True,
+                             'server_time': server_time,
+                             **({'version': state['version']} if 'version' in state else {})})
+    else:
+        response = Response({**state, 'server_time': server_time, 'sync_revision': revision})
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 def enabled():
@@ -63,10 +99,54 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def judge_invite_digest(token):
+    # Separate judge links from the digest namespace used by display, player
+    # and participant routes, including when rolling back to an older release.
+    return digest('judge-invitation:' + token)
+
+
 def issue(event, role, **kwargs):
     token = secrets.token_urlsafe(32)
-    access = Access.objects.create(event=event, role=role, digest=digest(token), **kwargs)
+    access = Access.objects.create(event=event, role=role,
+                                   digest=judge_invite_digest(token) if role == 'judge' else digest(token),
+                                   **kwargs)
     return token, access
+
+
+JUDGE_INVITE_LIFETIME = timedelta(hours=24)
+
+
+def active_judge_invites(event):
+    return Access.objects.filter(event=event, role='judge',
+                                 created_at__gt=timezone.now() - JUDGE_INVITE_LIFETIME)
+
+
+def judge_invite_summary(access):
+    return {'id': access.pk, 'expires_at': access.created_at + JUDGE_INVITE_LIFETIME,
+            'recently_seen': bool(cache.get(f'dic-judge-seen:{access.pk}'))}
+
+
+class NamedJudge:
+    # A session-scoped principal, never a database user or a staff account.
+    is_authenticated = True
+    is_active = True
+    is_staff = False
+
+    def __init__(self, event, slot_id):
+        self.event_id = event.pk
+        self.pk = slot_id
+        self.name = event.state['judge_slots'][str(slot_id)]
+
+    def has_perm(self, permission):
+        return permission == 'dic_competitions.judge_event'
+
+
+def configured_judge_ids(state):
+    ids = state.get('judge_ids', [])
+    slots = state.get('judge_slots', {})
+    eligible = {u.pk for u in get_user_model().objects.filter(pk__in=[v for v in ids if v > 0], is_active=True, is_staff=True)
+                if perm(u, 'judge_event')}
+    return [v for v in ids if v in eligible or (v < 0 and isinstance(slots.get(str(v)), str) and slots[str(v)].strip())]
 
 
 def snapshot(question):
@@ -74,7 +154,66 @@ def snapshot(question):
 
 
 def questions(e, bank):
-    return [snapshot(q) for q in Question.objects.filter(edition=e, bank=bank, approved_by__isnull=False)]
+    approved = Question.objects.filter(edition=e, bank=bank, approved_by__isnull=False)
+    return [snapshot(question) for question in approved.exclude(aptitude_question_filter())]
+
+
+def reserved_kahoot_questions(edition):
+    states = Event.objects.filter(edition=edition, kind='live',
+                                  state__counts_toward_leaderboard=True).values_list('state', flat=True)
+    return {question['id'] for state in states if not state.get('rehearsal')
+            for question in state.get('bank', [])}
+
+
+def kahoot_availability(edition, ranked=False):
+    available = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
+        Q(bank='live') | Q(bank__startswith='live:')
+    ).exclude(aptitude_question_filter())
+    if ranked:
+        available = available.exclude(pk__in=reserved_kahoot_questions(edition))
+    return dict(available.values('bank').annotate(total=Count('pk')).values_list('bank', 'total'))
+
+
+def new_game_pin():
+    for _ in range(20):
+        candidate = str(secrets.randbelow(900000) + 100000)
+        if not Event.objects.filter(pin=candidate).exists():
+            return candidate
+    raise ValidationError('Try again to generate a PIN.')
+
+
+def reset_kahoot(event, actor):
+    state = event.state
+    valid(not state.get('counts_toward_leaderboard') and 'camper_points' not in state,
+          'Ranked games cannot be reset.')
+    valid(not state.get('rehearsal'), 'Use a normal Kahoot session to play again.')
+    if state.get('parent'):
+        parent = get_object_or_404(Event.objects.select_for_update(), pk=state['parent'], edition=event.edition)
+        valid(parent.state.get('paused') and parent.state['phase'] != 'finished',
+              'The main competition has resumed. Start a new Kahoot.')
+    bank_size = len(state['bank'])
+    bank_key = 'live:' + state['class_label'] if state.get('mode') == 'classroom' else 'live'
+    pool = questions(event.edition, bank_key)
+    valid(len(pool) >= bank_size,
+          f'The selected Kahoot bank has {len(pool)} approved questions. This game needs {bank_size}.')
+    rng = secrets.SystemRandom()
+    previous = {question['id'] for question in state['bank']}
+    fresh_questions = engine.balanced_deck([q for q in pool if q['id'] not in previous], rng)
+    previous_questions = engine.balanced_deck([q for q in pool if q['id'] in previous], rng)
+    bank = (fresh_questions + previous_questions)[:bank_size]
+    rng.shuffle(bank)
+    fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
+                              state.get('speed_points', 500))
+    for key in ('mode', 'parent', 'class_id', 'class_label', 'format'):
+        if key in state:
+            fresh[key] = state[key]
+    fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1)
+    event.pin = new_game_pin()
+    event.save(update_fields=['pin'])
+    # Projector access survives the reset. Players must join the new lobby.
+    Access.objects.filter(event=event, role='player').delete()
+    event.state = fresh
+    persist(event, 'reset', actor, {'previous_phase': state['phase'], 'players': len(state['players'])})
 
 
 def quest_counts(primary, ties):
@@ -98,36 +237,89 @@ def valid_event_state(event, role, access=None):
                       readiness=dict(**quest_counts(primary, ties), matches=engine.match_count(state['config']), required=engine.match_count(state['config'])*draft_config(state)['questions']))
     else:
         result = engine.projection(event.state, event.kind, role, timezone.now().timestamp(), access)
-    result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version)
+    result.update(id=str(event.pk), kind=event.kind, name=event.name, version=event.version, role=role)
     if event.state.get('guided'):
-        result.update(recitation.project(event.state, role))
+        if role == 'participant':
+            s = event.state
+            pid = s['current']
+            rounds = s['rounds'][pid]
+            last = rounds[-1] if rounds else None
+            result = {key: result[key] for key in ('current', 'phase', 'paused', 'id', 'kind', 'version', 'role')}
+            result.update(count=len(s['decks'][pid]), used=[r['slot'] for r in rounds],
+                          slot=last['slot'] if last else None, closed=bool(last and last['closed']),
+                          can_select=not last)
+        else:
+            result.update(recitation.project(event.state, role))
+        if event.state.get('question_scoring'):
+            result.update(recitation.live_projection(event.state, role))
+        if role == 'display':
+            # Audience reads the open passage, never marking details or future questions.
+            if 'slot' in result and not result.get('closed'):
+                result['question_number'] = result['slot'] + 1
+                result['question_total'] = result.get('count')
+            else:
+                result.pop('passage', None)
+                result.pop('tracking', None)
+            for key in ('errors', 'cursor', 'count', 'used', 'ready_to_mark', 'question_scoring', 'slot'):
+                result.pop(key, None)
         if role == 'display' and 'results' in result:
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
+    result['rehearsal'] = event.state.get('rehearsal', False)
+    if role == 'host':
+        result['projector_access_id'] = Access.objects.filter(
+            event=event, role='display',
+        ).values_list('pk', flat=True).first()
+        result['open_play'] = event.state.get('open_play', False)
     if event.kind == 'quest':
+        result['instant'] = event.state.get('instant', False)
         result['class_label'] = event.state.get('class_label')
     if event.kind == 'live':
         result.update(mode=event.state.get('mode', 'intermission'), class_label=event.state.get('class_label'))
         if role == 'host':
             result['parent'] = event.state.get('parent')
+            result['counts_toward_leaderboard'] = event.state.get('counts_toward_leaderboard', False)
+            result['generation'] = event.state.get('generation', 0)
     if event.kind == 'live' and role in ('host', 'display'):
         result['pin'] = event.pin
     return result
 
 
 def persist(event, action, actor=None, details=None):
+    if event.kind == 'live':
+        freeze_kahoot_points(event.state, timezone.localdate())
     event.version += 1
     event.save(update_fields=['state', 'version'])
+    if isinstance(actor, NamedJudge):
+        details = {**(details or {}), 'judge_slot': actor.pk, 'judge_name': actor.name}
+        actor = None
     Audit.objects.create(event=event, actor=actor, action=action, details=details or {})
+
+
+def refresh_deadline(event):
+    state = event.state
+    timed = ((event.kind == 'live' and state.get('format') == 'sprint' and state['phase'] == 'question')
+             or (event.kind == 'quest' and state.get('instant') and state['phase'] in ('question', 'steal')))
+    deadline = state.get('deadline') if timed else None
+    if deadline is None or state.get('paused') or timezone.now().timestamp() < deadline:
+        return event
+    with transaction.atomic():
+        locked = Event.objects.select_for_update().get(pk=event.pk)
+        if not locked.state.get('ended_early') and engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp()):
+            persist(locked, 'deadline')
+        return locked
 
 
 def transition(fn, *args):
     try:
-        fn(*args)
+        return fn(*args)
     except engine.RuleError as exc:
         raise ValidationError({"detail":str(exc)}) from exc
 
 
 def assigned_judge(event, user):
+    if isinstance(user, NamedJudge):
+        return (user.event_id == event.pk and user.pk in event.state.get('judge_ids', [])
+                and str(user.pk) in event.state.get('judge_slots', {}))
     return perm(user, 'judge_event') and ('judge_ids' not in event.state or user.pk in event.state['judge_ids'])
 
 
@@ -139,8 +331,20 @@ def judge_ids(values, required):
     return values
 
 
+def quest_houses(e):
+    return list(House.objects.filter(edition=e, status=House.Status.ACTIVE,
+                                     purpose=House.Purpose.PARTICIPANTS).order_by('gender', 'pk'))
+
+
+def automatic_quest_teams(houses):
+    valid(len(houses) == 8 and sum(h.gender == House.Gender.MALE for h in houses) == 4 and
+          sum(h.gender == House.Gender.FEMALE for h in houses) == 4,
+          'Quest needs four active boys’ houses and four active girls’ houses in this edition.')
+    return [dict(id=h.pk, name=h.name, colour=h.badge_colour, representative=None) for h in houses]
+
+
 def quest_teams(e, cls, reps):
-    houses = list(House.objects.filter(edition=e, status='active', purpose='participants').order_by('pk'))
+    houses = quest_houses(e)
     valid(len(houses) == 8 and isinstance(reps, dict) and set(reps) <= {str(h.pk) for h in houses}, 'Select representatives from the eight official houses.')
     paid = set(str(pk) for pk in paid_participants(e).values_list('pk', flat=True))
     teams = []
@@ -156,9 +360,18 @@ def quest_teams(e, cls, reps):
     return teams
 
 
+CANCELLED_QUEST = Q(kind='quest', state__ended_early=True) & Q(state__ended_early__isnull=False)
+
+
+def require_open_quest(event):
+    if event.kind == 'quest' and event.state.get('ended_early'):
+        raise NotFound('This match or tournament has ended.')
+
+
 def quest_readiness(e, state):
     used = set()
-    for old in Event.objects.filter(edition=e, kind='quest'):
+    for old in Event.objects.filter(edition=e, kind='quest', state__class_label=state['class_label']).filter(
+            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(CANCELLED_QUEST):
         used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
         for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
             used.update(r['question'] for r in histories)
@@ -176,8 +389,30 @@ def start_quest(e, state):
         active = engine.quest_state(teams, primary, ties, **draft_config(state))
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
-    active.update(class_id=cls.pk, class_label=cls.name)
+    active.update(class_id=cls.pk, class_label=cls.name, instant=state.get('instant', False))
     return active
+
+
+AUTOMATIC_QUEST_QUESTIONS = 20
+
+
+def class_quest_state(e, cls, open_play=False):
+    teams = automatic_quest_teams(quest_houses(e))
+    if open_play:
+        # Loaded drafts are usable for a private run while the official bank is being reviewed.
+        primary = [snapshot(q) for q in Question.objects.filter(edition=e, bank=cls.name)]
+        ties = [snapshot(q) for q in Question.objects.filter(edition=e, bank='tie:' + cls.name)]
+    else:
+        primary, ties = quest_readiness(e, {'class_label': cls.name})
+    try:
+        state = engine.quest_state(teams, primary, ties, 10, 5, AUTOMATIC_QUEST_QUESTIONS,
+                                   30, 15, fixed_pairings=True, single_match=open_play)
+    except engine.RuleError as exc:
+        raise ValidationError({'detail': str(exc)}) from exc
+    state.update(class_id=cls.pk, class_label=cls.name, instant=True, staged_selection=True)
+    if open_play:
+        state.update(open_play=True, rehearsal=True, single_match=True)
+    return state
 
 
 def quran_setup(e, d):
@@ -220,25 +455,31 @@ class RosterView(CompetitionOfficial):
     def get(self, request):
         require_perm(request.user, 'host_event')
         e = edition(request)
-        houses = list(House.objects.filter(edition=e, status='active', purpose='participants').values('id', 'name', 'badge_colour'))
+        houses = [dict(id=h.pk, name=h.name, badge_colour=h.badge_colour, gender=h.gender) for h in quest_houses(e)]
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values('id', 'name'))
         paid = list(paid_participants(e).values('pk', 'full_name'))
         allocations = dict(HouseAllocation.objects.filter(edition=e, status='allocated').values_list('participant_id', 'house_id'))
         assigned = dict(AcademicAssignment.objects.filter(edition=e, academic_class__active=True).values_list('participant_id', 'academic_class_id'))
+        numbers = dict(CampEnrollment.objects.filter(edition=e).values_list('participant_id', 'participant_number'))
+        house_names = dict(House.objects.filter(edition=e).values_list('pk', 'name'))
+        class_names = {c['id']: c['name'] for c in classes}
         campers = [dict(id=str(p['pk']), name=p['full_name'], academic_class=assigned.get(p['pk']),
-                        house=allocations.get(p['pk'])) for p in paid]
+                        house=allocations.get(p['pk']), participant_number=numbers.get(p['pk']),
+                        house_name=house_names.get(allocations.get(p['pk'])),
+                        class_name=class_names.get(assigned.get(p['pk']))) for p in paid]
         judges = [dict(id=u.pk, name=u.get_full_name() or u.get_username()) for u in get_user_model().objects.filter(is_active=True, is_staff=True) if perm(u, 'judge_event')]
         quests = {}
-        for event in Event.objects.filter(edition=e, kind='quest'):
+        for event in Event.objects.filter(edition=e, kind='quest').filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)):
             state = event.state
             if 'class_id' not in state:
                 continue
-            summary = dict(id=str(event.pk), phase=state['phase'], scheduled_at=event.scheduled_at)
+            summary = dict(id=str(event.pk), phase=state['phase'], paused=state.get('paused',False), scheduled_at=event.scheduled_at)
             if state['phase'] == 'draft':
                 summary.update(matches=engine.match_count(state['config']), questions=draft_config(state)['questions'],
                                saved=sum(bool(team['representative']) for team in state['teams']))
             quests[state['class_id']] = summary
-        return Response(dict(edition=e.pk, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
+        return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e),
+                             ranked_kahoot_availability=kahoot_availability(e, ranked=True), quest_questions=AUTOMATIC_QUEST_QUESTIONS, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -249,15 +490,16 @@ class BankView(CompetitionOfficial):
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values_list('name', flat=True))
         requirements = {}
         for name in classes:
-            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).first()
+            event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
             if event and event.state['phase'] != 'draft':
                 requirements[name] = dict(allocated=True, primary=len(event.state['bank']), required=len(event.state['bank']), ties=len(event.state['ties']))
             else:
                 primary, ties = quest_readiness(e, {'class_label': name})
                 requirements[name] = dict(allocated=False, **quest_counts(primary, ties),
                     matches=engine.match_count(event.state['config']) if event else 7,
-                    required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 70)
-        return Response(dict(classes=classes, readiness=requirements, rows=list(Question.objects.filter(edition=e).order_by('-pk').values(
+                    required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 7*AUTOMATIC_QUEST_QUESTIONS)
+        bank_questions = Question.objects.filter(edition=e).exclude(aptitude_question_filter())
+        return Response(dict(classes=classes, readiness=requirements, rows=list(bank_questions.order_by('-pk').values(
             'id', 'bank', 'prompt', 'options', 'correct', 'reference', 'subject', 'difficulty', 'approved_by_id')[:2000])))
 
     @transaction.atomic
@@ -272,7 +514,8 @@ class BankView(CompetitionOfficial):
                   and len(set(ids)) == len(ids), 'Select 1–200 distinct questions.')
             if data['action'] == 'approve_bulk':
                 valid(data.get('confirmed') is True, 'Confirm that all answers and references have been reviewed.')
-            selected = list(Question.objects.select_for_update().filter(edition=e, pk__in=ids))
+            selected = list(Question.objects.select_for_update().filter(edition=e, pk__in=ids)
+                            .exclude(aptitude_question_filter()))
             valid(len(selected) == len(ids), 'One or more questions cannot be approved.')
             for q in selected:
                 if q.approved_by_id is None:
@@ -302,6 +545,8 @@ class BankView(CompetitionOfficial):
                               subject=string(row.get('subject', ''), 120, False),
                               difficulty=string(row.get('difficulty', ''), 20, False))
                 ref = values['reference'].lower()
+                if bank == 'live' or bank.startswith('live:'):
+                    valid(ref != APTITUDE_REFERENCE.lower(), 'The general aptitude pack has been retired from DIC Kahoot.')
                 valid(not ref.startswith('[camp]') or ref.startswith('[camp] '),
                       'Include a textbook reference after [camp].')
                 duplicate = Question.objects.filter(edition=e, bank=bank, prompt__iexact=values['prompt'])
@@ -309,7 +554,8 @@ class BankView(CompetitionOfficial):
                     duplicate = duplicate.exclude(pk=row['id'])
                 valid(not duplicate.exists(), 'This question already exists in the bank.')
                 if row.get('id'):
-                    q = get_object_or_404(Question.objects.select_for_update(), edition=e, pk=row['id'], approved_by__isnull=True)
+                    editable = Question.objects.select_for_update().exclude(aptitude_question_filter())
+                    q = get_object_or_404(editable, edition=e, pk=row['id'], approved_by__isnull=True)
                     for key, value in values.items():
                         setattr(q, key, value)
                     q.save()
@@ -326,11 +572,11 @@ class EventsView(CompetitionOfficial):
         if not (perm(request.user, 'host_event') or perm(request.user, 'judge_event')):
             raise PermissionDenied('Competition official permission required.')
         e = edition(request)
-        records = Event.objects.filter(edition=e).order_by('-created_at')
+        records = Event.objects.filter(edition=e).exclude(CANCELLED_QUEST).order_by('-created_at')
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, guided=r.state.get('guided',False), phase=r.state['phase'],
-                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False)) for r in records[:200]]))
+                              scheduled_at=r.scheduled_at, class_label=r.state.get('class_label'), paused=r.state.get('paused',False), ended_early=r.state.get('ended_early',False), rehearsal=r.state.get('rehearsal',False)) for r in records[:200]]))
 
     @transaction.atomic
     def post(self, request):
@@ -349,11 +595,52 @@ class EventsView(CompetitionOfficial):
         if d.get('scheduled_at'):
             valid(scheduled is not None and timezone.is_aware(scheduled), 'Provide a timezone-aware scheduled date.')
             local_date = timezone.localtime(scheduled, timezone.get_fixed_timezone(60)).date()
-            valid(e.camp_start_date <= local_date <= e.camp_end_date, 'Schedule within the camp edition.')
+            anytime = kind == 'live' and d.get('mode', 'intermission' if d.get('parent') else 'standalone') == 'standalone' and not d.get('counts_toward_leaderboard')
+            valid(anytime or e.camp_start_date <= local_date <= e.camp_end_date, 'Schedule within the camp edition.')
         pin = None
-        if kind == 'quest':
+        format_name = d.get('format')
+        valid(format_name in (None, 'classic', 'sprint'), 'Choose Classic or Sprint.')
+        if d.get('open_play') is True:
+            valid(kind in ('quest', 'quran') and scheduled is None, 'Open play starts without a schedule.')
+            if kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user, state__open_play=True).exclude(state__phase='finished')
+            if kind == 'quest':
+                cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d['class_id'], 1, 2**63-1))
+                existing = existing.filter(state__class_id=cls.pk).first()
+                if existing is not None:
+                    return Response(valid_event_state(existing, 'host'))
+                state = class_quest_state(e, cls, open_play=True)
+            else:
+                existing = existing.filter(state__class_id__isnull=True).first()
+                if existing is not None:
+                    return Response(valid_event_state(existing, 'host'))
+                state = make_open_play_state(kind, request.user.pk)
+        elif d.get('rehearsal') is True:
+            from .rehearsal import make_state
+            valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
+            if kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            state = make_state(kind, request.user.pk, format_name or 'classic')
+            if kind == 'quran':
+                state['private_projection'] = True
+        elif kind == 'quest':
             cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=d.get('class_id'))
-            valid(not Event.objects.filter(edition=e, kind='quest', state__class_id=cls.pk).exists(), 'This class already has a tournament.')
+            existing = Event.objects.select_for_update().filter(edition=e, kind='quest',
+                state__class_id=cls.pk).filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
+            if d.get('automatic') is True:
+                if existing is not None and existing.state['phase'] != 'draft':
+                    return Response(valid_event_state(existing, 'host'))
+                state = class_quest_state(e, cls)
+                if existing is not None:
+                    existing.state = state
+                    persist(existing, 'start_tournament', request.user)
+                    return Response(valid_event_state(existing, 'host'))
+                event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled,
+                                             created_by=request.user, state=state)
+                Audit.objects.create(event=event, actor=request.user, action='start_tournament')
+                return Response(valid_event_state(event, 'host'), status=201)
+            valid(existing is None, 'This class already has a tournament.')
             teams = quest_teams(e, cls, d.get('reps'))
             config = dict(direct=number(d.get('direct', 10), 1, 100), steal=number(d.get('steal', 5), 1, 100),
                 questions=number(d.get('questions', 10), 10, 30), direct_seconds=number(d.get('direct_seconds', 30), 5, 120),
@@ -361,7 +648,7 @@ class EventsView(CompetitionOfficial):
             valid(type(d.get('preliminaries', False)) is bool, 'Choose whether to include preliminaries.')
             config['preliminaries'] = d.get('preliminaries', False)
             valid(config['questions'] % 10 == 0, 'Choose 10, 20 or 30 questions per match.')
-            state = dict(phase='draft', teams=teams, config=config, class_id=cls.pk, class_label=cls.name)
+            state = dict(phase='draft', teams=teams, config=config, class_id=cls.pk, class_label=cls.name, instant=d.get('instant') is True)
             if not d.get('draft', False):
                 state = start_quest(e, state)
         elif kind == 'live':
@@ -373,35 +660,46 @@ class EventsView(CompetitionOfficial):
             if mode == 'intermission':
                 valid(bool(d.get('parent')), 'Choose a paused competition.')
                 parent = get_object_or_404(Event.objects.select_for_update(), edition=e, kind__in=['quest','quran'], pk=d['parent'])
+                valid(not parent.state.get('rehearsal'), 'Use an official paused competition for an intermission.')
                 valid(parent.state.get('paused') and parent.state['phase'] != 'finished', 'Pause the competition first.')
                 valid(not Event.objects.filter(edition=e, kind='live', state__parent=str(parent.pk)).exclude(state__phase='finished').exists(), 'An intermission is already open.')
             if mode == 'classroom':
                 cls = get_object_or_404(AcademicClass, edition=e, active=True, pk=number(d.get('class_id'),1,2**63-1))
-            count = number(d.get('questions', 5), 1, 20)
-            used = {q['id'] for old in Event.objects.filter(edition=e, kind='live') for q in old.state.get('bank', [])}
+            ranked = d.get('counts_toward_leaderboard', False)
+            valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
+                  'Select Classic or Sprint for ranked play.')
+            count = number(d.get('questions', 15), 1, 20)
+            used = reserved_kahoot_questions(e) if ranked else set()
             bank = [q for q in questions(e, 'live:' + cls.name if cls else 'live') if q['id'] not in used]
-            valid(len(bank) >= count, 'Approve more unused audience questions.')
-            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 20), 5, 60),
+            label = f'{cls.name} Kahoot bank' if cls else 'Open Kahoot bank'
+            valid(len(bank) >= count,
+                  f'{label} has {len(bank)} approved questions available. This game needs {count}.')
+            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state.update(mode=mode, parent=str(parent.pk) if parent else None)
             if cls:
                 state.update(class_id=cls.pk, class_label=cls.name)
-            for _ in range(20):
-                candidate = str(secrets.randbelow(900000) + 100000)
-                if not Event.objects.filter(pin=candidate).exists():
-                    pin = candidate
-                    break
-            valid(pin is not None, 'Try creating the game again.')
+            if format_name:
+                state['format'] = format_name
+            state['counts_toward_leaderboard'] = ranked
         elif kind == 'quran' and d.get('guided') is True:
-            valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True).exclude(state__phase='finished').exists(),
+            valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
+                  .filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').exists(),
                   'Open the existing Qur’an competition.')
-            panel = judge_ids(d.get('judge_ids'), 1)
-            valid(len(panel)<=10, 'Choose up to ten judges.')
+            live_hifz = d.get('live_hifz') is True
+            panel = judge_ids(d.get('judge_ids', []), 0 if live_hifz else 1)
+            valid(len(panel) <= (4 if live_hifz else 10),
+                  'Choose up to four judges for live Hifz.' if live_hifz else 'Choose up to ten judges.')
             state = recitation.setup(panel)
+            if live_hifz:
+                state['question_scoring'] = True
+            state['private_projection'] = d.get('private_projection') is True
         elif kind == 'quran':
             state = quran_setup(e, d)
         else:
             raise ValidationError('Choose a competition.')
+        if kind == 'live':
+            pin = new_game_pin()
         event = Event.objects.create(edition=e, kind=kind, name=name, scheduled_at=scheduled, created_by=request.user,
                                      pin=pin, state=state)
         Audit.objects.create(event=event, actor=request.user, action='create')
@@ -409,13 +707,39 @@ class EventsView(CompetitionOfficial):
 
 
 class EventView(CompetitionOfficial):
+    judge_only = False
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response['Cache-Control'] = 'no-store'
+        response['Referrer-Policy'] = 'no-referrer'
+        return response
+
+    def get_event(self, request, pk, lock=False):
+        records = Event.objects.select_for_update() if lock else Event.objects.all()
+        if self.judge_only:
+            event = get_object_or_404(records, pk=pk, kind='quran')
+            if request.user.pk not in event.state.get('judge_ids', []) or not assigned_judge(event, request.user):
+                raise Http404
+            # Score writes recheck under the event lock; revocation cannot race
+            # with a write authenticated before the host revoked the invitation.
+            if isinstance(request.auth, Access) and not active_judge_invites(event).filter(
+                    pk=request.auth.pk, label=str(request.user.pk)).exists():
+                raise Http404
+            return event
+        event = get_object_or_404(records, pk=pk, edition=edition(request))
+        require_open_quest(event)
+        return event
+
     def get(self, request, pk):
-        event = get_object_or_404(Event, pk=pk, edition=edition(request))
-        role = 'host' if perm(request.user, 'host_event') else 'judge'
+        event = self.get_event(request, pk)
+        role = 'host' if not self.judge_only and perm(request.user, 'host_event') else 'judge'
         if role == 'judge':
             require_perm(request.user, 'judge_event')
             if event.kind != 'quran' or not assigned_judge(event, request.user):
                 raise PermissionDenied('You are not assigned to this Quran competition.')
+        event = refresh_deadline(event)
+        require_open_quest(event)
         result = valid_event_state(event, role)
         if role == 'host':
             result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
@@ -423,22 +747,67 @@ class EventView(CompetitionOfficial):
             result['current_id'] = event.state.get('current')
             result['can_judge'] = assigned_judge(event, request.user)
             result['is_lead'] = result['can_judge'] and request.user.pk == result.get('lead_id')
+            if role == 'host':
+                assigned_ids = [str(uid) for uid in event.state.get('judge_ids', [])]
+                result['judge_slots'] = event.state.get('judge_slots', {})
+                result['judge_access'] = {
+                    access.label: judge_invite_summary(access)
+                    for access in active_judge_invites(event).filter(label__in=assigned_ids)
+                }
+            if event.state.get('question_scoring') and result['can_judge']:
+                result.update(recitation.live_projection(event.state, role, judge=request.user.pk))
             result['my_marks'] = {key: marks.get(str(request.user.pk)) for key, marks in event.state['marks'].items()}
-        return Response(result)
+        if role == 'judge':
+            result['judge_name'] = request.user.name if isinstance(request.user, NamedJudge) else (request.user.get_full_name() or request.user.get_username())
+            if isinstance(request.auth, Access):
+                cache.set(f'dic-judge-seen:{request.auth.pk}', True, timeout=15)
+            result['entries'] = [entry for entry in result['entries'] if entry['id'] == result['current_id']]
+            result['my_marks'] = {key: value for key, value in result['my_marks'].items()
+                                  if key == result['current_id']}
+            for key in ('results', 'scored', 'registration', 'lead_id'):
+                result.pop(key, None)
+        return sync_response(request, result)
 
     @transaction.atomic
     def post(self, request, pk):
-        event = get_object_or_404(Event.objects.select_for_update(), pk=pk, edition=edition(request))
+        event = self.get_event(request, pk, lock=True)
         d = request.data
         valid(isinstance(d, dict), 'Send a JSON object.')
         a = d.get('action')
+        if self.judge_only and a not in (*recitation.LEAD_ACTIONS, *recitation.LIVE_JUDGE_ACTIONS, 'judge', 'track_position'):
+            raise PermissionDenied('This desk accepts judging actions only.')
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
-            valid(a in ('issue', 'resume'), 'Resume the competition first.')
+            valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early'), 'Resume the competition first.')
+        if a == 'track_position':
+            valid(event.kind == 'quran' and s.get('guided'), 'Tracking is available for guided recitation only.')
+            host = not self.judge_only and perm(request.user, 'host_event')
+            lead = assigned_judge(event, request.user) and bool(s.get('judge_ids')) and request.user.pk == s['judge_ids'][0]
+            if not (host or lead):
+                raise PermissionDenied('Only the host or lead judge can move the shared reading position.')
+            transition(recitation.apply_tracking, s, d)
+            persist(event, a, request.user, {k: d[k] for k in ('entry', 'slot', 'mode', 'position') if k in d})
+            return self.get(request, pk)
+        if event.kind == 'quran' and s.get('question_scoring'):
+            if a in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question'):
+                require_perm(request.user, 'judge_event')
+                current_rounds = s.get('rounds', {}).get(s.get('current'), [])
+                lead_only = (a in ('official_intervention', 'official_undo') or
+                             (a == 'complete_question' and current_rounds and current_rounds[-1].get('private_scoring')))
+                if lead_only and request.user.pk != next(iter(s.get('judge_ids', [])), None):
+                    raise PermissionDenied('Only the lead judge may control official interventions or finish the passage.')
+                if not assigned_judge(event, request.user):
+                    raise PermissionDenied('You are not assigned to this competition.')
+                if transition(recitation.apply_live_judge, s, a, d, request.user.pk):
+                    persist(event, a, request.user, {k: d[k] for k in (
+                        'entry', 'slot', 'action_id', 'kind', 'cursor', 'occurrence', 'voice') if k in d})
+                return self.get(request, pk)
+            valid(a not in (*recitation.LEAD_ACTIONS, 'judge', 'pick'),
+                  'Use the question-level judging and participant workspaces.')
         if s.get('guided') and a in recitation.LEAD_ACTIONS:
-            if not assigned_judge(event, request.user) or request.user.pk != s['judge_ids'][0]:
-                raise PermissionDenied('Only the lead judge controls the recitation.')
+            if not assigned_judge(event, request.user):
+                raise PermissionDenied('You are not assigned to this competition.')
             valid(d.get('version') == event.version, 'The question changed. Check the current passage.')
             transition(recitation.apply, s, a, d)
             current = s['rounds'][s['current']][-1]
@@ -465,27 +834,157 @@ class EventView(CompetitionOfficial):
                 persist(event, a, request.user, {'entry': s['current'], 'marks': values})
             return Response(dict(saved=True, version=event.version))
         require_perm(request.user, 'host_event')
+        if a == 'save_judge_panel':
+            valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] == 'ready' and
+                  not s['marks'] and not any(s['rounds'].values()), 'Configure the panel before recitations begin.')
+            rows = d.get('judges')
+            valid(isinstance(rows, list) and len(rows) in (3, 4) and all(isinstance(row, dict) for row in rows),
+                  'Configure three or four judges.')
+            lead = number(d.get('lead_index', 0), 0, len(rows)-1)
+            slots = s.setdefault('judge_slots', {})
+            ids = []
+            names = set()
+            for row in rows:
+                name = string(row.get('name'), 80)
+                valid(name.casefold() not in names, 'Choose distinct judge names.')
+                names.add(name.casefold())
+                uid = row.get('id')
+                if uid is None:
+                    # A retry after a lost response must not create duplicate
+                    # named identities or rotate a usable invitation.
+                    existing = next((int(k) for k, old in slots.items()
+                                     if old.casefold() == name.casefold() and int(k) in s['judge_ids']), None)
+                    if existing is None:
+                        uid = min([0, s.get('last_judge_slot', 0), *[int(k) for k in slots]]) - 1
+                        s['last_judge_slot'] = uid
+                        slots[str(uid)] = name
+                    else:
+                        uid = existing
+                else:
+                    valid(type(uid) is int and uid in configured_judge_ids(s), 'Choose an existing assigned judge.')
+                    if uid < 0:
+                        slots[str(uid)] = name
+                valid(uid not in ids, 'Choose distinct judges.')
+                ids.append(uid)
+            valid(set(s['judge_ids']) <= set(ids), 'Keep assigned judges; remove any unneeded named slot explicitly first.')
+            ids.insert(0, ids.pop(lead))
+            s.update(judge_ids=ids, judges=len(ids))
+            invites = {}
+            for uid in ids:
+                label = str(uid)
+                if not active_judge_invites(event).filter(label=label).exists():
+                    Access.objects.filter(event=event, role='judge', label=label).delete()
+                    token, access = issue(event, 'judge', label=label)
+                    invites[label] = dict(token=token, judge_access_id=access.pk,
+                                          expires_at=judge_invite_summary(access)['expires_at'])
+            persist(event, a, request.user, {'judges': ids, 'lead_id': ids[0],
+                                            'new_invites': list(invites)})
+            response = self.get(request, pk)
+            response.data['judge_invites'] = invites
+            return response
+        if a == 'close_projector':
+            displays = Access.objects.filter(event=event, role='display')
+            count, _ = displays.filter(pk=number(d.get('access_id'), 1, 2**63-1)).delete()
+            if count:
+                Audit.objects.create(event=event, actor=request.user, action='close_projector')
+            return Response(dict(projector_access_id=displays.values_list('pk', flat=True).first()))
+        if a == 'close_judge_invite':
+            valid(event.kind == 'quran', 'Judge invites are for Qur’an competitions only.')
+            judge_id = number(d.get('judge_id'), -2**31, 2**63-1)
+            access_id = number(d.get('access_id'), 1, 2**63-1)
+            removed, _ = Access.objects.filter(event=event, role='judge', label=str(judge_id),
+                                                pk=access_id).delete()
+            if removed:
+                persist(event, a, request.user, {'judge': judge_id})
+            # A stale revocation request must not revoke a replacement.
+            current = active_judge_invites(event).filter(label=str(judge_id)).first()
+            return Response(dict(judge_access=judge_invite_summary(current) if current else None,
+                                 version=event.version))
         if a == 'issue':
             role = d.get('role')
+            if role == 'judge':
+                valid(event.kind == 'quran' and not s.get('ended_early') and s['phase'] != 'finished',
+                      'This Qur’an judging session is not open.')
+                judge_id = number(d.get('judge_id'), -2**31, 2**63-1)
+                valid(judge_id in configured_judge_ids(s),
+                      'Select an assigned judge.')
+                label = str(judge_id)
+                valid(not active_judge_invites(event).filter(label=label).exists(),
+                      'This judge already has an active invitation. Revoke it to create another.')
+                Access.objects.filter(event=event, role='judge', label=label).delete()
+                token, access = issue(event, role, label=label)
+                persist(event, 'issue_judge_invite', request.user, {'judge': judge_id})
+                response = Response(dict(token=token, judge_access_id=access.pk,
+                                         expires_at=judge_invite_summary(access)['expires_at'], version=event.version))
+                response['Cache-Control'] = 'no-store'
+                return response
             valid(s['phase'] != 'draft', 'Start the tournament before issuing links.')
             if role == 'seat':
                 valid(event.kind == 'quest' and s['phase'] != 'finished', 'No active match.')
                 seat = number(d.get('seat'), 0, 1)
                 Access.objects.filter(event=event, role='seat', match=s['match'], seat=seat).delete()
                 token, _ = issue(event, role, seat=seat, match=s['match'])
+            elif role == 'participant':
+                valid(event.kind == 'quran' and s.get('question_scoring') and s.get('current'),
+                      'Call a contestant before opening the participant screen.')
+                contestant = s['current']
+                Access.objects.filter(event=event, role=role).delete()
+                token, _ = issue(event, role, label=contestant)
             elif role == 'display':
-                Access.objects.filter(event=event, role='display').delete()
-                token, _ = issue(event, role)
+                valid(not s.get('ended_early'), 'This competition has ended.')
+                valid(not Access.objects.filter(event=event, role=role).exists(),
+                      'A projector link is already active. Close it before creating another.')
+                token, display_access = issue(event, role)
             else:
                 raise ValidationError('Invalid access role.')
             Audit.objects.create(event=event, actor=request.user, action='issue_access', details={'role': role})
-            return Response(dict(token=token))
+            response = dict(token=token)
+            if role == 'display':
+                response['projector_access_id'] = display_access.pk
+            return Response(response)
         # Joining and answering increment the durable version without changing
         # the active audience question. Phase/index is a safe host command
         # precondition for Live, avoiding contention with concurrent joins.
-        live_precondition = (event.kind == 'live' and a in ('start', 'resolve')
+        live_precondition = (event.kind == 'live' and a in ('start', 'resolve', 'leaderboard', 'pause', 'resume')
+                             and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'end_early':
+            valid(event.kind in ('quest', 'quran') and s['phase'] not in ('finished', 'draft'), 'No active competition.')
+            if s.get('open_play') and event.created_by_id != request.user.pk:
+                raise PermissionDenied('Only the host who opened this game can end it.')
+            valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(event.pk))
+                  .exclude(state__phase='finished').exists(), 'End the Kahoot break first.')
+            s.update(phase='finished', paused=False, deadline=None, ended_early=True)
+            if event.kind == 'quest':
+                # Keep the event identity and closure audit, with no playable match state.
+                event.state = {key: s[key] for key in (
+                    'phase', 'ended_early', 'class_id', 'class_label', 'rehearsal', 'open_play',
+                ) if key in s}
+                Access.objects.filter(event=event).delete()
+                persist(event, a, request.user)
+                return Response(dict(ended_early=True))
+            s.update(registration=False, current=None)
+            Access.objects.filter(event=event, role='display').delete()
+            Access.objects.filter(event=event, role='judge').delete()
+            persist(event, a, request.user)
+            return self.get(request, pk)
+        if a == 'reset_open_play':
+            valid(event.kind in ('quest', 'quran') and s.get('open_play'), 'Only open play can be restarted.')
+            if event.created_by_id != request.user.pk:
+                raise PermissionDenied('Only the host who opened this game can restart it.')
+            if event.kind == 'quran':
+                require_perm(request.user, 'judge_event')
+            if event.kind == 'quest':
+                valid(s.get('class_id'), 'Open Quest from its class page to use the camp questions.')
+                cls = get_object_or_404(AcademicClass, pk=s['class_id'], edition=event.edition, active=True)
+                event.state = class_quest_state(event.edition, cls, open_play=True)
+            else:
+                event.state = make_open_play_state(event.kind, request.user.pk)
+            Access.objects.filter(event=event, role='seat').delete()
+            Access.objects.filter(event=event, role='judge').delete()
+            persist(event, a, request.user)
+            return self.get(request, pk)
         if event.kind == 'quest':
             if s['phase'] == 'draft':
                 cls = get_object_or_404(AcademicClass, edition=event.edition, active=True, pk=s['class_id'])
@@ -522,16 +1021,54 @@ class EventView(CompetitionOfficial):
                 return Response(valid_event_state(event, 'host'))
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':
-            transition(engine.live_action, s, a, now)
+            if a == 'reset':
+                reset_kahoot(event, request.user)
+                return Response(valid_event_state(event, 'host'))
+            transition(engine.live_command, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
-            if s.get('guided') and a in ('call','pick','absent','restore'):
+            if s.get('guided') and a == 'enable_live_hifz':
+                valid(s['phase'] == 'ready' and not s['marks'] and not any(s['rounds'].values()),
+                      'Do not change judging mode once recitation has started.')
+                valid(len(s['judge_ids']) in (3, 4), 'Assign three or four judges.')
+                if not s.get('question_scoring'):
+                    Access.objects.filter(event=event, role='display').delete()
+                s['question_scoring'] = True
+            elif s.get('question_scoring') and a == 'save_contestant':
+                valid(s['phase'] == 'ready' and not any(s['rounds'].values()),
+                      'Contestant setup is locked once recitation starts.')
+                pid = string(d.get('entry'), 80)
+                camper = next((p for p in paid_participants(event.edition) if str(p.pk) == pid), None)
+                valid(camper is not None, 'Choose an eligible camper.')
+                registration = s['registration']
+                s['registration'] = True
+                try:
+                    transition(recitation.register, s, pid, camper.full_name, d.get('parts'))
+                finally:
+                    s['registration'] = registration
+            elif s.get('question_scoring') and a == 'open_selected':
+                transition(recitation.open_selection, s, d)
+            elif s.get('question_scoring') and a == 'configure_deductions':
+                valid(s['phase'] == 'ready' and not any(s['rounds'].values()),
+                      'Deductions are locked once the competition begins.')
+                transition(recitation.configure_deductions, s, d.get('deductions'))
+            elif s.get('guided') and a == 'configure_distribution':
+                transition(recitation.set_distribution, s, d.get('category'), d.get('regions'))
+            elif s.get('guided') and a in ('call','pick','absent','restore'):
+                if s.get('question_scoring') and a == 'call' and s['phase'] == 'ready':
+                    valid(len(s['judge_ids']) in (3, 4) and
+                          set(configured_judge_ids(s)) == set(s['judge_ids']),
+                          'Assign three or four eligible judges before starting recitation. Camper registration can remain open meanwhile.')
+                    transition(recitation.validate_decks, s)
                 transition(recitation.apply, s, a, d)
+                if s.get('question_scoring') and a in ('call','absent'):
+                    s['selected_slot'] = None
+                    Access.objects.filter(event=event, role='participant').delete()
             elif s.get('guided') and a == 'registration':
                 valid(s['phase']=='ready' and type(d.get('open')) is bool, 'Registration is locked.')
                 s['registration'] = d['open']
             elif a in ('pause','resume'):
-                valid(s['phase'] == 'ready' or (s['phase'] == 'reciting' and
+                valid((s.get('question_scoring') and s['phase'] == 'reciting') or s['phase'] == 'ready' or (s['phase'] == 'reciting' and
                       ((s.get('guided') and not s['current']) or len(s['marks'].get(s['current'], {})) >= s['judges'])), 'Wait until all judges finish scoring.')
                 if a == 'resume':
                     valid(not Event.objects.filter(edition=event.edition, kind='live', state__parent=str(pk)).exclude(state__phase='finished').exists(),
@@ -543,11 +1080,42 @@ class EventView(CompetitionOfficial):
                 replacement = quran_setup(event.edition, d)
                 valid('judge_ids' in replacement, 'Assign authorised judges before saving.')
                 event.state = replacement
+                Access.objects.filter(event=event, role='judge').exclude(
+                    label__in=list(map(str, replacement['judge_ids']))).delete()
+            elif a in ('add_judge_slot', 'remove_judge_slot'):
+                valid(s.get('question_scoring') and s['phase'] == 'ready' and not s['marks'] and not any(s['rounds'].values()),
+                      'Configure named judges before starting recitations.')
+                slots = s.setdefault('judge_slots', {})
+                if a == 'add_judge_slot':
+                    valid(len(s['judge_ids']) < 4, 'At most four judges may be assigned.')
+                    name = string(d.get('name'), 80)
+                    valid(name.casefold() not in {n.casefold() for n in slots.values()}, 'Choose distinct judge names.')
+                    slot_id = min([0, s.get('last_judge_slot', 0), *[int(k) for k in slots]]) - 1
+                    s['last_judge_slot'] = slot_id
+                    slots[str(slot_id)] = name
+                    s['judge_ids'].append(slot_id)
+                else:
+                    slot_id = number(d.get('judge_id'), -2**31, -1)
+                    valid(str(slot_id) in slots, 'Choose an existing named judge.')
+                    del slots[str(slot_id)]
+                    s['judge_ids'].remove(slot_id)
+                    Access.objects.filter(event=event, role='judge', label=str(slot_id)).delete()
+                s['judges'] = len(s['judge_ids'])
             elif a == 'assign_judges':
                 valid(s['phase'] == 'ready' and not s['marks'], 'Assign judges before recitations begin.')
-                s['judge_ids'] = judge_ids(d.get('judge_ids'), s['judges'])
+                if s.get('question_scoring') or (s.get('guided') and d.get('live_hifz') is True):
+                    panel = judge_ids(d.get('judge_ids'), 0)
+                    panel.extend(v for v in s.get('judge_ids', []) if v < 0 and str(v) in s.get('judge_slots', {}))
+                    valid(len(panel) <= 4, 'Assign up to four judges.')
+                    if not s.get('question_scoring'):
+                        Access.objects.filter(event=event, role='display').delete()
+                    s.update(judge_ids=panel, judges=len(panel), question_scoring=True)
+                else:
+                    s['judge_ids'] = judge_ids(d.get('judge_ids'), s['judges'])
                 if s.get('guided'):
                     valid(len(s['judge_ids'])==s['judges'], 'Keep the same number of judges.')
+                Access.objects.filter(event=event, role='judge').exclude(
+                    label__in=list(map(str, s['judge_ids']))).delete()
             elif a == 'call':
                 entry = next((x for x in s['entries'] if x['id'] == d.get('entry')), None)
                 valid(entry is not None, 'Choose a contestant.')
@@ -558,21 +1126,120 @@ class EventView(CompetitionOfficial):
                 valid(judge in s['marks'].get(entry, {}), 'Existing mark required.')
                 reason = string(d.get('reason'), 500)
                 values = d.get('marks')
-                valid(isinstance(values, dict) and set(values) == set(s['criteria']), 'Mark every criterion.')
                 before = s['marks'][entry][judge]
-                s['marks'][entry][judge] = {k: number(v, 0, s['criteria'][k]) for k, v in values.items()}
+                valid(isinstance(values, dict) and set(values) == set(before), 'Mark every criterion.')
+                limits = dict(s['criteria'], Memorisation=50) if s.get('question_scoring') and 'Memorisation' in before else s['criteria']
+                if s.get('question_scoring'):
+                    valid(all(type(v) in (int, float) and 0 <= v <= limits[k]
+                              for k, v in values.items()), 'Marks must be within the criterion limits.')
+                    s['marks'][entry][judge] = {k: round(v, 4) for k, v in values.items()}
+                else:
+                    s['marks'][entry][judge] = {k: number(v, 0, s['criteria'][k]) for k, v in values.items()}
                 persist(event, a, request.user, {'reason': reason, 'before': before, 'after': s['marks'][entry][judge], 'entry': entry, 'judge': judge})
                 return Response(valid_event_state(event, 'host'))
+            elif a == 'rehearsal_register' and s.get('rehearsal') and s.get('guided'):
+                valid(s['phase'] == 'ready', 'Register before calling the practice contestant.')
+                s['registration'] = True
+                transition(recitation.register, s, s['entries'][0]['id'], 'Maryam (sample)', d.get('parts'))
+                s['registration'] = False
+            elif a == 'schedule_contestant' and s.get('guided'):
+                target = next((entry for entry in s['entries'] if entry['id'] == d.get('entry')), None)
+                valid(target is not None, 'Choose a registered contestant.')
+                raw = string(d.get('scheduled_at'), 40, False)
+                try:
+                    date = parse_datetime(raw) if raw else None
+                except ValueError as exc:
+                    raise ValidationError('Enter a valid date and time.') from exc
+                if raw:
+                    valid(date and timezone.is_aware(date), 'Include a timezone.')
+                    day = timezone.localtime(date, timezone.get_fixed_timezone(60)).date()
+                    valid(event.edition.camp_start_date <= day <= event.edition.camp_end_date,
+                          'Schedule within the camp dates.')
+                target['scheduled_at'] = date.isoformat() if date else None
             elif a == 'publish':
                 required = len(s['entries']) - len(s.get('absent', []))
                 valid(required > 0 and len(engine.quran_results(s)) == required, 'All required marks must be saved before publication.')
                 s.update(phase='finished', current=None)
             else:
                 raise ValidationError('Unknown Quran competition action.')
-        persist(event, a, request.user, {'entry': d['entry']} if a in ('absent','restore') else None)
+        details = None
+        if a in ('absent', 'restore', 'schedule_contestant'):
+            details = {'entry': d['entry']}
+        if a == 'save_contestant':
+            details = {'entry': d['entry'], 'parts': d['parts']}
+        if a == 'configure_deductions':
+            details = {'deductions': s['deductions']}
+        if a == 'add_judge_slot':
+            details = {'judge_slot': s['last_judge_slot'], 'judge_name': s['judge_slots'][str(s['last_judge_slot'])]}
+        if a == 'remove_judge_slot':
+            details = {'judge_slot': d['judge_id']}
+        if a == 'configure_distribution':
+            details = {'category': d['category'], 'regions': d['regions']}
+        persist(event, a, request.user, details)
         if event.state.get('guided'):
             return self.get(request, pk)
         return Response(valid_event_state(event, 'host'))
+
+
+class JudgeInviteAuthentication(BaseAuthentication):
+    # An invitation authenticates one judge only on this event's judge desk.
+    def authenticate_header(self, request):
+        return 'Bearer'
+
+    def authenticate(self, request):
+        raw = get_authorization_header(request)
+        if not raw:
+            return None
+        scheme, _, token = raw.partition(b' ')
+        if scheme.lower() != b'bearer' or len(token) != 43 or not token.isascii():
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        event = Event.objects.filter(pk=request.parser_context['kwargs']['pk'], kind='quran').first()
+        if event is None:
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        access = active_judge_invites(event).filter(digest=judge_invite_digest(token.decode('ascii'))).first()
+        if access is None or not access.label.lstrip('-').isdecimal():
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        uid = int(access.label)
+        if uid < 0 and str(uid) in event.state.get('judge_slots', {}):
+            judge = NamedJudge(event, uid)
+        else:
+            judge = get_user_model().objects.filter(pk=uid, is_active=True, is_staff=True).first()
+        if not judge or uid not in event.state.get('judge_ids', []) or not assigned_judge(event, judge):
+            raise AuthenticationFailed('This judge invitation is unavailable.')
+        return judge, access
+
+
+class JudgeDesk(EventView):
+    # Session auth still works. An invite never establishes a Django session,
+    # and is not accepted by any other endpoint.
+    authentication_classes = (JudgeInviteAuthentication, SessionAuthentication)
+    permission_classes = (IsAuthenticated,)
+    judge_only = True
+
+    def initial(self, request, *args, **kwargs):
+        enabled()
+        APIView.initial(self, request, *args, **kwargs)
+        if not request.user.is_active or not (request.user.is_staff or isinstance(request.user, NamedJudge)):
+            raise PermissionDenied('Active judging access required.')
+
+
+class JudgeLogin(OperationsLoginView):
+    def allows_account(self, user):
+        enabled()
+        event = Event.objects.filter(pk=self.kwargs['pk'], kind='quran').first()
+        return bool(user.is_staff and event and user.pk in event.state.get('judge_ids', [])
+                    and assigned_judge(event, user))
+
+    def account_response(self, user):
+        return {'signed_in': True}
+
+
+class JudgeLogout(CompetitionOfficial):
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request):
+        logout(request)
+        return Response(status=204)
 
 
 class JoinThrottle(AnonRateThrottle):
@@ -620,7 +1287,7 @@ class CamperQuranView(PortalView):
         raw = request.query_params.get('item_id', '')
         valid(raw.isascii() and raw.isdigit() and len(raw)<=18, 'Choose a camper.')
         item = portal_item(request, int(raw))
-        event = Event.objects.filter(edition=item.order.edition, kind='quran', state__guided=True).exclude(state__phase='finished').first()
+        event = Event.objects.filter(edition=item.order.edition, kind='quran', state__guided=True).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').first()
         if not event:
             return Response(dict(open=False, parts=[]))
         entry = next((x for x in event.state['entries'] if x['id']==str(item.participant_id)), {})
@@ -634,7 +1301,10 @@ class CamperQuranView(PortalView):
         item = portal_item(request, number(d.get('item_id'),1,2**63-1))
         pid = str(item.participant_id)
         event = get_object_or_404(Event.objects.select_for_update(),edition=item.order.edition,kind='quran',
-                                  state__guided=True, state__registration=True, pk=d.get('event'))
+                                  state__guided=True, pk=d.get('event'))
+        valid(event.state.get('registration') and event.state['phase'] == 'ready',
+              'Camper registration is closed.')
+        valid(not event.state.get('rehearsal'), 'Use the practice roster for rehearsal.')
         valid(paid_participants(item.order.edition, [item.participant_id]).filter(pk=pid).exists(),
               'A confirmed camper registration is required.')
         s = event.state
@@ -685,17 +1355,27 @@ class CamperKahootView(PortalView):
 
 class PlayView(PublicCompetition):
     def get_access(self, request, event):
+        require_open_quest(event)
         auth = request.headers.get('Authorization', '')
         if not auth.startswith('Bearer ') or len(auth) > 100:
             raise Http404
-        return get_object_or_404(Access, event=event, digest=digest(auth[7:]))
+        access = get_object_or_404(Access.objects.exclude(role='judge'), event=event, digest=digest(auth[7:]))
+        if access.role == 'display' and event.state.get('ended_early'):
+            raise NotFound('This competition has ended.')
+        if access.role == 'participant' and (
+                event.kind != 'quran' or not event.state.get('question_scoring') or
+                event.state.get('current') != access.label or event.state['phase'] != 'reciting'):
+            raise Http404
+        return access
 
     def get(self, request, pk):
         event = get_object_or_404(Event, pk=pk)
         access = self.get_access(request, event)
         if access.role == 'seat' and access.match != event.state['match']:
             raise NotFound('This contestant link has expired.')
-        return Response(valid_event_state(event, access.role, access))
+        event = refresh_deadline(event)
+        require_open_quest(event)
+        return sync_response(request, valid_event_state(event, access.role, access))
 
     @transaction.atomic
     def post(self, request, pk):
@@ -706,22 +1386,42 @@ class PlayView(PublicCompetition):
         valid(isinstance(d, dict), 'Send a JSON object.')
         now = timezone.now().timestamp()
         a = d.get('action')
+        if access.role == 'participant' and a == 'select':
+            if transition(recitation.choose_question, s, access.label, d.get('slot')):
+                persist(event, a, details={'access': access.pk, 'slot': d['slot']})
+            return Response(valid_event_state(event, access.role, access))
         if access.role == 'seat' and event.kind == 'quest':
             valid(access.match == s['match'], 'This contestant link has expired.')
             if a == 'select':
                 valid(d.get('version') == event.version, 'The board changed; refresh and select again.')
-                transition(engine.quest_select, s, d.get('tile'), access.seat)
+                valid(access.seat == engine.active_seat(s), 'It is not your selection turn.')
+                if s.get('staged_selection'):
+                    transition(engine.quest_select, s, d.get('tile'), access.seat)
+                else:
+                    transition(engine.quest_action, s, 'select', d, now)
             elif a == 'answer':
                 valid(d.get('tile') == s['selected'] and d.get('match') == s['match'], 'That question is no longer active.')
+                valid(d.get('answer_generation', 0) == s.get('answer_generation', 0),
+                      'The host reopened the answer. Select again.')
+                if s.get('instant'):
+                    saved = next((attempt for attempt in s.get('attempt', []) if attempt['seat'] == access.seat), None)
+                    if saved and saved['option'] == d.get('option'):
+                        return Response(valid_event_state(event, 'seat', access))
                 # Response loss can safely be retried for the same locked answer.
                 if s['phase'] in ('answer', 'steal_answer') and engine.active_seat(s) == access.seat and s['answer'] == d.get('option'):
                     return Response(valid_event_state(event, 'seat', access))
-                transition(engine.quest_submit, s, d.get('option'), access.seat, now)
+                valid(access.seat == engine.active_seat(s), 'It is not your answer turn.')
+                transition(engine.quest_action, s, 'submit', d, now)
             else:
                 raise ValidationError('Invalid contestant action.')
         elif access.role == 'player' and event.kind == 'live' and a == 'answer':
             valid(d.get('index') == s['index'], 'That question is no longer active.')
-            transition(engine.live_answer, s, str(access.pk), d.get('option'), now)
+            player = str(access.pk)
+            existing = s['answers'].get(player)
+            if existing and existing['option'] == d.get('option'):
+                return Response(valid_event_state(event, access.role, access))
+            transition(engine.live_answer, s, player, d.get('option'), now)
+            engine.advance_arena(s, 'live', now)
         else:
             raise PermissionDenied('This link cannot change the game.')
         persist(event, a, details={'access': access.pk})

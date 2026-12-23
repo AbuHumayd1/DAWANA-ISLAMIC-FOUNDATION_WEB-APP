@@ -508,7 +508,13 @@ class OperationsLoginView(APIView):
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
-    def post(self, request):
+    def allows_account(self, user):
+        return _can(user, "can_view_dic_operations")
+
+    def account_response(self, user):
+        return _user_data(user)
+
+    def post(self, request, **kwargs):
         username = request.data.get("username", "")
         password = request.data.get("password", "")
         if (
@@ -533,7 +539,7 @@ class OperationsLoginView(APIView):
         if (
             user is None
             or not user.is_active
-            or not _can(user, "can_view_dic_operations")
+            or not self.allows_account(user)
         ):
             return Response(
                 {"detail": "Invalid username or password."},
@@ -541,7 +547,7 @@ class OperationsLoginView(APIView):
             )
         login(request, user)
         request.session.set_expiry(settings.SESSION_COOKIE_AGE)
-        response = Response(_user_data(user))
+        response = Response(self.account_response(user))
         response["Cache-Control"] = "no-store"
         return response
 

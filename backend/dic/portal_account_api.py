@@ -22,10 +22,13 @@ class Credentials(serializers.Serializer):
 
 
 class Activation(serializers.Serializer):
-    username = serializers.CharField(max_length=40)
+    username = serializers.CharField(max_length=254, trim_whitespace=False)
     password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
     password_confirmation = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
     email = serializers.EmailField()
+
+    def validate_username(self, value):
+        return accounts.normalize_username(value)
 
     def validate(self, data):
         import secrets

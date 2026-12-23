@@ -21,7 +21,7 @@ test('main registration collects exactly one booking email and no participant em
   assert.doesNotMatch(html, /name="email"/)
   const source = fs.readFileSync(new URL('../pages/DIC.jsx', import.meta.url), 'utf8')
   assert.match(source, /PrimaryRegistrantFields contactOnly contact=\{bookingContact\}/)
-  assert.match(source, /PrimaryRegistrantFields readOnly participants=/)
+  assert.match(source, /PrimaryRegistrantFields readOnly contact=/)
   assert.doesNotMatch(source, /Field label="Email" name="email"|email: participant.email/)
 })
 test('booking contact is explicit and normalized without borrowing a child identity', () => {
@@ -40,7 +40,7 @@ test('pre-payment password and confirmation are required but separate from persi
   const html = renderToStaticMarkup(createElement(Fields, { contact: {}, onChange() {}, credentials: { username: '', password: '', password_confirmation: '' }, onCredentials() {} }))
   assert.equal((html.match(/type="password"/g) || []).length, 2)
   assert.match(html, /Username/)
-  assert.match(html, /autoComplete="username"/)
+  assert.match(html, /autoComplete="section-dic-account username"/)
   assert.throws(() => registrationCredentialsPayload({ password, password_confirmation: password }))
 })
 test('legacy optional setup keeps password confirmation while primary signup uses username', () => {
@@ -51,9 +51,35 @@ test('legacy optional setup keeps password confirmation while primary signup use
 })
 test('registration keeps private draft fields in memory and validates complete submission', () => {
   const source = fs.readFileSync(new URL('../pages/DIC.jsx', import.meta.url), 'utf8')
-  assert.match(source, /registrationSubmission\(flow, registrationCredentials, primaryRegistrantPayload, participantPayload, registrationCredentialsPayload\)/)
+  assert.match(source, /registrationSubmission\(flow, credentials, primaryRegistrantPayload, participantPayload, registrationCredentialsPayload\)/)
   const save = source.slice(source.indexOf('function saveFlow('), source.indexOf('function clearSavedFlow('))
   assert.doesNotMatch(save, /password|password_confirmation/)
   assert.match(save, /JSON.stringify\(privateDraft\(flow\)\)/)
   assert.match(source, /flow\.orderId \|\| busy \|\| flow\.submissionUncertain/)
+})
+
+test('a verified email or legacy username signs into an existing account only', () => {
+  const password = '  Legacy! Guardian Pass  '
+  for (const [identifier, expected] of [[' Guardian@Example.test ', 'guardian@example.test'], [' Legacy  Guardian ', 'legacy  guardian']]) {
+    assert.deepEqual(registrationCredentialsPayload({ mode: 'existing', username: identifier, password }), {
+      mode: 'existing', username: expected, password,
+    })
+  }
+  for (const username of ['guardian@example.test', 'admin']) {
+    assert.throws(() => registrationCredentialsPayload({ mode: 'create', username, password, password_confirmation: password }))
+  }
+})
+
+test('Pay Now and saved checkout recovery never resubmit portal credentials or camper details', () => {
+  const source = fs.readFileSync(new URL('../pages/DIC.jsx', import.meta.url), 'utf8')
+  const checkout = source.slice(source.indexOf('function Checkout('), source.indexOf('function Confirmation('))
+  assert.match(checkout, /onClick=\{onInitialize\}/)
+  assert.doesNotMatch(checkout, /registrationCredentials|createRegistrationOrder|Restore checkout/)
+  const create = source.slice(source.indexOf('const createOrder ='), source.indexOf('const recoverCheckout ='))
+  assert.match(create, /new FormData\(event.currentTarget\)/)
+  assert.match(create, /createRegistrationOrder\(payload, flow.idempotencyKey\)/)
+  assert.doesNotMatch(create, /initializeForOrder|initializePayment/)
+  const recover = source.slice(source.indexOf('const recoverCheckout ='), source.indexOf('const verifyCurrentPayment ='))
+  assert.match(recover, /getRegistrationOrder\(orderId, token\)/)
+  assert.doesNotMatch(recover, /createRegistrationOrder|registrationCredentialsPayload/)
 })

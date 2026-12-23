@@ -1,0 +1,110 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations
+before(async () => {
+  // Match the browser build's ESM handling for ZXing when SSR loads the host panel.
+  // Node 22 cannot infer all named exports from ZXing's CommonJS entry point.
+  server = await createServer({ configFile: false, ssr: { noExternal: ['@zxing/library'] }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
+  ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
+  ;({ Passage, RecitationDesk } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
+  ;({ JudgeInvitations } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
+})
+after(async () => { await server?.close() })
+
+test('participant presents one-tap numbered choices and never renders passage, reference or marks', () => {
+  const game = { current: { name: 'Synthetic contestant', category: 'One Juz' }, count: 4,
+    used: [0], selected_slot: 2, phase: 'reciting', closed: true,
+    passage: { lines: [['PRIVATE_TEXT']], start: 'PRIVATE_REFERENCE' }, my_question: { voice: 'PRIVATE_MARK' } }
+  const render = props => renderToStaticMarkup(createElement(ParticipantBoard, { game, connected: true, ...props }))
+  const selected = render({})
+  assert.match(selected, /Question 3 selected/)
+  assert.match(selected, /Question 1, completed/)
+  assert.doesNotMatch(selected, /PRIVATE_/)
+  assert.match(render({game:{...game,selected_slot:null}}), /aria-label="Question 2, available">2/)
+  assert.match(render({connected:false}), /Reconnecting/)
+})
+
+test('projector passage renders all lines RTL, without private correction styling or references', () => {
+  const lines = Array.from({length:15}, (_, n) => [`line-${n+1}`])
+  const game = { current: { name:'Synthetic contestant', category:'Two Ajzā’' }, question_number:4,
+    passage:{ lines, start:'PRIVATE_REF', end:'PRIVATE_REF' }, cursor:1, errors:[1] }
+  const html = renderToStaticMarkup(createElement(Passage, {game, publicView:true}))
+  assert.match(html, /dir="rtl" lang="ar"/)
+  assert.match(html, /line-15/)
+  assert.match(html, /Two Ajzā’ · Question 4/)
+  assert.doesNotMatch(html, /NaN/)
+  assert.doesNotMatch(html, /PRIVATE_REF|qr-current|qr-error|<button/)
+})
+
+test('all assigned question-scoring judges have correction and completion controls', () => {
+  const game = { id: 'test', guided: true, question_scoring: true, phase: 'reciting',
+    current_id: 'entry', current: { name: 'Synthetic contestant' }, judges: 3, slot: 0,
+    count: 4, interventions: 2, passage: { lines: [['word']] },
+    my_question: { undo_action_id: 'known' } }
+  const markup = is_lead => renderToStaticMarkup(createElement(RecitationDesk,
+    { game: { ...game, is_lead }, busy: false, host: false }))
+  assert.equal(markup(false), markup(true))
+  assert.match(markup(false), /Judge-corrected mistakes 2 of 3/)
+  assert.match(markup(false), /Judge correction \(−2\)/)
+  assert.match(markup(false), /Self-correction \(−1\)/)
+  assert.match(markup(false), /Finish passage/)
+  assert.doesNotMatch(markup(false), /Open question/)
+})
+
+test('Manage Judges initially exposes three names, lead choices and optional fourth without staff credentials', () => {
+  const game={id:'demo',phase:'ready',question_scoring:true,judge_ids:[],judge_slots:{}}
+  const html=renderToStaticMarkup(createElement(JudgeInvitations,{game,busy:false,roster:{judges:[]}}))
+  assert.match(html,/Manage Judges/)
+  for(let n=1;n<=3;n++) {
+    assert.match(html,new RegExp('Judge '+n+' name'))
+    assert.match(html,new RegExp('Lead judge '+n))
+  }
+  assert.doesNotMatch(html,/Judge 4 name|Username|Password|Email/)
+  assert.match(html,/Add fourth judge/)
+  assert.match(html,/Save judges &amp; generate invitations/)
+  assert.match(html,/type="submit"[^>]*disabled/)
+})
+test('Manage Judges preserves already assigned names and indicates connection and submission status', () => {
+  const game={id:'demo',phase:'ready',question_scoring:true,judge_ids:[-4,-3,-2],lead_id:-4,
+    judge_slots:{'-4':'Zayd','-3':'Umar','-2':'Amr'},judge_access:{'-4':{id:84,recently_seen:true},'-3':{id:85,recently_seen:false}},
+    judge_submissions:[-2]}
+  const html=renderToStaticMarkup(createElement(JudgeInvitations,{game,busy:false,roster:{judges:[]}}))
+  assert.match(html,/value="Zayd"/)
+  assert.match(html,/value="Umar"/)
+  assert.match(html,/Zayd · Lead/)
+  assert.match(html,/Connected/)
+  assert.match(html,/Disconnected/)
+  assert.match(html,/Submitted/)
+  assert.match(html,/Copy all invitations/)
+  assert.match(html,/Regenerate invitation/)
+  assert.doesNotMatch(html,/https?:\/\//)
+})
+test('new independent assessment gives every judge private corrections and only lead official intervention controls', () => {
+  const game = {id:'test',guided:true,question_scoring:true,private_scoring:true,phase:'reciting',
+    current_id:'entry',current:{name:'Synthetic contestant'},judges:3,slot:0,count:4,interventions:2,
+    passage:{lines:[['word']]},my_question:{undo_action_id:'mine',official_undo_action_id:'official',
+      scores:{Memorisation:10,Tajweed:7},actions:[{id:'mine',kind:'self_correction',cursor:0}]}}
+  const markup=is_lead=>renderToStaticMarkup(createElement(RecitationDesk,{game:{...game,is_lead},busy:false,host:false}))
+  for(const html of [markup(false),markup(true)]){
+    assert.match(html,/Private assessment/)
+    assert.match(html,/Official interventions 2 of 3/)
+    assert.match(html,/Undo private deduction/)
+    assert.match(html,/Your deduction history/)
+  }
+  assert.doesNotMatch(markup(false),/Official judge correction|Undo official intervention|Finish passage/)
+  assert.match(markup(true),/Official judge correction/)
+  assert.match(markup(true),/Undo official intervention/)
+  assert.match(markup(true),/Finish passage/)
+})
+test('pre-start named fourth judge removal is available only for a saved four-member panel', () => {
+  const game={id:'demo',phase:'ready',question_scoring:true,judge_ids:[-4,-3,-2,-1],lead_id:-4,
+    judge_slots:{'-4':'Zayd','-3':'Umar','-2':'Amr','-1':'Bilal'}}
+  const render=props=>renderToStaticMarkup(createElement(JudgeInvitations,{game:{...game,...props},busy:false,roster:{judges:[]}}))
+  assert.match(render({}),/>Remove judge</)
+  assert.doesNotMatch(render({phase:'reciting'}),/>Remove judge</)
+  assert.doesNotMatch(render({judge_ids:[-4,-3,-2]}),/>Remove judge</)
+})
