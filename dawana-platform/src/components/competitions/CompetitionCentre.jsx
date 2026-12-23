@@ -90,7 +90,7 @@ function QuestBracket({pairs, matches=[]}) {
         {Array.from({length:size},(_,slot)=>{
           const match = start + slot
           const pair = pairs[match]
-          const result = matches[match]
+          const result = matches.find((item, index) => (item.fixture ?? index) === match)
           return <div className="cc-fixture" key={match} aria-label={round+' match '+(slot+1)}>
             {(pair||Array.from({length:2},()=>null)).map((team,side)=><div key={team?.id??side}
               className={result?.winner.id===team?.id&&result?'cc-fixture-winner':undefined}>
@@ -102,6 +102,15 @@ function QuestBracket({pairs, matches=[]}) {
       </section>
     })}
   </div>
+}
+
+export function QuestFixturePicker({game,busy,action}) {
+  const ready = game.available_fixtures?.filter(slot=>slot!==game.match) || []
+  if (game.single_match || game.phase==='finished' || !ready.length) return null
+  return <section aria-label="Choose ready fixture">
+    <h3>Play another fixture</h3><p>Only unplayed matches can be switched. Existing results and question allocations are preserved.</p>
+    <div className="cc-actions">{ready.map(slot=><Btn key={slot} disabled={busy} onClick={()=>action('switch_fixture',{fixture:slot})}>{game.pairings[slot].map(team=>team.name).join(' vs ')}</Btn>)}</div>
+  </section>
 }
 
 function QuestClasses({roster, busy, open, create}) {
@@ -433,7 +442,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
       </div>}
       <details><summary>{game.kind==='quest'?'House links and audio':'Session links'}</summary><div className="cc-actions">
       {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} team link</Btn>)}
-      {links.map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
+      {links.filter(l=>game.kind!=='quest'||l.match===game.match).map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
       </div></details>
     </Card>
@@ -446,6 +455,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         {!game.single_match&&!game.preliminaries&&game.pairings&&<details><summary>View tournament bracket</summary>
           <QuestBracket pairs={game.pairings} matches={game.matches}/>
         </details>}
+        <QuestFixturePicker game={game} busy={busy} action={action}/>
         <details><summary>More match options</summary>{!game.rehearsal&&phase!=='finished'&&click('add_ties','Refresh approved tie-breaker reserve')}<h3>Audited score correction</h3><Fields><Field label="House"><select value={correction.seat} onChange={e=>setCorrection(x=>({...x,seat:number(e.target.value)}))}>{game.teams.map((t,i)=><option value={i} key={t.id}>{t.name}</option>)}</select></Field>
           <Field label="Corrected score"><input type="number" min={0} value={correction.score} onChange={e=>setCorrection(x=>({...x,score:number(e.target.value)}))}/></Field></Fields>
           <Field label="Reason"><input value={correction.reason} onChange={e=>setCorrection(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!correction.reason} onClick={()=>action('correct',correction)}>Record correction</Btn></details>
@@ -593,15 +603,15 @@ export default function CompetitionCentre({user}){
     } catch { /* The link remains available until the host leaves this page. */ }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play')setLinks([]);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
+  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play'||action==='switch_fixture')setLinks([]);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
   function issue(role,seat){
     const view=role==='participant'?window.open('', 'dic-hifz-participant-'+id, 'popup,width=580,height=760'):null
     run(async()=>{
       try {
-        const result=await postOfficial(eventPath(id),{action:'issue',role,seat})
+        const result=await postOfficial(eventPath(id),{action:'issue',role,seat,...(role==='seat'?{match:game.match}:{})})
         const label=role==='participant'?'Participant':game.teams[seat].name
         const url=role==='participant'?hifzParticipantLink(id,result.token):gameLink(id,result.token)
-        setLinks(list=>[...list.filter(link=>link.label!==label),{label,url}])
+        setLinks(list=>[...list.filter(link=>link.label!==label),{label,url,match:role==='seat'?game.match:undefined}])
         if(view) view.location.replace(url)
         else if(role==='participant') setError('The browser blocked the participant window. Open the link under Session links.')
       } catch(failure) {

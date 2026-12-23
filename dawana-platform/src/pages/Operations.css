@@ -1006,3 +1006,10 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 
 /* Command centre essentials: no repeated descriptions or oversized metric cards. */
 .ops-app.ops-executive .command-essential-metrics .ops-metric-card{min-height:0;padding:12px 14px}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy{display:flex;flex-direction:column;gap:6px;height:auto}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy>span{min-height:0;margin:0;font-size:12px}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy>strong{font-size:26px;line-height:1.2}.ops-app.ops-executive .command-essential-metrics{margin-bottom:0}.ops-app.ops-executive .camp-command-centre{padding-bottom:16px}
+
+/* Keep the password action inside the field without reducing the input target. */
+.ops-login-password{display:grid;gap:7px;min-width:0}
+.ops-login-password-input{position:relative;display:flex;align-items:center;min-width:0}
+.ops-login-page .ops-login-form .ops-login-password-input input{padding-inline-end:54px}
+.ops-login-password-input button{position:absolute;inset-inline-end:2px;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:7px;background:transparent;color:var(--heading);cursor:pointer}
+.ops-login-password-input button svg{width:20px;height:20px}

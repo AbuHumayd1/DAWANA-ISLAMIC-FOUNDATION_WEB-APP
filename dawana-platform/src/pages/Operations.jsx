@@ -246,12 +246,14 @@ function Operations() {
 function LoginPage({ onSubmit, error }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const submit = async (event) => {
     event.preventDefault()
     setSubmitting(true)
     setFormError('')
+    setPasswordVisible(false)
     await onSubmit(username, password)
       .catch((submitError) => setFormError(submitError.message))
       .finally(() => setSubmitting(false))
@@ -265,7 +267,7 @@ function LoginPage({ onSubmit, error }) {
         <div className="ops-login-heading"><span className="ops-eyebrow">Private workspace</span><h1>DIC Operations</h1><p>Sign in with your Dawana staff account to continue.</p></div>
         <form className="ops-login-form" onSubmit={submit}>
           <label>Username<input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-          <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <div className="ops-login-password"><label htmlFor="ops-login-password">Password</label><div className="ops-login-password-input"><input id="ops-login-password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-pressed={passwordVisible} aria-controls="ops-login-password" onClick={() => setPasswordVisible(value => !value)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{passwordVisible && <path d="M3 3l18 18"/>}</svg></button></div></div>
           {(error || formError) && <p className="ops-form-error" role="alert">{formError || error}</p>}
           <button className="ops-button ops-button-primary" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in securely'}<Icon name="arrow" /></button>
         </form>
