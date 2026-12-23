@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 cd backend
 # Deliberately failed, owner-gated one-time schema application. This NEVER
 # promotes the candidate; it preserves the currently live web service.
+if [[ "${DAWANA_CAMPER_RECOVERY_APPROVAL:-}" == 'APPROVE-DAWANA-DIC2026-CAMPER-RECOVERY-PERMISSION' ]]; then
+  if ! python -B -m config.dic2026_camper_recovery_permission; then
+    echo '[camper-recovery-permission] STOP: permission unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[camper-recovery-permission] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
 if [[ "${DAWANA_PR143_APPROVAL:-}" == 'APPROVE-DAWANA-PR143-COMPETITIONS' ]]; then
   if ! python -B -m config.pr143_competition_migration; then
     echo '[pr143-competition] STOP: migration unverified; old runtime retained.' >&2

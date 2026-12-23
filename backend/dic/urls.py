@@ -1,6 +1,7 @@
 from .ticket_api import CamperTicketsView, PaymentReturnTicketsView
 from .camp_release_api import CamperResourcesView,CamperRecordingView,CamperCertificateView
 from django.urls import path
+from .camper_recovery_api import CamperAccountRecoverySearchView, CamperAccountRecoveryView
 from dic_finance.api import FinanceView
 from dic_movement.api import ScanView, MovementView
 from .assisted_registration import AssistedRegistrationPreparationView, AssistedBookingCreateView
@@ -176,6 +177,8 @@ urlpatterns = [
         OperationsRegistrationDetailView.as_view(),
         name="operations-registration-detail",
     ),
+    path("operations/camper-account-recovery/search/", CamperAccountRecoverySearchView.as_view(), name="operations-camper-recovery-search"),
+    path("operations/camper-account-recovery/", CamperAccountRecoveryView.as_view(), name="operations-camper-recovery"),
     path(
         "operations/participants/",
         OperationsParticipantListView.as_view(),

@@ -1013,3 +1013,22 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 .ops-login-page .ops-login-form .ops-login-password-input input{padding-inline-end:54px}
 .ops-login-password-input button{position:absolute;inset-inline-end:2px;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:7px;background:transparent;color:var(--heading);cursor:pointer}
 .ops-login-password-input button svg{width:20px;height:20px}
+
+/* Private camper recovery: one search, one identity confirmation. */
+.camper-recovery { max-width: 760px; display:grid; gap:12px; }
+.camper-recovery .ops-page-heading { margin:0; }
+.camper-recovery .ops-filterbar { padding:12px; }
+.camper-recovery-search { flex:1 1 220px; min-width:0; }
+@media (max-width:760px) { .camper-recovery-search { flex:0 1 auto; width:100%; } }
+.camper-recovery-search input { font-size:16px!important; height:44px; min-height:44px; }
+.camper-recovery-results { display:grid; padding:0 12px; }
+.camper-recovery-row { border-bottom:1px solid var(--line); padding:14px 0; min-width:0; overflow-wrap:anywhere; }
+.camper-recovery-row:last-child { border-bottom:0; }
+.camper-recovery-row p { margin:4px 0; font-size:13px; }
+.camper-recovery-row .ops-button { margin-top:6px; min-height:44px; }
+.camper-recovery-confirm { padding:16px; overflow-wrap:anywhere; }
+.camper-recovery-confirm .ops-filterbar { padding:12px 0 0; border:0; }
+.camper-recovery-confirm label { display:flex; gap:10px; align-items:flex-start; margin:12px 0; min-height:44px; }
+.camper-recovery-confirm input[type=checkbox] { flex:0 0 20px; width:20px; height:20px; accent-color:var(--ops-green); }
+.camper-recovery .ops-button { min-height:44px; }
+.camper-recovery .ops-form-error,.camper-recovery [role=status] { padding:8px 12px; }

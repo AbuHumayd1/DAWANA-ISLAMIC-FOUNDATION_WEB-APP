@@ -155,9 +155,24 @@ class PopulatedRecovery(TransactionTestCase):
         executor = self.factory(self.connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
 
+    def historical_factory(self, connection):
+        # Rehearse the historical release graph ending at DIC 0051 and the
+        # first competition migration. Current 0052 was not part of that
+        # release's explicitly approved successor list. Only this test
+        # executor's target leaves are historical; the production executor,
+        # graph validator, exact migration operations and database are real.
+        executor = self.factory(connection)
+        leaf_nodes = executor.loader.graph.leaf_nodes
+        previous = {'dic': ('dic', '0051_additionalcampattendee'),
+                    'dic_competitions': ('dic_competitions', '0001_initial')}
+        def historical_leaves(app=None):
+            return sorted({previous.get(node[0], node) for node in leaf_nodes(app)})
+        executor.loader.graph.leaf_nodes = historical_leaves
+        return executor
+
     def run_recovery(self,mode='inspect',approval=None):
         from django.db import transaction
-        return recovery.execute(self.connection,transaction,self.factory,mode,self.expected,self.commit,approval)
+        return recovery.execute(self.connection,transaction,self.historical_factory,mode,self.expected,self.commit,approval)
 
     def approval(self,manifest):
         return dict(manifest=manifest,release_commit=self.commit,reviewed_plan_sha256=manifest['plan_sha256'],
@@ -265,14 +280,39 @@ class PopulatedRecovery(TransactionTestCase):
                 cursor.execute("CREATE UNIQUE INDEX dic_house_canonical_unique ON dic_house(edition_id,canonical_key) WHERE canonical_key<>''")
 
     def test_unexpected_pending_plan_is_rejected_without_applying_anything(self):
-        real=self.factory(self.connection)
+        real=self.historical_factory(self.connection)
         unexpected=importlib.import_module('dic.migrations.0041_phase_a_order_lifecycle').Migration('unexpected','dic')
         proxy=Mock(wraps=real);proxy.loader=real.loader;proxy.connection=self.connection
         proxy.migration_plan.return_value=real.migration_plan(real.loader.graph.leaf_nodes())+[(unexpected,False)]
-        with patch.object(self,'factory',return_value=proxy),self.assertRaises(recovery.Stop):
-            manifest=self.run_recovery()['manifest']
-            self.run_recovery('apply',self.approval(manifest))
+        with patch.object(self,'historical_factory',return_value=proxy),self.assertRaisesRegex(recovery.Stop,'UNRELATED_OR_MISSING_PENDING_PLAN'):
+            self.run_recovery()
         self.assertEqual(self.run_recovery()['manifest']['state'],'missing')
+
+    def test_current_permission_migration_rejected_by_historical_recovery_and_readiness(self):
+        from django.db import transaction
+        # Advance only this disposable database to the actual previous release.
+        # The current 0052 permission migration must remain unrelated to the
+        # historical 0042 recovery, and deployment cannot ignore its pending state.
+        executor = self.factory(self.connection)
+        executor.migrate([('dic', '0051_additionalcampattendee'),
+                          ('dic_competitions', '0001_initial')])
+        executor = self.factory(self.connection)
+        pending = [((m.app_label,m.name),reverse) for m,reverse in
+                   executor.migration_plan(executor.loader.graph.leaf_nodes())]
+        self.assertEqual(pending,[(('dic','0052_camper_recovery_permission'),False)])
+        before = set(executor.loader.applied_migrations)
+        for mode in ('inspect','apply','verify'):
+            with self.subTest(mode=mode),self.assertRaisesRegex(recovery.Stop,'UNRELATED_OR_MISSING_PENDING_PLAN'):
+                recovery.execute(self.connection,transaction,self.factory,mode,self.expected,self.commit)
+        with self.assertRaises(recovery.Stop):
+            readiness(self.connection,transaction,self.factory,self.expected,self.commit)
+        self.assertEqual(set(self.factory(self.connection).loader.applied_migrations),before)
+        self.assertNotIn(('dic','0052_camper_recovery_permission'),before)
+        # Normal current-release readiness succeeds only after its separate
+        # migration. No production guard is patched, bypassed or broadened.
+        self.restore_current()
+        self.assertEqual(readiness(self.connection,transaction,self.factory,self.expected,self.commit)['status'],
+                         'DEPLOYMENT_SCHEMA_READY_READ_ONLY')
 
     def test_inspection_enforces_read_only_at_the_database(self):
         from django.db import transaction,DatabaseError
