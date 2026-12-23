@@ -85,30 +85,26 @@ class CampsiteFoundationTests(SimpleTestCase):
         def outcome(enrollment):
             code = codes[enrollment.participant_id]
             return {'eligible':code=='verified_paid','code':code}
-        with patch('dic.campsite_api.active_orders') as active, \
-             patch('dic.campsite_api.RegistrationOrderItem.objects') as items, \
-             patch('dic.campsite_api.CampEnrollment') as enrollment_model, \
+        with patch('dic.campsite_api.CampEnrollment') as enrollment_model, \
              patch('dic.campsite_api.HouseAllocation.objects') as housing, \
              patch('dic.campsite_api.DigitalIDIssue.objects') as issues, \
              patch('dic.campsite_api.batch_operational_eligibility') as eligibility_batch, \
              patch('dic.campsite_api.connection.introspection.table_names',return_value=[]):
-            items.filter.return_value.select_related.return_value.order_by.return_value = rows[:4]+[rows[0]]
-            enrollment_model.objects.filter.return_value.select_related.return_value = enrollments
+            enrollment_model.objects.filter.return_value = enrollments
             enrollment_model.return_value = SimpleNamespace(participant_id=2)
             housing.filter.return_value.values_list.return_value = [1,99]
             issues.filter.return_value.exclude.return_value.values.return_value.distinct.return_value.count.return_value = 1
             eligibility_check = eligibility_batch.return_value
+            eligibility_check.active_items = rows[:4]+[rows[0]]
             eligibility_check.side_effect = outcome
             result = campsite_metrics(edition)
             eligibility_batch.assert_called_once_with(edition)
-            active.return_value.filter.assert_called_once_with(edition=edition)
-            items.filter.assert_called_once_with(order__in=active.return_value.filter.return_value)
             enrollment_model.objects.filter.assert_called_once_with(edition=edition)
             housing.filter.assert_called_once_with(edition=edition,status='allocated')
             self.assertEqual(issues.filter.call_args.kwargs['enrollment__edition'],edition)
             self.assertEqual(issues.filter.call_args.kwargs['enrollment__participant_id__in'],{1,2})
             self.assertEqual(eligibility_check.call_count,4)
-            enrollment_model.assert_called_once_with(participant=rows[1].participant,edition=edition,source_item=rows[1])
+            enrollment_model.assert_called_once_with(participant_id=rows[1].participant_id,edition=edition,source_item_id=rows[1].pk)
         self.assertEqual(result,dict(additional_attendees=None,total_recorded_arrivals=None,checked_in=None,eligible_not_arrived=None,registered_participants=4,eligible_participants=2,
             awaiting_payment_verification=1,assigned_participants=1,awaiting_house_assignment=1,
             active_ids=1,requiring_attention=1,complimentary_tutors=0,attendance=None))

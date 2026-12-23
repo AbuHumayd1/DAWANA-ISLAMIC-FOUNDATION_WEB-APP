@@ -85,7 +85,7 @@ class OperationsPopulationPerformanceTests(TestCase):
         self.client.force_login(self.operator)
         # Probe endpoints through authenticating Django middleware, not mocks.
         endpoints = (
-            ('overview','operations-dashboard',{},80),
+            ('overview','operations-dashboard',{},50),
             ('version','operations-dashboard',{'summary':1},20),
             ('registrations','operations-registrations',{'page_size':100},45),
             ('participants','operations-participants',{'page_size':100},30),

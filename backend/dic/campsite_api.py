@@ -5,8 +5,8 @@ from django.db import connection
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from .operations_api import OperationsBaseView, _edition_from_request
-from .models import CampEdition, CampEnrollment, RegistrationOrderItem, HouseAllocation, DigitalIDIssue, CampCheckIn
-from .registration_scope import active_orders, batch_operational_eligibility
+from .models import CampEdition, CampEnrollment, HouseAllocation, DigitalIDIssue, CampCheckIn
+from .registration_scope import batch_operational_eligibility
 
 
 def require_campsite_staff(user):
@@ -15,23 +15,21 @@ def require_campsite_staff(user):
         raise PermissionDenied('Active authorized campsite staff access is required.')
 
 
-def campsite_metrics(edition, arrival_snapshot=None):
-    """Use the existing ID eligibility definition without preparing or issuing IDs."""
-    items = RegistrationOrderItem.objects.filter(order__in=active_orders().filter(edition=edition)).select_related(
-        'participant', 'order', 'category').order_by('participant_id', 'pk')
-    enrollments = {row.participant_id: row for row in CampEnrollment.objects.filter(
-        edition=edition).select_related('participant', 'edition', 'source_item')}
-    allocated = set(HouseAllocation.objects.filter(edition=edition, status='allocated')
-        .values_list('participant_id', flat=True))
-    seen, eligible, awaiting_payment, attention, tutors = set(), set(), set(), set(), set()
+def campsite_registration_snapshot(edition):
+    """Distinct active people classified by the existing read-only eligibility guard."""
     eligibility = batch_operational_eligibility(edition)
-    for item in items:
+    enrollments = {row.participant_id: row for row in CampEnrollment.objects.filter(edition=edition)}
+    seen, eligible, awaiting_payment, attention, tutors = set(), set(), set(), set(), set()
+    for item in eligibility.active_items:
         if item.participant_id in seen:
             continue
         seen.add(item.participant_id)
         enrollment = enrollments.get(item.participant_id)
-        candidate = enrollment or CampEnrollment(participant=item.participant,
-            edition=edition, source_item=item)
+        # The batch owns the existing active source rows, in source-PK order.
+        # Construct the same unsaved enrollment using IDs; no contact/portrait
+        # joins or issuance writes are required to classify ordinary campers.
+        candidate = enrollment or CampEnrollment(participant_id=item.participant_id,
+            edition=edition, source_item_id=item.pk)
         result = eligibility(candidate)
         if item.order.registration_basis == 'tutor':
             tutors.add(item.participant_id)
@@ -41,6 +39,17 @@ def campsite_metrics(edition, arrival_snapshot=None):
             awaiting_payment.add(item.participant_id)
         else:
             attention.add(item.participant_id)
+    return dict(seen=seen, eligible=eligible, awaiting_payment=awaiting_payment,
+                attention=attention, tutors=tutors)
+
+
+def campsite_metrics(edition, arrival_snapshot=None):
+    """Use the existing ID eligibility definition without preparing or issuing IDs."""
+    registration = campsite_registration_snapshot(edition)
+    seen, eligible, awaiting_payment, attention, tutors = (
+        registration[key] for key in ('seen', 'eligible', 'awaiting_payment', 'attention', 'tutors'))
+    allocated = set(HouseAllocation.objects.filter(edition=edition, status='allocated')
+        .values_list('participant_id', flat=True))
     active_ids = DigitalIDIssue.objects.filter(enrollment__edition=edition,
         enrollment__participant_id__in=eligible, revoked_at__isnull=True,
         expires_at__gt=timezone.now(), verification_digest__isnull=False).exclude(

@@ -76,7 +76,8 @@ def batch_operational_eligibility(edition):
         'pk', 'registration_lifecycle')
     states = dict(orders)
     source_rows = RegistrationOrderItem.objects.filter(order__edition=edition).select_related(
-        'category', 'order__current_price_revision').prefetch_related('order__current_price_revision__items')
+        'category', 'order__current_price_revision').prefetch_related(
+            'order__current_price_revision__items').order_by('pk')
     sources = {}
     grouped = defaultdict(list)
     for item in source_rows:
@@ -100,4 +101,10 @@ def batch_operational_eligibility(edition):
         return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order, evidence=evidence)
 
     evaluate.states = states
+    # The read-only eligibility snapshot already has the authoritative
+    # registration rows and lifecycle state. Consumers that enumerate active
+    # people can reuse them (ordered by source PK) instead of reloading every
+    # participant, order and category through a second lifecycle query.
+    evaluate.active_items = tuple(item for item in sources.values()
+                                  if states.get(item.order_id) == 'active')
     return evaluate

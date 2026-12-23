@@ -768,6 +768,9 @@ class OperationsDashboardView(OperationsBaseView):
             return Response({'registration_version': registration_version})
 
         items = RegistrationOrderItem.objects.filter(order__in=orders)
+        # Materialize active person IDs once. Use precisely this membership
+        # for the registered total and the house/unallocated read aggregates.
+        registered_people = set(items.order_by().values_list('participant_id', flat=True))
         verified_orders = _verified_order_queryset(orders)
         unpaid_orders = orders.filter(
             payment_status__in=(
@@ -808,13 +811,13 @@ class OperationsDashboardView(OperationsBaseView):
                 payment_status=RegistrationOrder.PaymentStatus.PAID,
             ).exclude(
                 payment_attempts__status=PaymentAttempt.Status.SUCCESSFUL,
-            )[:10]
-            for order in unverified_paid:
+            ).values_list('public_id', flat=True)[:10]
+            for public_id in unverified_paid:
                 attention.append(
                     {
                         "type": "payment_review",
-                        "order_id": str(order.public_id),
-                        "reference": str(order.public_id),
+                        "order_id": str(public_id),
+                        "reference": str(public_id),
                         "message": "Paid status has no successful verified attempt.",
                     }
                 )
@@ -836,7 +839,7 @@ class OperationsDashboardView(OperationsBaseView):
 
         active_allocations = HouseAllocation.objects.filter(
             edition=edition,
-            participant_id__in=items.values("participant_id"),
+            participant_id__in=registered_people,
             status=HouseAllocation.Status.ALLOCATED,
         )
         house_counts = list(
@@ -845,7 +848,7 @@ class OperationsDashboardView(OperationsBaseView):
                 allocated_count=Count(
                     "allocations",
                     filter=Q(allocations__status=HouseAllocation.Status.ALLOCATED,
-                        allocations__participant_id__in=items.values("participant_id")),
+                        allocations__participant_id__in=registered_people),
                     distinct=True,
                 )
             )
@@ -869,17 +872,20 @@ class OperationsDashboardView(OperationsBaseView):
             .annotate(orders=Count("pk", distinct=True), participants=Count("items", distinct=True))
             .order_by("day")
         )
-        registered_participants = items.values("participant_id").distinct().count()
+        registered_participants = len(registered_people)
         # A submitted/unpaid form is an attempt, never a confirmed camper.
         # Reuse the established entitlement guard so verified payment evidence,
         # authorized complimentary tutors, and source restrictions stay intact.
-        from .campsite_api import campsite_metrics
-        confirmed_participants = campsite_metrics(edition)['eligible_participants'] if edition else 0
+        from .campsite_api import campsite_registration_snapshot
+        confirmed_participants = len(campsite_registration_snapshot(edition)['eligible']) if edition else 0
         active_allocated_participants = active_allocations.values("participant_id").distinct().count()
         eligible_unallocated = (
-            unallocated_paid_participants(edition, read_snapshot=True).filter(pk__in=items.values("participant_id")).count() if edition else 0
+            unallocated_paid_participants(edition, read_snapshot=True).filter(pk__in=registered_people).count() if edition else 0
         )
-        recent = list(orders.order_by("-created_at", "-pk")[:8])
+        # Recent rows need only order/category snapshots and payment statuses.
+        # Avoid the registration detail graph (contacts, housing, recovery).
+        recent = list(orders.select_related(None).prefetch_related(None).prefetch_related(
+            'items', 'payment_attempts').order_by("-created_at", "-pk")[:8])
         for order in recent:
             if order.payment_status == RegistrationOrder.PaymentStatus.PAID and not _verified_payment(order):
                 attention.append(
