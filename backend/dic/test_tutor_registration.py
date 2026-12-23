@@ -336,6 +336,32 @@ class TutorIntegrationTests(TestCase):
             redeem(row.pk, self.browser, self.capability, tutor_data(email='second@example.test'))
         self.assertEqual(order.items.count(), 1)
 
+    def test_overview_snapshot_includes_only_authorized_tutor(self):
+        from django.urls import reverse
+        from .campsite_api import campsite_registration_snapshot
+        order = self.register()
+        participant_id = order.items.get().participant_id
+        self.staff.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic',
+            codename='view_registrationorder'))
+        client = APIClient()
+        client.force_login(get_user_model().objects.get(pk=self.staff.pk))
+        url = reverse('dic:operations-dashboard')
+        for authorized in (True, False):
+            if not authorized:
+                revoke(self.staff, self.auth.pk, 'End synthetic tutor entitlement')
+            snapshot = campsite_registration_snapshot(self.edition)
+            self.assertEqual(snapshot['seen'], {participant_id})
+            self.assertEqual(snapshot['tutors'], {participant_id})
+            self.assertEqual(snapshot['eligible'], {participant_id} if authorized else set())
+            response = client.get(url, {'edition': self.edition.pk})
+            self.assertEqual(response.status_code, 200)
+            metrics = response.data['metrics']
+            self.assertEqual(metrics['participants'], 1)
+            self.assertEqual(metrics['confirmed_participants'], int(authorized))
+            self.assertEqual(metrics['complimentary_tutor_orders'], 1)
+            self.assertEqual(metrics['verified_paid_orders'], 0)
+            self.assertEqual(metrics['eligible_unallocated_participants'], 0)
+
     def test_reporting_has_no_repricing_or_registration_revenue(self):
         from .operations_api import _order_needs_repricing
         from .operations_exports import registration_export_rows

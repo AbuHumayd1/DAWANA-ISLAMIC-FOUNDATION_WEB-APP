@@ -100,6 +100,53 @@ class OperationsVisibilityTests(TestCase):
         self.assertEqual(data['metrics']['reconciliation_cases'], 0)
         self.assertTrue(all(row['reference'] == str(self.unpaid_order.public_id) for row in data['attention']))
 
+    def test_dashboard_snapshot_retains_review_and_payment_policy(self):
+        from .campsite_api import campsite_registration_snapshot
+        from .registration_scope import active_orders, operational_eligibility
+        first, second = list(self.paid_order.items.order_by('pk'))
+        restricted = ensure_enrollment(first.pk)
+        restricted.restriction_reason = 'Synthetic identity review'
+        restricted.save(update_fields=['restriction_reason'])
+        RegistrationOrderItem.objects.create(order=self.unpaid_order, participant=second.participant,
+            category=self.category, category_name_snapshot=self.category.name,
+            fee_snapshot_ngn=self.category.fee_ngn, participant_snapshot={})
+        missing = self.make_order(('Missing settlement evidence',), paid=True)
+        PaymentAttempt.objects.filter(order=missing).update(provider_transaction_id=None)
+
+        # Compare against the individual authoritative guard for each distinct
+        # active source, including a reviewed enrollment and a duplicated source.
+        by_person = {}
+        for item in RegistrationOrderItem.objects.filter(
+                order__in=active_orders().filter(edition=self.edition)).order_by('pk'):
+            by_person.setdefault(item.participant_id, item)
+        individual = {}
+        for participant_id, item in by_person.items():
+            candidate = CampEnrollment.objects.filter(
+                edition=self.edition, participant_id=participant_id).first() or CampEnrollment(
+                    participant_id=participant_id, edition=self.edition, source_item_id=item.pk)
+            individual[participant_id] = operational_eligibility(candidate)
+        snapshot = campsite_registration_snapshot(self.edition)
+        self.assertEqual(snapshot['seen'], set(by_person))
+        self.assertEqual(snapshot['eligible'], {
+            key for key, result in individual.items() if result['eligible']})
+        self.assertEqual(snapshot['eligible'], set())
+        self.assertEqual(snapshot['attention'], {first.participant_id, second.participant_id,
+                                                missing.items.get().participant_id})
+        self.assertEqual(snapshot['awaiting_payment'], {
+            self.unpaid_order.items.exclude(participant_id=second.participant_id).get().participant_id})
+
+        self.client.force_login(self.operator)
+        response = self.client.get(reverse('dic:operations-dashboard'), {'edition': self.edition.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
+        payload = response.json()
+        self.assertEqual(payload['metrics']['participants'], 4)
+        self.assertEqual(payload['metrics']['confirmed_participants'], 0)
+        self.assertEqual(payload['metrics']['verified_paid_orders'], 2)
+        self.assertIsNone(payload['metrics']['reconciliation_cases'])
+        self.assertFalse(payload['can_view_finance'])
+        self.assertNotIn('Confidential participant address', str(payload))
+
     def test_archive_all_trash_and_restore_precedence(self):
         self.manager()
         for action, expected in [('archive', (1, 2, 1, 0)), ('delete', (1, 1, 0, 1)),
