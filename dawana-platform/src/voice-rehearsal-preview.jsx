@@ -4,6 +4,7 @@ import verifiedHafs from '../../backend/dic_competitions/hafs/verses.json'
 import {VoiceRehearsal} from './components/competitions/VoiceRehearsal'
 import {Passage} from './components/competitions/Recitation'
 import {VoicePipelinePanel} from './components/competitions/VoicePipelinePanel'
+import {createVoiceDiagnosticTrace} from './services/voiceDiagnosticTrace.js'
 import {createWordMetrics} from './services/voiceWordMetrics'
 import {initialVoicePipeline,reduceVoicePipeline,noteActualVoicePosition} from './services/voicePipelineDiagnostics'
 import {PROTOCOL,MAX_AYAHS,MAX_WORDS,MAX_SAMPLES,indexVerifiedVerses,selectVerifiedPassage,
@@ -115,6 +116,7 @@ function Preview(){
   const [heap,setHeap]=useState(null)
   const [wordStats,setWordStats]=useState(null)
   const wordMetrics=useRef(createWordMetrics())
+  const trace=useRef(createVoiceDiagnosticTrace()),[recordTrace,setRecordTrace]=useState(false),[traceReady,setTraceReady]=useState(false)
   const passage=useMemo(()=>selectVerifiedPassage(source,selection),[selection])
   const bridge=useRef(null),metricsRef=useRef(null),diagnostics=useRef([]),latestDiagnostic=useRef(null)
   const latestSnapshot=useRef(null)
@@ -143,6 +145,7 @@ function Preview(){
     if(!force)latestDiagnostic.current=null
     metricsRef.current.sent(packet,matching)
     b.channel.postMessage(packet)
+    trace.current.add({kind:'projector-send',sequence:packet.sequence,position:packet.position})
   }
 
   const onTrackingChange=useCallback(tracking=>{
@@ -156,11 +159,12 @@ function Preview(){
     if(tracking.mode==='automatic'&&previousPosition!==tracking.position){
       const position=tracking.position, at=absolutePerformanceTime(), tracker=wordMetrics.current
       // Capture actual committed host frames, not every acoustic candidate.
-      requestAnimationFrame(()=>{if(latestSnapshot.current?.tracking.position===position)tracker.paint(position,at,absolutePerformanceTime())})
+      requestAnimationFrame(()=>{if(latestSnapshot.current?.tracking.position===position){tracker.paint(position,at,absolutePerformanceTime());trace.current.add({kind:'host-paint',position})}})
     }
     emitSnapshot()
   },[selection,passage])
   const onTrackingDiagnostic=useCallback(event=>{
+    trace.current.add(event)
     if(event?.kind==='candidate'){wordMetrics.current.candidate(event);return}
     if(event?.kind==='pipeline'){
       if(event.reset===true)wordMetrics.current=createWordMetrics()
@@ -185,6 +189,7 @@ function Preview(){
       return
     }
     setRangeError('');latestDiagnostic.current=null;pipelineRef.current=initialVoicePipeline()
+    if(recordTrace){trace.current.start(next);setTraceReady(true)}
     latestSnapshot.current=null
     if(bridge.current?.ready){bridge.current.lastKey=null;bridge.current.channel.postMessage(signal('standby'))}
     setSelection({...next});setDraft({...next});setGeneration(value=>value+1);setExpectedWord('');setOpen(true)
@@ -197,6 +202,7 @@ function Preview(){
     const current=latestSnapshot.current,expected=Number(expectedWord)
     if(!current||expectedWord===''||!Number.isInteger(expected)||expected<0||expected>=current.wordCount)return
     const actual=current.tracking.position
+    trace.current.add({kind:'observer',expected,actual})
     setObservation(value=>({correct:value.correct+(actual===expected?1:0),total:value.total+1,last:{expected,actual}}))
     // Never move the highlight, publish the observer's selection, or create a score.
   }
@@ -215,7 +221,7 @@ function Preview(){
       if(event.data.type==='hello'){
         b.ready=true;setProjectorStatus('Connected · same laptop');emitSnapshot(true)
       }else if(event.data.type==='ack'){
-        metricsRef.current.ack(event.data,absolutePerformanceTime())
+        if(metricsRef.current.ack(event.data,absolutePerformanceTime()))trace.current.add({kind:'projector-ack',sequence:event.data.sequence,...metricsRef.current.summary().latest})
       }
     }
     const url=new URL(window.location.href)
@@ -260,14 +266,14 @@ function Preview(){
       <p>Range stays within one surah; up to {MAX_AYAHS} āyāt and {MAX_WORDS} verified words. Selecting another passage stops the microphone.</p>
       <div className="qr-rehearsal-heading"><div><h2>Independent rehearsal projector</h2><p role="status">{projectorStatus}</p></div>
         <button type="button" className="cc-primary" onClick={openProjector}>Open local projector</button></div>
-      <p>On Windows, press Win + P → Extend. Move the new window to the screen, then choose Fullscreen (or F11). Both windows must use the same browser profile and origin.</p>
+      <details><summary>Projector setup</summary><p>On Windows, use Win + P → Extend. Move the separate projector window to the extended screen, then choose Fullscreen. Both windows use this browser profile.</p></details>
     </section>
     {open&&passage?<div className="qr-preview-live-grid">
       <VoiceRehearsal key={selectionKey(selection)+':'+generation} initialPassage={passage} onClose={stopRehearsal}
         onTrackingChange={onTrackingChange} onTrackingDiagnostic={onTrackingDiagnostic}/>
       <VoicePipelinePanel key={'diagnostics:'+selectionKey(selection)+':'+generation} pipelineRef={pipelineRef} passage={passage}/>
     </div>:<button className="cc-primary" type="button" onClick={()=>setOpen(true)}>Open rehearsal again</button>}
-    <details className="cc-card qr-desk qr-preview-metrics" open>
+    <details className="cc-card qr-desk qr-preview-metrics">
       <summary>Private diagnostics · {metrics.count} painted updates</summary>
       <p>Measured on this laptop only. Paint means the next rendered-frame opportunity, not physical screen or microphone onset.</p>
       <div className="qr-preview-metric-grid">
@@ -296,6 +302,17 @@ function Preview(){
         <button className="cc-button" type="button" disabled={expectedWord===''} onClick={recordObserver}>Record comparison</button>
         <p role="status">{observation.correct}/{observation.total} observer checks matched{observation.last?' · Last expected '+(observation.last.expected+1)+', highlighted '+(observation.last.actual+1):''}. These are sampled human observations, not automatic physical accuracy.</p>
       </section>}
+      <section className="qr-observer-check">
+        <h3>Optional diagnostic export</h3>
+        <p>Record numeric capture, recognition, position and projector events locally. No microphone recording, transcript, account or device identifier is included. Share the file only if you choose.</p>
+        <button className="cc-button" type="button" onClick={()=>{if(recordTrace){trace.current.stop();setRecordTrace(false)}else{trace.current.start(selection);setRecordTrace(true);setTraceReady(true)}}}>{recordTrace?'Stop recording diagnostics':'Record diagnostics'}</button>
+        {recordTrace&&<div className="cc-actions">{['repeat','rewind','pause','resume','restart','noise'].map(marker=><button className="cc-button" type="button" key={marker} onClick={()=>trace.current.add({kind:'marker',marker})}>Mark {marker}</button>)}</div>}
+        <button className="cc-button" type="button" disabled={!traceReady} onClick={()=>{
+          const blob=new Blob([JSON.stringify(trace.current.snapshot(),null,2)],{type:'application/json'}),url=URL.createObjectURL(blob)
+          const a=document.createElement('a');a.href=url;a.download='dic-voice-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
+        }}>Download diagnostics</button>
+        <button className="cc-button" type="button" disabled={!traceReady} onClick={()=>{trace.current.clear();setRecordTrace(false);setTraceReady(false)}}>Clear diagnostics</button>
+      </section>
       <button type="button" className="cc-button" onClick={clearMetrics}>Reset latency measurements</button>
     </details>
   </main>

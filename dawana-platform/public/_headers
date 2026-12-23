@@ -1,0 +1,6 @@
+# Vite imports these ONNX runtime/reference files by a content-hashed URL.
+# Cache immutable public assets, never HTML, account data or API responses.
+/assets/ort-wasm-simd-threaded-*
+  Cache-Control: public, max-age=31536000, immutable
+/assets/ref-v3-*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
-import {AutomaticTracking} from './RecitationTracking'
+import {AutomaticTracking,ParticipantMicPreflight} from './RecitationTracking'
 
 export function OpenRegistration({roster,create,busy}){
   const [name,setName]=useState('Qur’an Competition')
@@ -36,7 +36,7 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
     <small>{game.current?.name}{publicView&&game.current?.category?' · '+game.current.category:''} · Question {game.question_number ?? game.slot+1}{(game.question_total??game.count)?' of '+(game.question_total??game.count):''}{!publicView&&' · '+p.start+' – '+p.end}{ayah&&' · Āyah '+ayah}</small>
     <div dir="rtl" lang="ar">{words.slice(start).map((row,n)=><div key={start+n}>{row.map(({text,index})=>{
       const cls=(!publicView&&game.errors?.includes(index)?'qr-error ':'')+(index===position?'qr-current ':'')+(!publicView&&follow&&index===selectedIndex?'qr-selected':'')
-      return follow?<button ref={index===position?activeWord:undefined} type="button" key={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span ref={index===position?activeWord:undefined} key={index} className={cls}>{text} </span>
+      return follow?<button ref={index===position?activeWord:undefined} type="button" key={index} data-word-index={index} className={cls} aria-pressed={index===selectedIndex} onClick={()=>follow(index)}>{text}</button>:<span ref={index===position?activeWord:undefined} key={index} data-word-index={index} className={cls}>{text} </span>
     })}</div>)}</div>
     <small>{game.closed?'Question complete':!publicView&&game.errors?.length?'Underlined words show confirmed corrections':'Ḥafṣ · Madinah layout'}</small>
   </section>
@@ -73,6 +73,7 @@ export function VoiceTrackingPermission({game,action,busy=false}){
     <button type="button" className="cc-button" disabled={busy} onClick={()=>action('configure_auto_tracking',{enabled:!enabled})}>
       {enabled?'Disable automatic tracking':'Enable automatic tracking'}
     </button>
+    {game.phase==='ready'&&<ParticipantMicPreflight/>}
     <p>Enable only after a successful private microphone rehearsal. Disabling stops all automatic writers; private judging, the projector and manual tracking continue.</p>
   </div>
 }

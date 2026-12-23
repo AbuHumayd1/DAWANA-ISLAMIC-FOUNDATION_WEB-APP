@@ -30,7 +30,7 @@ export function VoicePipelinePanel({pipelineRef,passage}){
   const level=Number.isFinite(s.inputDb)?Math.max(0,Math.min(1,(s.inputDb+80)/80)):0
   const breakdown=s.rejectionReasons??s.observedRejections
   const reasons=Object.entries(breakdown).filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1])
-  return <details className="cc-card qr-desk qr-pipeline-panel" open>
+  return <details className="cc-card qr-desk qr-pipeline-panel">
     <summary>Live microphone &amp; recognition diagnostics</summary>
     <p>Private to this host tab. Use these indicators while reciting to find which step stops. They are not competition scores.</p>
     {stale&&<p className="qr-pipeline-warning" role="status">No new pipeline report for {elapsed(s.lastEventAt,now).replace(' ago','')}. The displayed values may be stale. Check microphone and recognition status.</p>}

@@ -44,3 +44,11 @@ test('actual worklet source stays alive, batches successive render quanta and tr
  assert.ok(messages[0].samples.every(x=>x>0));assert.ok(messages[14].samples.every(x=>x===0))
  assert.ok(messages[29].samples.every(x=>x>0))
 })
+test('backlogged capture coalesces only contiguous audio, preserves every sample, and counts original chunks',async()=>{
+ let unblock,seen=[]
+ const p=createVoiceCapturePump({catchupBatch:4,pushAudio:async(pcm)=>{seen.push([...pcm]);if(seen.length===1)await new Promise(r=>unblock=r)}})
+ for(let n=1;n<=7;n++)p.receive({sequence:n,samples:new Float32Array([n]),sampleRate:16000})
+ unblock();for(let i=0;i<5;i++)await wait()
+ assert.deepEqual(seen,[[1],[2,3,4,5],[6,7]])
+ assert.equal(p.snapshot().received,7);assert.equal(p.snapshot().processed,7);assert.equal(p.snapshot().dropped,0)
+})

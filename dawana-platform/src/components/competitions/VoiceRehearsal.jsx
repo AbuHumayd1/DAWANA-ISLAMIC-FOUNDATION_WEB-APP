@@ -52,7 +52,7 @@ export function VoiceRehearsal({onClose,initialPassage=null,onTrackingChange,onT
   }
   return <section className="cc-card qr-desk" aria-label="Private microphone rehearsal">
     <div className="qr-rehearsal-heading"><div><h2>Microphone rehearsal</h2>
-      <p>Private practice on this device. No contestants, official competition sessions, scores or official projector are connected.</p></div>
+      <p>Private practice · official scores untouched.</p></div>
       <button type="button" className="cc-button" onClick={onClose}>Close rehearsal</button></div>
     {failure&&<p role="alert">{failure}</p>}
     {!game&&!failure&&<p role="status">Opening verified rehearsal passage…</p>}
@@ -62,7 +62,7 @@ export function VoiceRehearsal({onClose,initialPassage=null,onTrackingChange,onT
         entry:REHEARSAL_ENTRY,slot:0,tracking_revision:game.tracking.revision,mode:'move',position
       }):undefined}/>
       <button type="button" className="cc-button" onClick={reset}>Reset rehearsal position</button>
-      <p>Compare the highlighted word and āyah with what you recite. Pause, repeat or switch to manual when recognition is uncertain. Closing or resetting stops the microphone.</p>
+      <p>Repeat an earlier verse to test recovery. Switch to manual if needed.</p>
     </>}
   </section>
 }

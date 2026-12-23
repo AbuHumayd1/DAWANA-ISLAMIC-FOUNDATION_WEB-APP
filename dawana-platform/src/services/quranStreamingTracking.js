@@ -1,24 +1,39 @@
-import {prepareMicrophone} from '@tilawa/core/web'
+import {prepareParticipantMicrophone} from './participantMicrophone.js'
+import {verifiedReference,QURAN_MODELS,modelUrl,REFERENCE_SHA} from './recognitionAssets.js'
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
 import {verifiedPassageMap,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment'
 import {createVoiceCapturePump} from './voiceCapturePump.js'
 import captureWorkletUrl from './voiceCaptureWorklet.js?url'
 
-export const MODEL_SHA='532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a'
-export const MODEL_FILE='https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx'
-export const REFERENCE_SHA='9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077'
-const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
-
+export const MODEL_SHA=QURAN_MODELS.lite.sha
+export const MODEL_FILE=modelUrl('lite')
+export {REFERENCE_SHA}
+// Warm worker remains available during question transitions in one tab.
+// Audio sessions still close immediately. Idle models are disposed after
+// ten minutes; verified bytes remain in Cache Storage.
+const warmSlots=new Map()
+function lease(key,engine){
+  let released=false
+  return {open:opts=>released?Promise.reject(new Error('Recognition engine released')):engine.open(opts),dispose(){
+    if(released)return;released=true;engine.stop();if(!engine.healthy()){engine.dispose();return}const prior=warmSlots.get(key);if(prior){clearTimeout(prior.timer);prior.engine.dispose()}
+    const timer=setTimeout(()=>{if(warmSlots.get(key)?.engine===engine){warmSlots.delete(key);engine.dispose()}},600000)
+    warmSlots.set(key,{engine,timer})
+  }}
+}
 // Only invoked after the operator explicitly chooses to prepare the local model.
 // The SDK checks the immutable model asset's hash before inference. The reference
 // and ONNX runtime are packaged with this app; never download executable script
 // from the model publisher. Disable optional reporting, telemetry and verifier.
-export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false}={}){
+export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy='hybrid'}={}){
   if(!isSecureContext||!crypto.subtle||!navigator.mediaDevices?.getUserMedia||!window.AudioContext||!window.AudioWorkletNode)throw new Error('This browser cannot safely run local microphone tracking.')
-  const response=await fetch(referenceUrl,{signal,credentials:'same-origin'})
-  if(!response.ok)throw new Error('Reference unavailable.')
-  const bytes=await response.arrayBuffer()
-  if(await digest(bytes)!==REFERENCE_SHA)throw new Error('Reference integrity check failed.')
+  const key=JSON.stringify([rehearsal,tier,strategy])
+  // Keep at most one idle initialized model; tier changes never retain
+  // both 25 MB and 68 MB models/WASM sessions on a low-memory laptop.
+  for(const [other,value] of warmSlots)if(other!==key){clearTimeout(value.timer);value.engine.dispose();warmSlots.delete(other)}
+  const warm=warmSlots.get(key)
+  if(warm&&!modelFile&&!signal?.aborted&&warm.engine.healthy()){clearTimeout(warm.timer);warmSlots.delete(key);return lease(key,warm.engine)}
+  if(warm){clearTimeout(warm.timer);warmSlots.delete(key);warm.engine.dispose()}
+  const bytes=await verifiedReference(referenceUrl,{signal})
   const reference=JSON.parse(new TextDecoder().decode(bytes))
   if(signal?.aborted)throw new Error('Preparation cancelled.')
   // Keep acoustic inference off the host's React/render thread, so decoded
@@ -47,6 +62,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     if(listener?.id!==data.sessionId)return
     if(data.type==='position')listener.position(data.value)
     else if(data.type==='ended')listener.ended()
+    else if(data.type==='acoustics')listener.acoustics?.(data.value)
   }
   function request(type,value,transfer=[]){
     if(failed)return Promise.reject(new Error('Recognition worker unavailable.'))
@@ -56,12 +72,12 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     })
   }
   signal?.addEventListener('abort',fail,{once:true})
-  try{await request('init',{reference,modelFile,rehearsal});if(signal?.aborted)throw new Error('Preparation cancelled.')}
+  try{await request('init',{reference,modelFile,rehearsal,tier,strategy});if(signal?.aborted)throw new Error('Preparation cancelled.')}
   catch(error){fail();throw error}
   finally{signal?.removeEventListener('abort',fail)}
   const monotonicNow=()=>performance.timeOrigin+performance.now()
   let active=null,disposed=false
-  async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null,rehearsal=false}){
+  async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null,rehearsal=false,preparedMicrophone=null,deviceId=''}){
     if(disposed||active)throw new Error('Recognition engine is already in use.')
     const map=verifiedPassageMap(passage,reference.ayahs)
     if(!map)throw new Error('This passage cannot be mapped safely to the speech model; use manual tracking.')
@@ -71,7 +87,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     if(sourceFile&&(!Number.isFinite(sourceFile.size)||sourceFile.size>20*1024*1024))throw new Error('Choose a local audio test file under 20 MB.')
     // Rehearsal-only test input uses the exact same AudioWorklet and inference
     // pump, not a transcript or accelerated direct-audio shortcut.
-    const prepared=sourceFile?(()=>{const context=new AudioContext();void context.resume().catch(()=>{});return {context,stream:Promise.resolve(null),release(){void context.close().catch(()=>{})}}})():prepareMicrophone()
+    const prepared=sourceFile?(()=>{const context=new AudioContext();void context.resume().catch(()=>{});return {context,stream:Promise.resolve(null),release(){void context.close().catch(()=>{})}}})():preparedMicrophone??prepareParticipantMicrophone(deviceId)
     let source,tap,mute,pump,closed=false,watchdog,fileEndTimer,stream
     const sessionId=crypto.randomUUID()
     let lastReport=0,previousEvidence=null,lastRehearsalTime=-1,lastRehearsalEpoch=0
@@ -106,7 +122,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
     try{
       // A single session receives every chunk, including silence. The SDK
       // emits actual inferred coordinates; never advance by time or checker.
-      listener={id:sessionId,ended:()=>stop('Recognition ended. Manual tracking remains available.','inference-error'),position:event=>{
+      listener={id:sessionId,acoustics:value=>{if(rehearsal)onPipeline({kind:'acoustics',...value})},ended:()=>stop('Recognition ended. Manual tracking remains available.','inference-error'),position:event=>{
         if(closed||!isActive()||!(event.type==='position'||rehearsal&&['rehearsal-position','rehearsal-observation'].includes(event.type)))return
         const callbackAt=monotonicNow(),captured=pump?.snapshot()
         const timing=captureRecognitionTiming(captured?.capturedMs,captured?.lastReceivedAt,event.timeMs,callbackAt)
@@ -119,12 +135,12 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
           const current=getPosition(),delta=pos-current
           if((delta<0||delta>16)&&event.epoch<1)return
           evaluation={position:pos,reason:pos===current?'unchanged':'accepted',...((delta<0||delta>16||event.source==='relocated')?{relocalizedFrom:current}:{})}
-        }else if(rehearsal){
+        }else if(rehearsal&&strategy!=='baseline'){
           // Diagnostic-only events from the currently active logical tracker
           // are never interpreted as recognised positions or fed to scoring.
           if(event.type!=='rehearsal-observation'||event.timeMs<=lastRehearsalTime)return
           evaluation={position:null,reason:timing?event.reason:'stale-audio'}
-        }else evaluation=timing?evaluateStreamingPosition(map,event,getPosition(),{previousEvidence}):{position:null,reason:'stale-audio'}
+        }else evaluation=timing?evaluateStreamingPosition(map,event,getPosition(),{rehearsal,previousEvidence}):{position:null,reason:'stale-audio'}
         const obs=event.type==='rehearsal-position'?event:event.observed?.[0],word=obs?.word
         const candidate=word&&[word.surah,word.ayah,word.word].every(Number.isSafeInteger)?[word.surah,word.ayah,word.word].join(':'):null
         const rejected=evaluation.position===null
@@ -136,10 +152,12 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
           relocations:rehearsal?lastRehearsalEpoch:0,
           latestCandidate:candidate,confidence:Number.isFinite(obs?.confidence)?obs.confidence:null,
           per:Number.isFinite(obs?.per)?obs.per:null,position:getPosition(),reason:evaluation.reason})
+        if(rehearsal)try{onPipeline({kind:'alignment',eventMs:event.timeMs,source:event.source??'sdk',epoch:event.epoch??0,candidate,position:evaluation.position,reason:evaluation.reason,confidence:obs?.confidence,per:obs?.per,recognitionMs:timing?.recognitionMs})}catch{}
         try{void Promise.resolve(onPosition(evaluation.position,evaluation.position===null?null:{kind:'recognition',...timing,position:evaluation.position,...(Number.isSafeInteger(evaluation.relocalizedFrom)?{relocalizedFrom:evaluation.relocalizedFrom}:{})})).catch(()=>{})}catch{}
       }}
       await request('open',{sessionId,declared:map.declared,rehearsal,...(rehearsal?{map,initialPosition:getPosition()}:{})})
       stream=await prepared.stream
+      prepared.enable?.()
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
       const context=prepared.context
       for(const track of stream?.getAudioTracks()??[]){
@@ -150,7 +168,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
       if(context.state==='suspended')await context.resume()
       await context.audioWorklet.addModule(captureWorkletUrl)
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
-      pump=createVoiceCapturePump({clock:monotonicNow,pushAudio:(samples,rate)=>request('push',{sessionId,samples,rate},[samples.buffer]),
+      pump=createVoiceCapturePump({clock:monotonicNow,catchupBatch:rehearsal&&strategy!=='baseline'&&strategy!=='fifth'?4:1,pushAudio:(samples,rate)=>request('push',{sessionId,samples,rate},[samples.buffer]),
         onState:data=>report({...data,reason:data.reason||state.reason}),
         onFatal:reason=>stop(reason==='audio-overrun'?'This device cannot keep up with live audio. Use manual tracking.':'Recognition failed. Use manual tracking.',reason)})
       if(sourceFile){
@@ -168,7 +186,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
       tap.onprocessorerror=()=>stop('Microphone audio processor failed. Use manual tracking.','capture-stalled')
       mute=context.createGain();mute.gain.value=0
       source.connect(tap);tap.connect(mute);mute.connect(context.destination)
-      report({micStatus:sourceFile?'file-test':stream.getAudioTracks().some(t=>t.muted)?'muted':'live',engineStatus:'listening',sampleRate:context.sampleRate},true)
+      report({micStatus:sourceFile?'file-test':stream.getAudioTracks().some(t=>t.muted)?'muted':'live',engineStatus:'listening',sampleRate:context.sampleRate,defaultInput:prepared.usedDefault===true},true)
       if(sourceFile){
         // Keep feeding short post-file silence for final acoustic alignment,
         // then stop this test without guessing any final word.
@@ -189,6 +207,6 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
       return {stop:()=>stop()}
     }catch(e){stop('Could not open the local microphone. Manual tracking remains available.','inference-error');throw e}
   }
-  return {open,dispose:()=>{if(disposed)return;disposed=true;active?.();fail()}}
+  return lease(key,{open,healthy:()=>!disposed&&!failed,stop:()=>active?.(),dispose:()=>{if(disposed)return;disposed=true;active?.();fail()}})
 }
 

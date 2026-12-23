@@ -11,7 +11,12 @@ export function localisationWords(reference,declared,expectedCount){
     if(a.s!==declared.surah||a.a<declared.fromAyah||a.a>declared.toAyah)continue
     for(let i=0;i<a.w.length;i++){
       const connected=a.p.slice(a.o[i],a.o[i+1]??a.p.length).replaceAll('|','')
-      const forms=unique([connected,...a.iso[i],...a.waqf[i],...(i===a.w.length-1&&a.we?[a.we]:[])].filter(Boolean))
+      const canonicalForms=[connected,...a.iso[i],...a.waqf[i],...(i===a.w.length-1&&a.we?[a.we]:[])].filter(Boolean)
+      // Hamzat al-wasl at the beginning of an ayah is not pronounced
+      // when the reciter connects from the preceding ayah. Only derive
+      // this licensed phonetic variant where the verified word has ٱ.
+      const joined=a.w[i].startsWith('ٱ')?canonicalForms.map(f=>f.replace(/^ء[aiu]/u,'')).filter(Boolean):[]
+      const forms=unique([...canonicalForms,...joined])
       if(!forms.length||forms.some(f=>typeof f!=='string'||f.length>maxPhones))return null
       words.push({word:{surah:a.s,ayah:a.a,word:i+1},forms})
     }

@@ -216,3 +216,15 @@
   .qr-voice-preview{max-width:1400px}
   .qr-preview-live-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
 }
+/* Compact voice controls. Technical settings stay secondary to the Mushaf. */
+.qr-voice-control-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.qr-voice-status{display:grid;gap:.2rem;min-width:0;flex:1 1 12rem}
+.qr-voice-status strong{font-size:.94rem;font-weight:650}
+.qr-voice-status span{font-size:.78rem;line-height:1.35;color:var(--cc-muted,currentColor);overflow-wrap:anywhere}
+.qr-voice-status meter{width:100%;max-width:11rem;height:.5rem;accent-color:#B79B58}
+.qr-voice-settings{border-top:1px solid #90ab9e44;margin-top:.5rem;padding-top:.25rem}
+.qr-voice-settings summary{font-size:.83rem;min-height:40px;cursor:pointer}
+.qr-voice-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:end}
+.qr-voice-settings-grid select{max-width:100%;min-height:44px;overflow:hidden;text-overflow:ellipsis}
+.qr-voice-preparing{font-size:.8rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+@media(max-width:490px){.qr-voice-settings-grid{grid-template-columns:1fr}.qr-voice-control-row>.cc-primary,.qr-voice-control-row>.cc-button{width:100%}}

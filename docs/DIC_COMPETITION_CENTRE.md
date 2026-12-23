@@ -263,3 +263,103 @@ Independent recorded-audio exercises used the existing Sultan Al-Eid Al-Fatiha 1
 The compiled browser graph (actual normal-speed Fatiha repeat loaded as a private audio file) delivered 652/652 AudioWorklet chunks without drops, 47 accepted movements, both host and independent projector displayed the same 48-position sequence including initial index 0, all 25 first-pass positions, then 23 second-pass positions, rewinding to word 2 without silence and reaching the final word again. The first repeated word was held pending distinguishing evidence; one intermediate word was skipped on repeat. Recognition callback p95 541 ms, evidence-to-host paint p95 546 ms, evidence-to-projector paint p95 553 ms, projector transport p95 8 ms, send-to-paint p95 24 ms. No external network requests or page errors; manual move propagated to both windows. These are timestamped **acoustic evidence-to-render opportunities** in one emulated browser, not physical microphone onset-to-screen latency. The longest update interval 7.389 s includes the sustained final vowel and deliberate repeated opening; it is not a confirmed processing stall.
 
 Open limitations: identical repeated words and refrains cannot uniquely identify their position until distinctive subsequent evidence; some recitations lose word boundaries or consonants and the conservative locator may miss or delay a rewind (the early short Al-Ikhlas repeat did not reliably relocate before the following verse). A short unclear prior passage or background voice can cause holds rather than motion. No threshold alone can establish physical acceptance. Test a passage other than Fatiha, immediate verse repeat mid-passage, restart at end, earlier middle-word restart, rapid/quiet recitation, manual takeover, projector refresh and actual hall acoustics on the Windows laptop. Do not enable the official voice feature merely because automated checks or this preview pass.
+
+### Sixth voice-following investigation (draft; not an official release)
+
+The fifth owner rehearsal regressed to 2/5. Green CI was not physical
+acceptance. Compared the exact fcf3b33 evaluator, fifth greedy sliding
+suffix, unrestricted SDK free-recitation, posterior-weighted passage graph,
+and a hybrid that keeps the baseline low-latency forward tracker. The
+private rehearsal's independent graph considers every canonical position,
+links alternative word hypotheses, uses actual top-k CTC acoustic
+posteriors and bounded constrained Viterbi scoring, and refuses equivalent
+ambiguous phrases. A new confirmed run anchors a fresh logical tracker at
+the recovered ayah and replays contiguous posterior frames; prior SDK
+events cannot move it. The model is never re-run over the microphone audio
+to relocate. Connected hamzat al-wasl alternatives are derived only from
+verified reference words containing ٱ, not invented Qur'anic text.
+A repeated indistinguishable phrase cannot be located reliably until
+further acoustic context exists. That is not grounds to guess a word.
+
+A real browser getUserMedia-device harness is in
+`dawana-platform/scripts/voice-mic-rehearsal.py`. It accepts locally
+obtained, lawfully usable PCM WAV and segment manifest, a pinned local
+model, and Chromium executable; it runs the actual capture worklet,
+serial worker, host and independent projector, collects numeric event
+trace, measures CPU/RSS and compares rendered positions. It does not
+contact official APIs or redistribute audio. Ayah clip coverage is not
+human-annotated word-onset accuracy. Pause/repeat markers help the owner
+export a bounded diagnostic JSON from the actual microphone rehearsal,
+without uploading audio, transcripts, identities, device IDs or scores.
+
+Host controls now offer one Start voice tracking action, automatic verified
+model/reference reuse, optional 25 MB Standard/68 MB Enhanced model,
+participant microphone selection and meter, optional browser noise/echo
+reduction, a pre-competition device test and immediate manual takeover.
+The input is requested in the explicit click gesture but tracks stay
+disabled until initialization succeeds. New questions use new recognition
+sessions; an idle initialized worker can be retained for up to ten minutes
+in the same tab. Versioned Cache Storage verifies SHA-256 on reuse;
+corrupted assets are refetched. Hashed public WASM/reference assets use
+immutable HTTP caching. Use the stable branch alias
+`https://feature-dic-intelligent-voic.dawana-islamic-foundation-web-app.pages.dev/voice-rehearsal`
+rather than a per-deployment hash to retain browser-origin caches.
+Storage eviction, private browsing and physical Windows/iOS behavior remain
+separate checks. Participant receives no Qur'an text; projector receives
+only the existing public position and no diagnostic trace. Official scoring
+and backend writer constraints remain unchanged. Do not enable official
+automatic following before physical acceptance and verified authoritative
+server-side relocation integration.
+
+Measured comparison of four actual adult-reciter fixtures (Alafasy and
+Husary, 0.9×/1.15×, quiet + additive noise, repeated Al-Ikhlas,
+Al-Fatiha and Ar-Rahman 55:11–20): using the same decoded evidence,
+the exact fcf3b33 evaluator covered 109/254 expected word coordinates by
+annotated ayah segment, the fifth architecture 219/254, a posterior graph
+without local low-latency tracking 201/254, and the hybrid prototype
+229/254. Backward/repeat segment reacquisition: 1/9 baseline,
+7/9 fifth and 7/9 hybrid. Hybrid successful relocation delays about
+0.78–2.87s (median 1.00s); two ambiguous or short repeats were missed.
+These are not word-level recognition accuracy or physical timings;
+fixture clips are only ayah-annotated. The unrestricted SDK global mode
+introduced more incorrect candidate transitions (e.g. Ar-Rahman 12/93,
+versus 7/93 fifth in the corresponding labelled segment). Enhanced 68 MB
+model recognised more quiet Al-Ikhlas positions in accelerated testing
+(29 candidate movements versus 23 Standard), but inference cost increased;
+Standard remains the compatibility default.
+
+A browser-level failure exposed a separate performance issue:
+at 44.1 kHz (with the SDK's JavaScript sinc resampler) the recognition
+worker's p95 push time was 1,630ms while alignment p95 was only 4.3ms,
+audio flooded the 40-chunk queue (71 received, 26 processed before stop,
+41 discarded by the fail-safe). A native 16 kHz AudioContext on Chromium
+avoids re-resampling by JavaScript; the same actual quiet/noisy Al-Ikhlas
+fixture ran through the Chrome emulated microphone, 502 received,
+501 processed at cutoff, zero drops; 24 identical host/projector
+positions including initial selection, manual override passed, 897ms
+evidence-to-projector p95, 641ms recognition callback p95, 266ms inference
+push p95, 21ms alignment p95. Summed browser RSS peak 1,064 MiB
+(shared pages may be double-counted), mean process-tree CPU 175% of one
+core on this local test host, not a Windows laptop benchmark.
+No unexpected network requests; verified local-model file was cached,
+reload and one-action activation did not fetch a replacement model, and
+reference Cache Storage contained the verified asset.
+WebKit keeps native device sample rate until physically verified; do not
+assume Safari meets the same performance result. Enhanced-model browser
+performance, children's voices, PA system/mixer, physical Windows Chrome,
+Edge and iPhone Safari acceptance remain separate.
+
+Second microphone-device fixture, Alafasy Al-Fatiha 4–7 then immediate
+return to 4 (fast recitation with quiet lead): 417 chunks received,
+410 processed at cutoff, 3 queued chunks dropped on the stop snapshot,
+max observed queue 24. Host and projector showed identical 21 positions,
+all 19 canonical indices initially including the preselected first word;
+then returned to 0, 1, 2 without a false oscillation. The last repeated
+ayah was not fully captured at the wall-clock cutoff. Evidence-to-projector
+p95 2,025ms, recognition callback p95 1,825ms, inference push p95 534ms,
+alignment p95 8ms. Summed browser RSS ~1,087 MiB, CPU ~228% of one core.
+This run **did not pass the p95 or complete-stream acceptance gate**.
+The reproducible harness now waits for captured audio-clock progress and
+reports manual cancellation separately while retaining the hard stop
+on unexpected audio loss. It is not a substitute for physical acceptance.
+The independent variant remains private rehearsal only until those gates pass.

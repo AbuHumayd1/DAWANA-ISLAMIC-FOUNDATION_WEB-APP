@@ -19,23 +19,26 @@ const render=(host,isLead=false,overrides={})=>renderToStaticMarkup(createElemen
   {game:{...game,is_lead:isLead,...overrides},host,busy:false,action(){}}))
 test('host and lead see manual and explicitly off experimental controls; other judges do not',()=>{
   for(const html of [render(true),render(false,true)]){
-    assert.match(html,/Experimental voice tracking · Off/)
+    assert.match(html,/Voice tracking off/)
     assert.match(html,/Check local Arabic support/)
+    assert.match(html,/Start voice tracking/)
+    assert.match(html,/Test participant microphone/)
+    assert.match(html,/Microphone &amp; advanced settings/)
     assert.match(html,/Previous word/)
     assert.match(html,/Next word/)
     assert.match(html,/Pause tracking/)
-    assert.doesNotMatch(html,/Start experimental microphone tracking/)
+    assert.doesNotMatch(html,/Start experimental device recognition/)
     assert.match(html,/Āyah 1:1/)
   }
   const privateDesk=render(false,false)
-  assert.doesNotMatch(privateDesk,/Experimental voice tracking|Check local Arabic support|Previous word/)
+  assert.doesNotMatch(privateDesk,/Voice tracking off|Start voice tracking|Check local Arabic support|Previous word/)
   assert.match(privateDesk,/Private assessment/)
 })
 test('projector renders verified current word and ayah, never microphone controls',()=>{
   const html=renderToStaticMarkup(createElement(ui.Passage,{game,publicView:true}))
   assert.match(html,/Āyah 1:1/)
   assert.match(html,/qr-current/)
-  assert.doesNotMatch(html,/Experimental voice tracking|Microphone|Check local Arabic support|judges submitted/)
+  assert.doesNotMatch(html,/Voice tracking off|Start voice tracking|Microphone|Check local Arabic support|judges submitted/)
 })
 
 test('official voice tracking defaults off and only host may enable it',()=>{
@@ -49,4 +52,11 @@ test('official voice tracking defaults off and only host may enable it',()=>{
   assert.doesNotMatch(lead,/Enable automatic tracking|Disable automatic tracking|Check local Arabic support/)
   assert.match(render(true),/Disable automatic tracking/)
   assert.doesNotMatch(render(false,true),/Disable automatic tracking/)
+})
+test('host can preflight the participant microphone before opening a passage',()=>{
+ const host=render(true,false,{phase:'ready',automatic_tracking_enabled:false})
+ assert.match(host,/Test participant microphone before competition/)
+ assert.match(host,/Enable automatic tracking/)
+ const other=render(false,false,{phase:'ready',automatic_tracking_enabled:false})
+ assert.doesNotMatch(other,/Test participant microphone before competition|Participant microphone/)
 })

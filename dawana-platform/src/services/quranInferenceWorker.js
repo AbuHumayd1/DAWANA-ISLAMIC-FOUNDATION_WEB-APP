@@ -1,19 +1,17 @@
 import {createTilawa,cacheStorage} from '@tilawa/core/web'
 import {localisationWords} from './passageWideLocalisation.js'
+import {createHybridPassageTracking} from './hybridPassageTracking.js'
+import {QURAN_MODELS,modelAsset,digest} from './recognitionAssets.js'
 import {createRehearsalPassageTracking} from './rehearsalPassageTracking.js'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
 
-export const MODEL_SHA='532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a'
-export const MODEL_FILE='https://tilawa.dev/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx'
-const MODEL_KEY='tilawa-v3-lite-c16-l256-int8@1/model.onnx'
-const MODEL_BYTES=24869045
-export const REFERENCE_SHA='9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077'
-const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
-
-
+export const MODEL_SHA=QURAN_MODELS.lite.sha
+let strategy='hybrid'
 let tilawa=null,session=null,sessionId=null,unsubscribe=null,rehearsalTracker=null,referenceAsset=null,rehearsalPrepared=false
-async function prepare(reference,modelFile,rehearsal){
+async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy){
+  const asset=modelAsset(tier), MODEL_SHA=asset.sha,MODEL_BYTES=asset.bytes,MODEL_KEY=asset.id+'@1/model.onnx'
+  strategy=rehearsal&&['baseline','fifth','graph','hybrid'].includes(requestedStrategy)?requestedStrategy:'hybrid'
   rehearsalPrepared=rehearsal===true;referenceAsset=rehearsalPrepared?reference:null
   // The library validates downloads but only checks the size of cached bytes.
   // Independently verify every model load, including a local operator-selected file.
@@ -24,6 +22,7 @@ async function prepare(reference,modelFile,rehearsal){
     if(await digest(provided)!==MODEL_SHA)throw new Error('Model file checksum mismatch.')
   }
   const cache=typeof caches!=='undefined'?cacheStorage('dawana-hifz-stream-v3'):null
+  if(provided)try{await cache?.put(MODEL_KEY,provided)}catch{/* Browser may deny persistent storage. */}
   const storage={
     async get(key){
       if(key!==MODEL_KEY)return null
@@ -40,9 +39,9 @@ async function prepare(reference,modelFile,rehearsal){
     async delete(key){try{await cache?.delete(key)}catch{}},
     async keys(){return []}
   }
-  tilawa=await createTilawa({models:'v3',tier:'lite',providers:['wasm'],threads:1,reference,
+  tilawa=await createTilawa({models:'v3',tier:asset.id===QURAN_MODELS.full.id?'full':'lite',providers:['wasm'],threads:1,reference,
     assetBase:'https://tilawa.dev/v3/',wasmPaths:{wasm:new URL(wasmUrl,self.location.origin).href,mjs:new URL(wasmModuleUrl,self.location.origin).href},
-    telemetry:false,wordVerifier:false,recordEvidence:rehearsalPrepared,onProgress:p=>self.postMessage({type:'progress',value:p}),storage})
+    telemetry:false,wordVerifier:false,recordEvidence:rehearsalPrepared&&strategy!=='baseline',onProgress:p=>self.postMessage({type:'progress',value:p}),storage})
   if(tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
 
 }
@@ -59,22 +58,27 @@ function openSession(value){
   const declared=value.declared,current=session=declared?tilawa.startMemorization(declared):tilawa.startFreeRecitation()
   const key=sessionId
   const send=event=>{if(session===current)self.postMessage({type:'position',sessionId:key,value:event})}
-  if(rehearsalPrepared&&value.rehearsal===true){
+  if(rehearsalPrepared&&value.rehearsal===true&&strategy!=='baseline'){
     const map=value.map,words=localisationWords(referenceAsset,declared,map?.words?.length)
     if(!words||!Number.isSafeInteger(value.initialPosition)||value.initialPosition<0||value.initialPosition>=words.length)throw new Error('Passage localisation unavailable')
-    rehearsalTracker=createRehearsalPassageTracking({map,words,initialPosition:value.initialPosition,emit:send,
+    const create=strategy==='fifth'?createRehearsalPassageTracking:createHybridPassageTracking
+    rehearsalTracker=create({map,words,inventory:referenceAsset.inventory,ctc:strategy!=='graph',initialPosition:value.initialPosition,emit:send,
       observe:(event,reason)=>send({...event,type:'rehearsal-observation',reason}),
-      createForwardTracker(){
-        const fresh=tilawa.startMemorization(declared,{refinements:{declaredStart:false,declaredLeadIn:false,declaredMove:false}})
+      createForwardTracker(first){
+        const fresh=tilawa.startMemorization(first?{...declared,fromAyah:Math.max(declared.fromAyah,first.ayah)}:declared,{refinements:{declaredStart:false,declaredLeadIn:false,declaredMove:false}})
         return {push(cell){const events=fresh.pushEvidence(cell);fresh.evidence().splice(0);return events},dispose(){fresh.dispose()}}
       }})
   }else unsubscribe=current.subscribe(event=>{if(event.type==='position')send(event)})
   current.onEnded(()=>{if(session===current)self.postMessage({type:'ended',sessionId:key})})
 }
-self.onmessage=async({data})=>{
+// Serialize lifecycle commands as well as audio pushes. Closing a session
+// while an inference is running cannot overlap a new participant's session.
+let operations=Promise.resolve()
+self.onmessage=({data})=>{operations=operations.then(()=>handle(data),()=>handle(data))}
+async function handle(data){
   const {id,type,value={}}=data
   try{
-    if(type==='init')await prepare(value.reference,value.modelFile,value.rehearsal)
+    if(type==='init')await prepare(value.reference,value.modelFile,value.rehearsal,value.tier,value.strategy)
     else if(type==='open'){
       if(!tilawa||session||Boolean(value.rehearsal)!==rehearsalPrepared)throw new Error('Engine not available')
       sessionId=value.sessionId
@@ -82,13 +86,15 @@ self.onmessage=async({data})=>{
     }else if(type==='push'){
       if(!session||sessionId!==value.sessionId)throw new Error('Session not available')
       const current=session,tracker=rehearsalTracker
-      const events=await current.pushAudio(value.samples,value.rate)
+      const started=performance.now(),events=await current.pushAudio(value.samples,value.rate),inferred=performance.now()
       if(session===current&&tracker){
         // The pinned SDK returns its in-memory evidence array. Drain it
         // after EVERY push: neither audio nor unbounded phoneme history is
         // retained. Only bounded recent phone cells reach the localiser.
-        const evidence=current.evidence().splice(0).map(({phonemes,frameMs,inventory,decodedTo})=>({phonemes,frameMs,inventory,decodedTo}))
+        const evidence=current.evidence().splice(0).map(({phonemes,frameMs,inventory,decodedTo,posteriors})=>({phonemes,frameMs,inventory,decodedTo,...(strategy!=='fifth'?{posteriors}:{})}))
         tracker.process(evidence,events)
+        const phones=evidence.flatMap(e=>e.phonemes),confidence=phones.length?phones.reduce((a,p)=>a+p.conf,0)/phones.length:null
+        self.postMessage({type:'acoustics',sessionId,value:{inferenceMs:inferred-started,alignmentMs:performance.now()-inferred,phones:phones.length,boundaries:phones.filter(p=>p.p==='|').length,phoneConfidence:confidence}})
       }
     }else if(type==='close'){
       if(sessionId===value.sessionId)close()
