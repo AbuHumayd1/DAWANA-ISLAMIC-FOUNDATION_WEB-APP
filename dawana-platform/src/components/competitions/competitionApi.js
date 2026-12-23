@@ -25,6 +25,14 @@ export function joinLink(pin) {
   return new URL('/dic/competition/join?pin=' + encodeURIComponent(pin), window.location.origin).href
 }
 
+export function sharedJudgeLink(id, token) {
+  return new URL('/dic/competition/judges/' + id + '#join=' + encodeURIComponent(token), window.location.origin).href
+}
+export function hifzReportUrl(id, edition, format, category='') {
+  return root + '/dic/operations/competitions/events/' + id + '/results/?' +
+    new URLSearchParams({edition, export:format, category})
+}
+
 export function judgeInviteLink(id, token) {
   return new URL('/dic/competition/judges/' + id + '#token=' + encodeURIComponent(token), window.location.origin).href
 }

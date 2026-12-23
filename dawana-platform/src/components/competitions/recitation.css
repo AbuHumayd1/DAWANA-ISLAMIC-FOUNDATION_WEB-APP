@@ -169,3 +169,10 @@
 .qr-roster-identity small {opacity:.9}
 .qr-roster :is(input,select,button) {min-height:44px;max-width:100%}
 .qr-roster details>button {margin:.3rem 0}
+
+.qr-common-judge-links,.qr-result-panel,.qr-assessment-review {display:grid;gap:.75rem}
+.qr-common-judge-links>.cc-judge-row-title {padding:.3rem 0;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+.qr-result-scroll {overflow:auto;max-width:100%}
+.qr-result-scroll table {width:100%;border-collapse:collapse;text-align:left;font-size:.9rem}
+.qr-result-scroll th,.qr-result-scroll td {padding:.65rem;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
+.qr-assessment-review .cc-primary {width:100%;min-height:48px}

@@ -186,13 +186,18 @@ export function RecitationDesk({game:g,host,action,busy,roster}){
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {host&&g.question_scoring&&<>
         {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :
-          <p>{g.passage&&!g.closed ? 'Recitation in progress' : 'Waiting for the contestant to select a question.'}</p>}
+          (g.passage&&!g.closed ? <BtnFinish busy={busy} finish={()=>send('finish_passage',{slot:g.slot})}/> :
+            (g.can_select!==false&&g.used?.length<g.count?<><p>Waiting for contestant. Select a number manually if needed.</p>
+              <div className="qr-question-grid">{Array.from({length:g.count},(_,slot)=><button className="cc-button" key={slot}
+                disabled={busy||g.used.includes(slot)} onClick={()=>send('select_question',{slot})}>{slot+1}</button>)}</div></> :
+              <p>{g.used?.length===g.count?'Recitation finished. Waiting for judges’ final assessments.':'Waiting for judges to save this question.'}</p>))}
         {g.passage&&<><TrackingControls game={g} action={action} busy={busy}/><Passage game={g}
           follow={!g.closed&&!g.tracking?.paused&&g.tracking&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}
           selectedIndex={null}/></>}
-        {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} judges submitted</p>}
+        {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} question marks saved · {g.assessment_submissions?.length??0}/{g.judges} final assessments submitted</p>}
       </>}
       {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy}/>}
+      {!host&&g.my_assessment&&<AssessmentReview game={g} action={action} busy={busy}/>}
       {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
         <TrackingControls game={g} action={action} busy={busy}/>
         <Passage game={g} selectedIndex={null} follow={g.tracking&&!g.tracking.paused&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}/>
@@ -222,6 +227,23 @@ export function RecitationDesk({game:g,host,action,busy,roster}){
       {!g.question_scoring&&(g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!legacyMarking&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The judges are following the recitation.'}</p>)}
     </>}
     <small>Ḥafṣ text and layout adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · CC BY 4.0</small>
+  </section>
+}
+
+function BtnFinish({busy,finish}) {
+  return <div className="cc-actions"><strong>Recitation in progress</strong><button className="cc-primary" disabled={busy} onClick={finish}>Finish passage</button></div>
+}
+
+export function AssessmentReview({game,action,busy}) {
+  return <section className="cc-card qr-assessment-review">
+    <h2>Final assessment</h2>
+    <div className="qr-scores">{Object.entries(game.my_assessment).map(([name,points])=><div key={name}><span>{name}</span><strong>{Number(points.toFixed(2))}</strong></div>)}</div>
+    <p>Total: {Number(Object.values(game.my_assessment).reduce((a,b)=>a+b,0).toFixed(2))} / 100</p>
+    <details><summary>Review saved questions ({game.my_review?.length||0})</summary>
+      {(game.my_review||[]).map(({number,...marks})=><p key={number}>Question {number} · {Object.entries(marks).map(([name,value])=>name+' '+Number(value.toFixed(2))).join(' · ')}</p>)}
+    </details>
+    {game.my_assessment_submitted?<p role="status">✓ Assessment submitted privately to the host.</p>:
+      <button className="cc-primary" disabled={busy} onClick={()=>action('submit_assessment',{entry:game.current_id})}>Submit Assessment to Host</button>}
   </section>
 }
 
@@ -280,7 +302,7 @@ function QuestionMarking({game,action,busy}) {
       <p>{independent?'Official interventions':'Judge-corrected mistakes'} {game.interventions??0} of 3 · {game.question_submissions??0}/{game.judges} marks submitted</p>
       {independent&&<h3>Private assessment</h3>}
       <div className="qr-scores">{Object.entries({...mark.scores,...(mark.voice==null?{}:{Voice:mark.voice})}).map(([name,points])=><div key={name}><span>{name}</span> <strong>{points}</strong></div>)}</div>
-      {mark.submitted ? <p role="status">Your marks are submitted.</p> : <>
+      {mark.submitted ? <p role="status">Your question marks are saved.</p> : <>
         <div className="cc-actions">
           {!game.closed&&questionMarks.map(([kind,label,value])=>{
             const wordCorrection=['self_correction','judge_correction'].includes(kind)
@@ -312,7 +334,7 @@ function QuestionMarking({game,action,busy}) {
         {!game.closed&&sounded&&<span className="cc-sr-only" role="status">Signal bell sounded.</span>}
         {game.closed&&<form onSubmit={e=>{e.preventDefault();action('submit_question',{...details,voice:Number(voice.value)})}}>
           <label className="cc-field">Voice (0–10)<input value={voice?.key===key?voice.value:''} onChange={e=>setVoice({key,value:e.target.value})} required type="number" min="0" max="10" step=".5"/></label>
-          <button type="submit" disabled={busy} className="cc-primary">Submit marks</button>
+          <button type="submit" disabled={busy} className="cc-primary">Save question marks</button>
         </form>}
       </>}
     </div>

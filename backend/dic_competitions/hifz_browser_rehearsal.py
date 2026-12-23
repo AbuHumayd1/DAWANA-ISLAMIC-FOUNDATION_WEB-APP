@@ -22,7 +22,7 @@ from .models import Event
 frontend = Path(__file__).resolve().parents[2] / 'dawana-platform' / 'dist'
 urlpatterns = [
     *app_urlpatterns,
-    re_path(r'^dic/competition/(participant|projector)/[0-9a-f-]+/?$', lambda request, **_:
+    re_path(r'^dic/competition/(participant|projector|judges)/[0-9a-f-]+/?$', lambda request, **_:
             serve(request, 'index.html', document_root=frontend)),
     re_path(r'^(?P<path>assets/[a-zA-Z0-9_./-]+|appearance.js|UthmanicHafs-v-3.0.ttf|dawana-official-logo.png)$',
             serve, {'document_root': frontend}),
@@ -60,7 +60,10 @@ class HifzBrowserRehearsal(LiveServerTestCase):
             for page in pages:
                 response = page.goto(self.live_server_url + csrf_endpoint)
                 self.assertEqual(response.status, 200)
+            desk_tokens = {}
             def request(index, path, data=None, token=None, expected=200):
+                if token is None and path == desk:
+                    token = desk_tokens.get(index)
                 status, result = pages[index].evaluate("""async ({path,data,token,csrfEndpoint}) => {
                     const headers = {};
                     if (token) headers.Authorization = 'Bearer '+token;
@@ -76,14 +79,11 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                 return result
 
             request(0, '/api/v1/dic/operations/auth/login/', dict(username=host.username, password='synthetic'))
-            for index, judge in enumerate(judges, start=1):
-                request(index, desk + 'login/', dict(username=judge.username, password='synthetic'))
-            request(1, '/api/v1/dic/operations/auth/me/', expected=403)
-
             def command(action, **extra):
                 version = request(0, official)['version']
                 return request(0, official, dict(action=action, version=version, **extra))
 
+            shared = command('issue_shared_judges')
             projector = command('issue', role='display')['token']
             rendered = bool(os.environ.get('HIFZ_RENDERED_CHECK') == '1')
             if rendered:
@@ -94,6 +94,19 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                 pages[4].goto(f'{self.live_server_url}/dic/competition/participant/{event.pk}')
                 pages[4].get_by_role('alert').wait_for()
                 self.assertEqual(pages[4].locator('[dir=rtl]').count(), 0)
+            for index, judge in enumerate(judges, start=1):
+                code = shared['codes'][str(judge.pk)]
+                if rendered and index == 1:
+                    pages[index].set_viewport_size(dict(width=390,height=844))
+                    pages[index].goto(f'{self.live_server_url}/dic/competition/judges/{event.pk}#join={shared["token"]}')
+                    pages[index].get_by_label('Judge code').fill(code)
+                    pages[index].get_by_role('button',name='Join judging session').click()
+                    pages[index].get_by_text('Waiting for the games master to start a recitation.').wait_for()
+                    desk_tokens[index] = pages[index].evaluate(f'sessionStorage.getItem("dic-judge-invite:{event.pk}")')
+                else:
+                    desk_tokens[index] = request(index,desk+'join/',dict(code=code),token=shared['token'],expected=201)['token']
+                self.assertEqual(request(index,desk)['judge_name'],judge.username)
+            request(1, '/api/v1/dic/operations/auth/me/', expected=403)
             request(5, play, expected=404)
             request(2, desk, dict(action='publish'), expected=403)
             prior = None
@@ -134,11 +147,11 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                         for browser_index, name in ((2, 'minor_tajweed'), (3, 'minor_tajweed')):
                             payload = dict(action='mark_question', entry=entry, slot=slot,
                                            kind=name, cursor=0, action_id=str(uuid4()))
-                            pages[browser_index].evaluate('''({desk, csrf_endpoint, payload}) => {
+                            pages[browser_index].evaluate('''({desk, csrf_endpoint, payload, token}) => {
                                 window.pendingMark = fetch(csrf_endpoint).then(r=>r.json()).then(csrf=>fetch(desk,{
                                     method:'POST', headers:{'Content-Type':'application/json',
-                                    'X-CSRFToken':csrf.csrfToken}, body:JSON.stringify(payload)})).then(r=>r.status);
-                            }''', dict(desk=desk, csrf_endpoint=csrf_endpoint, payload=payload))
+                                    'X-CSRFToken':csrf.csrfToken, Authorization:'Bearer '+token}, body:JSON.stringify(payload)})).then(r=>r.status);
+                            }''', dict(desk=desk, csrf_endpoint=csrf_endpoint, payload=payload, token=desk_tokens[browser_index]))
                         for browser_index in (2, 3):
                             self.assertEqual(pages[browser_index].evaluate('window.pendingMark'), 200)
                         ident, _ = mark(2, 'hesitation', 0)
@@ -169,6 +182,17 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                         request(index, desk, payload)
                         request(index, desk, payload)
                     self.assertEqual(request(0, official)['question_submissions'], 3)
+                for index in (1, 2, 3):
+                    self.assertEqual(len(request(index, desk)['my_review']), count)
+                    payload = dict(action='submit_assessment', entry=entry)
+                    if rendered and index == 1:
+                        pages[index].get_by_role('button', name='Submit Assessment to Host').click()
+                        pages[index].get_by_text('Assessment submitted privately to the host.', exact=False).wait_for()
+                    else:
+                        request(index, desk, payload)
+                    request(index, desk, payload)
+            self.assertNotIn('results', request(5, play, token=projector))
+            command('finalize_results')
             self.assertNotIn('results', request(5, play, token=projector))
             command('publish')
             result = request(5, play, token=projector)['results']
