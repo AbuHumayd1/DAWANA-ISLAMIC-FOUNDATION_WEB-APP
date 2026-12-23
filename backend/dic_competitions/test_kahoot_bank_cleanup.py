@@ -136,6 +136,11 @@ class KahootBankSafeguardAPITests(TestCase):
                     self.assertEqual(response.status_code, 201, response.data)
                     game = Event.objects.get(pk=response.json()['id'])
                     self.assertEqual([row['id'] for row in game.state['bank']], [expected])
+                    unavailable = self.host.post(self.events_url, dict(kind='live',
+                        name='Concurrent game', format=format_name, questions=1, **fields), format='json')
+                    self.assertEqual(unavailable.status_code, 400, unavailable.data)
+                    game.state.update(phase='finished', index=0)
+                    game.save(update_fields=['state'])
         historical.refresh_from_db()
         self.assertEqual(historical.state, initial_state)
         self.assertEqual(Question.objects.filter(edition=self.edition).count(), 5)

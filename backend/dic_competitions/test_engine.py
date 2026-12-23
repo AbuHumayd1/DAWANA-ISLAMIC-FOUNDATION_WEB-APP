@@ -257,3 +257,62 @@ class CompetitionRulesTests(unittest.TestCase):
         self.assertEqual(s['players']['1']['score'],875)
         live_action(s,'end',176)
         self.assertEqual(s['phase'],'finished')
+
+
+class QuestRotationTests(unittest.TestCase):
+    def pool(self, general=250):
+        return [dict(q(i), camp=False, subject=str(i % 6)) for i in range(general)] + [
+            dict(q(10000+i), camp=True, lesson_day=i//6+1) for i in range(42)]
+
+    def state(self, pool, **kwargs):
+        return quest_state([dict(id=i) for i in range(8)], pool, [q(20000+i) for i in range(11)],
+                           10, 5, 20, 30, 15, **kwargs)
+
+    def test_unplayed_refresh_freezes_completed_fixture_and_all_camp_slots(self):
+        import random
+        from .engine import refresh_quest_general
+        old = self.state(self.pool(98))
+        before = deepcopy(old)
+        # A completed previous fixture remains untouched.
+        old['matches'] = [{'fixture': 0}]
+        old['match'] = 1
+        old['board'] = old['bank'][20:40]
+        pool = self.pool()
+        self.assertTrue(refresh_quest_general(old, pool, {}, random.Random(321)))
+        self.assertEqual(old['bank'][:20], before['bank'][:20])
+        self.assertEqual(old['ties'], before['ties'])
+        self.assertEqual([q for q in old['bank'] if q['camp']], [q for q in before['bank'] if q['camp']])
+        self.assertTrue(any(q['id'] >= 98 and q['id'] < 10000 for q in old['bank'][20:]))
+        self.assertEqual(len({q['id'] for q in old['bank']}), 140)
+        self.assertTrue(all(sum(q['camp'] for q in old['bank'][i:i+20]) == 6 for i in range(0,140,20)))
+        self.assertEqual(old['board'], old['bank'][20:40])
+        self.assertFalse(refresh_quest_general(old, pool, {}, random.Random(321)))
+        # A newly approved question does not permit redrawing an opened fixture.
+        quest_select(old, 0, 0)
+        quest_action(old, 'reveal_question', {}, 42)
+        active = deepcopy(old)
+        self.assertFalse(refresh_quest_general(old, self.pool(251), {}, random.Random(321)))
+        self.assertEqual(old, active)
+
+    def test_rotation_prioritises_actual_exposure_and_retains_reset_history(self):
+        from .engine import quest_exposures
+        pool = self.pool(100)
+        first = self.state(pool, single_match=True, usage={})
+        for tile in range(8):
+            quest_action(first, 'select', {'tile':tile}, tile*40)
+            quest_action(first, 'reveal_question', {}, tile*40)
+            quest_submit(first, first['question']['correct'], first['active'], tile*40+1)
+            quest_action(first, 'resolve', {}, tile*40+2)
+            quest_action(first, 'next', {}, tile*40+3)
+        usage = quest_exposures(first, 0)
+        self.assertEqual(len(usage), 8)
+        ids = [q['id'] for q in first['board']]
+        second = self.state(pool, single_match=True, usage=usage, previous=ids)
+        second['quest_usage_archive'] = usage
+        self.assertTrue(set(ids).isdisjoint(q['id'] for q in second['board'] if not q['camp']))
+        self.assertEqual(quest_exposures(second, 0), usage)
+        quest_select(second, 0, 0)
+        quest_action(second, 'reveal_question', {}, 400)
+        latest = quest_exposures(second, 0)
+        self.assertEqual(sum(v[0] for v in latest.values()), 9)
+        self.assertEqual(latest[str(second['question']['id'])][1],400)

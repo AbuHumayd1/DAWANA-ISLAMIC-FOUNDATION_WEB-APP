@@ -113,12 +113,41 @@ class CompetitionAccessTests(TestCase):
             dict(kind='live', format='classic', mode='classroom', class_id=class_.pk,
                  name='Class quiz', questions=1, counts_toward_leaderboard=True), format='json')
         self.assertEqual(classroom.status_code, 201, classroom.data)
-        self.assertEqual(counts(), {'live': 1, 'live:Upper': 1})
+        self.assertEqual(counts(), {'live': 1})
         self.assertEqual(self.client.get(base+'roster/'+query).json()['ranked_kahoot_availability'], {'live': 1})
         blocked = self.client.post(base+'events/'+query,
             dict(kind='live', format='classic', name='Open quiz', questions=5), format='json')
         self.assertEqual(blocked.status_code, 400)
         self.assertIn('has 1 approved questions available', str(blocked.data))
+
+    def test_live_difficulty_and_intentional_reuse(self):
+        from .models import Question
+        self.client.force_login(self.host)
+        easy = Question.objects.create(edition=self.edition, bank='live', prompt='Easy fixture',
+            options=['a','b','c','d'], correct=0, reference='fixture', difficulty='Easy',
+            approved_by=self.host, created_by=self.host)
+        hard = Question.objects.create(edition=self.edition, bank='live', prompt='Hard fixture',
+            options=['a','b','c','d'], correct=0, reference='fixture', difficulty='Hard',
+            approved_by=self.host, created_by=self.host)
+        url = f'/api/v1/dic/operations/competitions/events/?edition={self.edition.pk}'
+        def create(fmt, difficulty, reuse=False):
+            return self.client.post(url, dict(kind='live', format=fmt, name='Fixture',
+                questions=1, difficulty=difficulty, allow_question_reuse=reuse, counts_toward_leaderboard=True), format='json')
+        first = create('classic', ' EASY ')
+        self.assertEqual(first.status_code, 201, first.data)
+        saved = Event.objects.get(pk=first.data['id'])
+        self.assertEqual([q['id'] for q in saved.state['bank']], [easy.pk])
+        self.assertEqual(create('sprint', 'easy', True).status_code, 400)
+        other = create('sprint', 'hard')
+        self.assertEqual(other.status_code, 201, other.data)
+        self.assertEqual([q['id'] for q in Event.objects.get(pk=other.data['id']).state['bank']], [hard.pk])
+        saved.state.update(phase='finished', index=0)
+        saved.save(update_fields=['state'])
+        self.assertEqual(create('sprint', 'easy').status_code, 400)
+        replay = create('sprint', 'easy', True)
+        self.assertEqual(replay.status_code, 201, replay.data)
+        saved.refresh_from_db()
+        self.assertEqual([q['id'] for q in saved.state['bank']], [easy.pk])
 
     def test_reset_unranked_kahoot_rotates_pin_and_keeps_projector(self):
         from .engine import live_state
@@ -148,6 +177,7 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(result.json()['phase'], 'lobby')
         self.assertEqual(result.json()['count'], 15)
         self.assertEqual(game.state['history'], [])
+        self.assertEqual({int(i) for i in game.state['question_usage_archive']}, previous_ids)
         self.assertFalse(previous_ids & {question['id'] for question in game.state['bank']})
         url = f'/api/v1/dic/competitions/play/{game.pk}/'
         self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION='Bearer '+player_token).status_code, 404)

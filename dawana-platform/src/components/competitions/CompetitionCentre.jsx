@@ -67,7 +67,7 @@ function BankStudio({user, run}) {
     </Card>}
     <Card title="Question library">
       {loadError&&<p className="cc-alert" role="alert">{loadError}</p>}
-      <details><summary>Class question readiness</summary>{Object.entries(readiness).map(([name,r])=><p key={name}><b>{name}</b> · {!r.allocated&&<>{r.general}/{r.required*7/10} general · {r.camp}/{r.required*3/10} camp materials · </>}{r.primary}{r.required!=null?' / '+r.required:''} {r.allocated?'allocated':'unused approved'} questions · {r.ties} {r.allocated?'remaining':'approved'} tie-breakers{r.allocated?'': ' / '+(r.matches||7)}{r.required==null?' · Set tournament length to calculate requirement':''}</p>)}</details>
+      <details><summary>Class question readiness</summary>{Object.entries(readiness).map(([name,r])=><p key={name}><b>{name}</b> · {r.eligible!=null&&<>{r.eligible} approved in pool ({r.eligible_general} general, {r.eligible_camp} camp materials) · {r.eligible_ties} approved tie-breakers · </>}{r.allocated?<>{r.primary} allocated · {r.ties} remaining tie-breakers</>:<>{r.general}/{r.required*7/10} general · {r.camp}/{r.required*3/10} camp materials · {r.primary}{r.required!=null?' / '+r.required:''} available for allocation · {r.ties} / {r.matches||7} eligible tie-breakers</>}{r.required==null?' · Set tournament length to calculate requirement':''}</p>)}</details>
       <p>{rows.filter(r=>!r.approved_by_id).length} drafts · {rows.filter(r=>r.approved_by_id).length} approved</p><Fields><Field label="Bank"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All banks</option>{banks.map(b=><option key={b} value={b}>{b==='live'?'DIC Kahoot · Open':b.startsWith('live:')?'DIC Kahoot · '+b.slice(5):b}</option>)}</select></Field><Field label="Status"><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All</option><option value="draft">Draft</option><option value="approved">Approved</option></select></Field></Fields><Field label="Search question, subject or difficulty"><input value={query} onChange={e=>setQuery(e.target.value)}/></Field>
       {user.permissions.competition_review&&<Btn disabled={!checked.length||checked.length>200} onClick={()=>run(async()=>{if(window.confirm('Confirm you personally reviewed each selected answer and reference. Approve '+checked.length+' questions?')){await postOfficial('/bank/',{action:'approve_bulk',ids:checked,confirmed:true});setChecked([]);await load()}})}>Approve selected ({checked.length})</Btn>}
       <div className="cc-bank-list">{rows.filter(r=>(filter==='all'||r.bank===filter)&&(status==='all'||(status==='approved')===Boolean(r.approved_by_id))&&[r.prompt,r.subject,r.difficulty].join(' ').toLowerCase().includes(query.toLowerCase())).map(row=><article key={row.id}>{user.permissions.competition_review&&!row.approved_by_id&&<label><input type="checkbox" checked={checked.includes(row.id)} onChange={e=>setChecked(v=>e.target.checked?[...v,row.id]:v.filter(id=>id!==row.id))}/> Select for approval</label>}<small>{row.bank} · {row.approved_by_id?'Approved':'Draft'}</small><b>{row.prompt}</b><p>{row.reference}</p><div className="cc-actions">
@@ -181,15 +181,19 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const categories=cats.map(t=>t.name.trim()).filter(Boolean)
   const total=criteria.reduce((sum,c)=>sum+number(c.marks),0)
   const quranValid=categories.length===cats.length&&new Set(categories).size===categories.length&&criteria.every(c=>c.name.trim()&&number(c.marks)>0)&&new Set(criteria.map(c=>c.name.trim())).size===criteria.length&&total===100&&entries.every(e=>categories.includes(e.category))&&entries.length>0&&judgeIds.length>=number(judges)
+  const [liveDifficulty,setLiveDifficulty]=useState('')
+  const [allowQuestionReuse,setAllowQuestionReuse]=useState(false)
   const selectedClass = roster.classes.find(item=>String(item.id)===String(classId))
   const bankKey = mode==='classroom' ? selectedClass && 'live:'+selectedClass.name : 'live'
-  const availability = ranked ? roster.ranked_kahoot_availability : roster.kahoot_availability
-  const available = bankKey && availability ? (availability[bankKey] ?? 0) : null
+  const availability = (allowQuestionReuse || !ranked) ? roster.kahoot_availability : roster.ranked_kahoot_availability
+  const byDifficulty = bankKey && roster.kahoot_pool_stats?.[bankKey]
+  const pool = byDifficulty?.[liveDifficulty]
+  const available = byDifficulty ? (pool?.[(allowQuestionReuse || !ranked) ? 'available' : 'unused'] ?? 0) : bankKey && availability ? (availability[bankKey] ?? 0) : null
   const shortOnQuestions = kind==='live' && available!==null && available!==undefined && available<Number(count)
   const submit=e=>{
     e.preventDefault()
     let data={kind,name,scheduled_at:date?date+':00+01:00':null}
-    if(kind==='live')data={...data,format,counts_toward_leaderboard:ranked,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
+    if(kind==='live')data={...data,format,counts_toward_leaderboard:ranked,difficulty:liveDifficulty,allow_question_reuse:allowQuestionReuse,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
     if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.map(c=>[c.name.trim(),number(c.marks)])),portions:Object.fromEntries(cats.map(c=>[c.name.trim(),c.portion])),judge_ids:judgeIds,judges:number(judges),entries}
     create(data)
   }
@@ -210,8 +214,9 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
           <p><strong>{count || '—'}</strong> questions <span aria-hidden="true">·</span> <strong>{seconds || '—'}</strong> sec each</p>
           <p>{mode==='classroom'?selectedClass?.name||'Classroom':mode==='intermission'?'Intermission':'Anyone with the PIN'} <span aria-hidden="true">·</span> {ranked?'Counts toward camper leaderboard':'Unranked'}</p>
         </div>
+        {pool&&<p className="cc-bank-availability">{pool.approved} approved · {pool.unused} unused · {pool.available} available now</p>}
         {shortOnQuestions&&<div className="cc-bank-availability" role="status">
-          <p>{available} approved questions available. Choose fewer questions in Game options or approve more in Question Studio.</p>
+          <p>{available} approved questions available{pool ? ' ('+pool.approved+' in this pool)' : ''}. Choose fewer questions, explicitly allow reuse in Game options, or approve more in Question Studio.</p>
           {openBank&&<Btn onClick={openBank}>Open Question Studio</Btn>}
         </div>}
         <details className="cc-kahoot-options">
@@ -220,12 +225,14 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
             <label className="cc-ranked-option"><input type="checkbox" checked={ranked} onChange={e=>setRanked(e.target.checked)}/>
               <span><strong>Count toward camper leaderboard</strong><small>Signed-in campers can earn up to 10 points after the podium reveal.</small></span>
             </label>
-            <Field label="Who can join"><select value={mode} onChange={e=>setMode(e.target.value)}>
+            <Field label="Question difficulty"><select value={liveDifficulty} onChange={e=>setLiveDifficulty(e.target.value)}><option value="">Any difficulty</option>{Object.keys(byDifficulty||{}).filter(Boolean).sort().map(x=><option key={x} value={x}>{x}</option>)}</select></Field>
+            {ranked&&<label className="cc-ranked-option"><input type="checkbox" checked={allowQuestionReuse} onChange={e=>setAllowQuestionReuse(e.target.checked)}/><span><strong>Allow previously used questions if needed</strong><small>New questions come first. Questions reserved for a live game stay excluded.</small></span></label>}
+            <Field label="Who can join"><select value={mode} onChange={e=>{setMode(e.target.value);setLiveDifficulty('')}}>
               <option value="standalone">Anyone with the PIN</option>
               <option value="classroom">One camp class</option>
               <option value="intermission">During a paused competition</option>
             </select></Field>
-            {mode==='classroom'&&<Field label="Camp class"><select required value={classId} onChange={e=>setClassId(e.target.value)}>
+            {mode==='classroom'&&<Field label="Camp class"><select required value={classId} onChange={e=>{setClassId(e.target.value);setLiveDifficulty('')}}>
               <option value="">Select class</option>{roster.classes.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
             </select></Field>}
             {mode==='intermission'&&<Field label="Paused competition"><select required value={parent} onChange={e=>setParent(e.target.value)}>

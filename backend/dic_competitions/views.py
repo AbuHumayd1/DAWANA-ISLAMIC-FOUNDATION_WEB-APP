@@ -25,7 +25,7 @@ from dic.allocation import paid_participants
 from dic.models import AcademicAssignment, AcademicClass, CampEdition, CampEnrollment, House, HouseAllocation
 from dic.operations_api import OperationsBaseView, OperationsLoginView, _edition_from_request
 from .camper_points import freeze_kahoot_points
-from . import engine, recitation
+from . import engine, live_selection, recitation
 from .kahoot_bank import APTITUDE_REFERENCE, aptitude_question_filter
 from .models import Access, Audit, Event, Question
 from .rehearsal import make_open_play_state
@@ -166,20 +166,44 @@ def questions(e, bank):
     return [snapshot(question) for question in approved.exclude(aptitude_question_filter())]
 
 
-def reserved_kahoot_questions(edition):
-    states = Event.objects.filter(edition=edition, kind='live',
-                                  state__counts_toward_leaderboard=True).values_list('state', flat=True)
-    return {question['id'] for state in states if not state.get('rehearsal')
-            for question in state.get('bank', [])}
+def kahoot_usage(edition, exclude_event=None):
+    states = Event.objects.filter(edition=edition, kind='live').values_list('pk', 'state', 'created_at')
+    return live_selection.usage(((pk, state, when.timestamp()) for pk, state, when in states.iterator()), exclude_event)
+
+
+def kahoot_pool_stats(edition):
+    rows = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
+        Q(bank='live') | Q(bank__startswith='live:')
+    ).exclude(aptitude_question_filter()).values_list('pk', 'bank', 'difficulty')
+    used, active, _ = kahoot_usage(edition)
+    stats = {}
+    for pk, key, difficulty in rows:
+        by_difficulty = stats.setdefault(key, {})
+        for scope in {'', difficulty.strip().casefold()}:
+            count = by_difficulty.setdefault(scope, {'approved': 0, 'available': 0, 'unused': 0})
+            count['approved'] += 1
+            if pk not in active:
+                count['available'] += 1
+                if pk not in used:
+                    count['unused'] += 1
+    return stats
 
 
 def kahoot_availability(edition, ranked=False):
-    available = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
-        Q(bank='live') | Q(bank__startswith='live:')
-    ).exclude(aptitude_question_filter())
-    if ranked:
-        available = available.exclude(pk__in=reserved_kahoot_questions(edition))
-    return dict(available.values('bank').annotate(total=Count('pk')).values_list('bank', 'total'))
+    key = 'unused' if ranked else 'available'
+    return {bank: data[''][key] for bank, data in kahoot_pool_stats(edition).items() if data[''][key]}
+
+
+def select_kahoot_bank(edition, key, count, difficulty, reuse, exclude_event=None):
+    pool = questions(edition, key)
+    if difficulty:
+        pool = [q for q in pool if q['difficulty'].strip().casefold() == difficulty]
+    used, active, last = kahoot_usage(edition, exclude_event)
+    deck = live_selection.select(pool, count, used, active, reuse, secrets.SystemRandom(), last)
+    valid(len(deck) == count,
+          f'The selected Kahoot pool has {len(deck)} approved questions available. This game needs {count}. '
+          'Choose fewer questions or explicitly allow previously used questions.')
+    return deck
 
 
 def new_game_pin():
@@ -190,7 +214,7 @@ def new_game_pin():
     raise ValidationError('Try again to generate a PIN.')
 
 
-def reset_kahoot(event, actor):
+def reset_kahoot(event, actor, explicitly_reuse=False):
     state = event.state
     valid(not state.get('counts_toward_leaderboard') and 'camper_points' not in state,
           'Ranked games cannot be reset.')
@@ -201,21 +225,18 @@ def reset_kahoot(event, actor):
               'The main competition has resumed. Start a new Kahoot.')
     bank_size = len(state['bank'])
     bank_key = 'live:' + state['class_label'] if state.get('mode') == 'classroom' else 'live'
-    pool = questions(event.edition, bank_key)
-    valid(len(pool) >= bank_size,
-          f'The selected Kahoot bank has {len(pool)} approved questions. This game needs {bank_size}.')
-    rng = secrets.SystemRandom()
-    previous = {question['id'] for question in state['bank']}
-    fresh_questions = engine.balanced_deck([q for q in pool if q['id'] not in previous], rng)
-    previous_questions = engine.balanced_deck([q for q in pool if q['id'] in previous], rng)
-    bank = (fresh_questions + previous_questions)[:bank_size]
-    rng.shuffle(bank)
+    difficulty = state.get('difficulty_filter', '')
+    reuse = explicitly_reuse or state.get('allow_question_reuse', not state.get('usage_aware', False))
+    bank = select_kahoot_bank(event.edition, bank_key, bank_size, difficulty, reuse, event.pk)
+    archive = live_selection.journal(state, event.created_at.timestamp())
     fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
                               state.get('speed_points', 500))
     for key in ('mode', 'parent', 'class_id', 'class_label', 'format'):
         if key in state:
             fresh[key] = state[key]
-    fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1)
+    fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1,
+                 difficulty_filter=difficulty, allow_question_reuse=reuse,
+                 usage_aware=True, question_usage_archive=archive)
     event.pin = new_game_pin()
     event.save(update_fields=['pin'])
     # Projector access survives the reset. Players must join the new lobby.
@@ -376,10 +397,33 @@ def require_open_quest(event):
         raise NotFound('This match or tournament has ended.')
 
 
-def quest_readiness(e, state):
+def quest_usage(e, label, practice=False):
+    usage = {}
+    for state, created in Event.objects.filter(edition=e, kind='quest', state__class_label=label).values_list('state', 'created_at'):
+        if bool(state.get('rehearsal') or state.get('open_play')) != practice:
+            continue
+        for key, (count, last) in engine.quest_exposures(state, created.timestamp()).items():
+            total, latest = usage.get(key, (0, 0))
+            usage[key] = [total + count, max(last, latest)]
+    return usage
+
+
+def refresh_unplayed_quest(event):
+    """Called only before an explicit first selection, under the event lock."""
+    state = event.state
+    label = state.get('class_label')
+    if (not label or state.get('rehearsal') and not state.get('open_play')
+            or state['phase'] != 'board' or state.get('used') or state.get('history')
+            or state.get('selected') is not None or any(state['scores']) or state.get('paused')):
+        return
+    primary, _ = (questions(event.edition, label), []) if state.get('open_play') else quest_readiness(event.edition, state, excluding=event.pk)
+    engine.refresh_quest_general(state, primary, quest_usage(event.edition, label, practice=bool(state.get('open_play'))), secrets.SystemRandom())
+
+
+def quest_readiness(e, state, excluding=None):
     used = set()
     for old in Event.objects.filter(edition=e, kind='quest', state__class_label=state['class_label']).filter(
-            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(CANCELLED_QUEST):
+            Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(CANCELLED_QUEST).exclude(state__phase='finished').exclude(pk=excluding):
         used.update(q['id'] for q in old.state.get('bank', []) + old.state.get('ties', []) + old.state.get('board', []))
         for histories in old.state.get('match_history', []) + [old.state.get('history', [])]:
             used.update(r['question'] for r in histories)
@@ -394,7 +438,7 @@ def start_quest(e, state):
     valid(all(t['representative'] for t in teams), 'Select all eight house representatives before starting.')
     primary, ties = quest_readiness(e, state)
     try:
-        active = engine.quest_state(teams, primary, ties, **draft_config(state))
+        active = engine.quest_state(teams, primary, ties, **draft_config(state), usage=quest_usage(e, cls.name))
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
     active.update(class_id=cls.pk, class_label=cls.name, instant=state.get('instant', False))
@@ -404,22 +448,28 @@ def start_quest(e, state):
 AUTOMATIC_QUEST_QUESTIONS = 20
 
 
-def class_quest_state(e, cls, open_play=False):
+def class_quest_state(e, cls, open_play=False, previous=None):
     teams = automatic_quest_teams(quest_houses(e))
     if open_play:
         # Loaded drafts are usable for a private run while the official bank is being reviewed.
-        primary = [snapshot(q) for q in Question.objects.filter(edition=e, bank=cls.name)]
-        ties = [snapshot(q) for q in Question.objects.filter(edition=e, bank='tie:' + cls.name)]
+        primary, ties = questions(e, cls.name), questions(e, 'tie:' + cls.name)
+        if sum(not q['camp'] for q in primary) < 14 or sum(q['camp'] for q in primary) < 6 or not ties:
+            primary = [snapshot(q) for q in Question.objects.filter(edition=e, bank=cls.name).exclude(aptitude_question_filter())]
+            ties = [snapshot(q) for q in Question.objects.filter(edition=e, bank='tie:' + cls.name).exclude(aptitude_question_filter())]
     else:
         primary, ties = quest_readiness(e, {'class_label': cls.name})
     try:
         state = engine.quest_state(teams, primary, ties, 10, 5, AUTOMATIC_QUEST_QUESTIONS,
-                                   30, 15, fixed_pairings=True, single_match=open_play)
+                                   30, 15, fixed_pairings=True, single_match=open_play,
+                                   usage=quest_usage(e, cls.name, practice=open_play),
+                                   previous=[q['id'] for q in previous.state.get('bank', [])] if previous else ())
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
     state.update(class_id=cls.pk, class_label=cls.name, instant=True, staged_selection=True)
     if open_play:
         state.update(open_play=True, rehearsal=True, single_match=True)
+        if previous:
+            state['quest_usage_archive'] = engine.quest_exposures(previous.state, previous.created_at.timestamp())
     return state
 
 
@@ -486,8 +536,14 @@ class RosterView(CompetitionOfficial):
                 summary.update(matches=engine.match_count(state['config']), questions=draft_config(state)['questions'],
                                saved=sum(bool(team['representative']) for team in state['teams']))
             quests[state['class_id']] = summary
-        return Response(dict(edition=e.pk, kahoot_availability=kahoot_availability(e),
-                             ranked_kahoot_availability=kahoot_availability(e, ranked=True), quest_questions=AUTOMATIC_QUEST_QUESTIONS, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
+        live_stats = kahoot_pool_stats(e)
+        def totals(kind):
+            return {key: data[''][kind] for key, data in live_stats.items() if data[''][kind]}
+        return Response(dict(edition=e.pk, kahoot_availability=totals('available'),
+                             ranked_kahoot_availability=totals('unused'),
+                             kahoot_approved_totals=totals('approved'),
+                             kahoot_pool_stats=live_stats,
+                             quest_questions=AUTOMATIC_QUEST_QUESTIONS, quests=quests, houses=houses, classes=classes, campers=campers, judges=judges, readiness={c['name']:quest_counts(*quest_readiness(e,{'class_label':c['name']})) for c in classes}))
 
 
 class BankView(CompetitionOfficial):
@@ -496,6 +552,8 @@ class BankView(CompetitionOfficial):
             raise PermissionDenied('Question bank permission required.')
         e = edition(request)
         classes = list(AcademicClass.objects.filter(edition=e, active=True).values_list('name', flat=True))
+        bank_questions = Question.objects.filter(edition=e).exclude(aptitude_question_filter())
+        approved = list(bank_questions.filter(approved_by__isnull=False).values_list('bank', 'reference'))
         requirements = {}
         for name in classes:
             event = Event.objects.filter(edition=e, kind='quest', state__class_label=name).filter(Q(state__ended_early__isnull=True) | Q(state__ended_early=False)).filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).first()
@@ -506,7 +564,10 @@ class BankView(CompetitionOfficial):
                 requirements[name] = dict(allocated=False, **quest_counts(primary, ties),
                     matches=engine.match_count(event.state['config']) if event else 7,
                     required=engine.match_count(event.state['config'])*draft_config(event.state)['questions'] if event else 7*AUTOMATIC_QUEST_QUESTIONS)
-        bank_questions = Question.objects.filter(edition=e).exclude(aptitude_question_filter())
+            refs = [ref for bank, ref in approved if bank == name]
+            camp = sum(ref.strip().lower().startswith('[camp] ') for ref in refs)
+            requirements[name].update(eligible=len(refs), eligible_general=len(refs)-camp,
+                                      eligible_camp=camp, eligible_ties=sum(bank == 'tie:' + name for bank, _ in approved))
         return Response(dict(classes=classes, readiness=requirements, rows=list(bank_questions.order_by('-pk').values(
             'id', 'bank', 'prompt', 'options', 'correct', 'reference', 'subject', 'difficulty', 'approved_by_id')[:2000])))
 
@@ -677,14 +738,14 @@ class EventsView(CompetitionOfficial):
             valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
                   'Select Classic or Sprint for ranked play.')
             count = number(d.get('questions', 15), 1, 20)
-            used = reserved_kahoot_questions(e) if ranked else set()
-            bank = [q for q in questions(e, 'live:' + cls.name if cls else 'live') if q['id'] not in used]
-            label = f'{cls.name} Kahoot bank' if cls else 'Open Kahoot bank'
-            valid(len(bank) >= count,
-                  f'{label} has {len(bank)} approved questions available. This game needs {count}.')
-            state = engine.live_state(engine.balanced_deck(bank, secrets.SystemRandom())[:count], number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
+            difficulty = string(d.get('difficulty', ''), 20, False).casefold()
+            reuse = d.get('allow_question_reuse', False)
+            valid(type(reuse) is bool, 'Choose whether previously used questions may be reused.')
+            deck = select_kahoot_bank(e, 'live:' + cls.name if cls else 'live', count, difficulty, reuse or not ranked)
+            state = engine.live_state(deck, number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
-            state.update(mode=mode, parent=str(parent.pk) if parent else None)
+            state.update(mode=mode, parent=str(parent.pk) if parent else None, difficulty_filter=difficulty,
+                         allow_question_reuse=reuse or not ranked, usage_aware=True)
             if cls:
                 state.update(class_id=cls.pk, class_label=cls.name)
             if format_name:
@@ -783,10 +844,12 @@ class EventView(CompetitionOfficial):
 
     @transaction.atomic
     def post(self, request, pk):
-        event = self.get_event(request, pk, lock=True)
         d = request.data
         valid(isinstance(d, dict), 'Send a JSON object.')
         a = d.get('action')
+        if a == 'reset' and not self.judge_only:
+            CampEdition.objects.select_for_update().get(pk=edition(request).pk)
+        event = self.get_event(request, pk, lock=True)
         if self.judge_only and a not in (*recitation.LEAD_ACTIONS, *recitation.LIVE_JUDGE_ACTIONS, 'judge', 'track_position'):
             raise PermissionDenied('This desk accepts judging actions only.')
         s = event.state
@@ -1000,10 +1063,12 @@ class EventView(CompetitionOfficial):
                   .exclude(state__phase='finished').exists(), 'End the Kahoot break first.')
             s.update(phase='finished', paused=False, deadline=None, ended_early=True)
             if event.kind == 'quest':
+                exposure = engine.quest_exposures(s, event.created_at.timestamp())
                 # Keep the event identity and closure audit, with no playable match state.
                 event.state = {key: s[key] for key in (
                     'phase', 'ended_early', 'class_id', 'class_label', 'rehearsal', 'open_play',
                 ) if key in s}
+                event.state['quest_usage_archive'] = exposure
                 Access.objects.filter(event=event).delete()
                 persist(event, a, request.user)
                 return Response(dict(ended_early=True))
@@ -1021,7 +1086,7 @@ class EventView(CompetitionOfficial):
             if event.kind == 'quest':
                 valid(s.get('class_id'), 'Open Quest from its class page to use the camp questions.')
                 cls = get_object_or_404(AcademicClass, pk=s['class_id'], edition=event.edition, active=True)
-                event.state = class_quest_state(event.edition, cls, open_play=True)
+                event.state = class_quest_state(event.edition, cls, open_play=True, previous=event)
             else:
                 event.state = make_open_play_state(event.kind, request.user.pk)
             Access.objects.filter(event=event, role='seat').delete()
@@ -1049,7 +1114,7 @@ class EventView(CompetitionOfficial):
                 used.update(r['question'] for h in s['match_history'] + [s['history']] for r in h)
                 fresh = [q for q in questions(event.edition, 'tie:' + name) if q['id'] not in used]
                 valid(bool(fresh), 'No new approved reserve questions.')
-                secrets.SystemRandom().shuffle(fresh)
+                fresh = engine.quest_rotation_deck(fresh, quest_usage(event.edition, name, practice=bool(s.get('open_play'))), secrets.SystemRandom())
                 s['ties'].extend(fresh)
                 persist(event, a, request.user)
                 return Response(valid_event_state(event, 'host'))
@@ -1071,10 +1136,13 @@ class EventView(CompetitionOfficial):
                     Access.objects.filter(event=event, role='seat').delete()
                     persist(event, a, request.user, {'from_fixture': previous_match, 'to_fixture': s['match']})
                 return Response(valid_event_state(event, 'host'))
+            if a == 'select':
+                refresh_unplayed_quest(event)
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':
             if a == 'reset':
-                reset_kahoot(event, request.user)
+                valid(type(d.get('allow_question_reuse', False)) is bool, 'Choose whether previously used questions may be reused.')
+                reset_kahoot(event, request.user, d.get('allow_question_reuse', False))
                 return Response(valid_event_state(event, 'host'))
             transition(engine.live_command, s, a, now)
         else:
@@ -1507,6 +1575,7 @@ class PlayView(PublicCompetition):
             if a == 'select':
                 valid(d.get('version') == event.version, 'The board changed; refresh and select again.')
                 valid(access.seat == engine.active_seat(s), 'It is not your selection turn.')
+                refresh_unplayed_quest(event)
                 if s.get('staged_selection'):
                     transition(engine.quest_select, s, d.get('tile'), access.seat)
                 else:
