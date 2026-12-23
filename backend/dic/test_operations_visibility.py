@@ -85,6 +85,11 @@ class OperationsVisibilityTests(TestCase):
             metrics = self.client.get(reverse('dic:operations-dashboard')).json()['metrics']
             self.assertEqual(metrics['allocated_participants'], 0)
             self.assertEqual(metrics['eligible_unallocated_participants'], 0)
+            self.assertEqual(metrics['verified_paid_orders'], 0)
+            self.assertEqual(metrics['verified_paid_participants'], 0)
+            homes = self.client.get(reverse('dic:operations-houses'), {'edition': self.edition.pk}).json()
+            self.assertEqual(homes['eligible_unallocated'], 0)
+            self.assertEqual(sum(row['allocated_count'] for row in homes['houses']), 0)
             self.change(self.paid_order, show)
             self.counts(3, 2)
 
@@ -143,9 +148,39 @@ class OperationsVisibilityTests(TestCase):
         self.assertEqual(payload['metrics']['participants'], 4)
         self.assertEqual(payload['metrics']['confirmed_participants'], 0)
         self.assertEqual(payload['metrics']['verified_paid_orders'], 2)
+        # The receipt status metric is distinct from confirmed entitlement.
+        self.assertEqual(payload['metrics']['verified_paid_participants'], 3)
         self.assertIsNone(payload['metrics']['reconciliation_cases'])
         self.assertFalse(payload['can_view_finance'])
         self.assertNotIn('Confidential participant address', str(payload))
+
+    def test_class_assignment_membership_exact_for_duplicate_and_archived_sources(self):
+        from .models import AcademicClass, AcademicAssignment
+        actor = self.manager()
+        participant = self.paid_order.items.first().participant
+        hidden = self.unpaid_order.items.first().participant
+        RegistrationOrderItem.objects.create(order=self.unpaid_order, participant=participant,
+            category=self.category, category_name_snapshot=self.category.name,
+            fee_snapshot_ngn=self.category.fee_ngn, participant_snapshot={})
+        academic = AcademicClass.objects.create(edition=self.edition, name='Synthetic Camp Class')
+        AcademicAssignment.objects.create(edition=self.edition, participant=participant,
+            academic_class=academic, modified_by=actor)
+        url = reverse('dic:operations-class-assignments')
+        def read(**params):
+            response = self.client.get(url, {'edition': self.edition.pk, **params})
+            self.assertEqual(response.status_code, 200, response.content)
+            payload = response.json()
+            ids = {row['id'] for row in payload['results']}
+            self.assertEqual(len(ids), len(payload['results']))
+            self.assertEqual(payload['count'], len(ids))
+            return ids
+        paid_ids = {str(value) for value in self.paid_order.items.values_list('participant_id', flat=True)}
+        self.assertEqual(read(), paid_ids | {str(hidden.pk)})
+        self.assertEqual(read(assignment_state='assigned', academic_class=academic.pk), {str(participant.pk)})
+        self.assertEqual(read(assignment_state='unassigned'), (paid_ids | {str(hidden.pk)}) - {str(participant.pk)})
+        archive_test_registration(self.unpaid_order.public_id, actor, str(self.unpaid_order.public_id), 'Synthetic')
+        self.assertEqual(read(), paid_ids)
+        self.assertEqual(read(assignment_state='unassigned'), paid_ids - {str(participant.pk)})
 
     def test_archive_all_trash_and_restore_precedence(self):
         self.manager()
