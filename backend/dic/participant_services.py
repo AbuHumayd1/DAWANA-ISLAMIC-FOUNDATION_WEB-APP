@@ -29,7 +29,20 @@ def eligibility(enrollment):
     return evaluate_eligibility(enrollment, item, items)
 
 
-def evaluate_eligibility(enrollment, item, items, active_order=None):
+def settlement_candidates(mode, **scope):
+    """Successful attempts carrying complete provider evidence for one Paystack mode."""
+    return PaymentAttempt.objects.filter(
+        **scope, status=PaymentAttempt.Status.SUCCESSFUL, provider_mode=mode,
+        currency="NGN", provider_status="success",
+        provider_reported_currency="NGN", provider_paid_at__isnull=False,
+        verified_at__isnull=False,
+    ).exclude(provider_transaction_id__isnull=True).exclude(provider_transaction_id="")
+
+
+CONFLICTED_ATTEMPTS = ("amount_mismatch", "reconcile")
+
+
+def evaluate_eligibility(enrollment, item, items, active_order=None, evidence=None):
     if item.participant_id != enrollment.participant_id or item.order.edition_id != enrollment.edition_id or item.category.edition_id != enrollment.edition_id:
         return {"eligible": False, "code": "invalid_source"}
     if len(items) > 1 and enrollment.source_review_fingerprint != source_fingerprint(items):
@@ -68,18 +81,20 @@ def evaluate_eligibility(enrollment, item, items, active_order=None):
     revision = order.current_price_revision
     if not revision or revision.order_id != order.pk or not revision.accepted_at:
         return {"eligible": False, "code": "settlement_evidence_review_required"}
-    attempts = PaymentAttempt.objects.filter(
-        order=order, status=PaymentAttempt.Status.SUCCESSFUL, provider_mode=mode, amount_kobo=expected,
-        currency="NGN", provider_status="success",
-        provider_reported_currency="NGN", provider_paid_at__isnull=False,
-        verified_at__isnull=False, price_revision=revision,
-    ).exclude(provider_transaction_id__isnull=True).exclude(provider_transaction_id="")
+    # `evidence` is the same data loaded once for a whole edition.
+    if evidence is None:
+        attempts = settlement_candidates(mode, order=order, amount_kobo=expected, price_revision=revision)
+    else:
+        attempts = [row for row in evidence[0].get(order.pk, ())
+                    if row.amount_kobo == expected and row.price_revision_id == revision.pk]
     from .payment_views import _revision_is_valid_at_payment
     from .settlement_evidence import verified_amount_matches
     settled = any(verified_amount_matches(attempt, expected) and _revision_is_valid_at_payment(revision, attempt.provider_paid_at) for attempt in attempts)
     if not settled:
         return {"eligible": False, "code": "settlement_evidence_review_required"}
-    if PaymentAttempt.objects.filter(order=order, status__in=("amount_mismatch", "reconcile")).exists():
+    conflicted = (PaymentAttempt.objects.filter(order=order, status__in=CONFLICTED_ATTEMPTS).exists()
+                  if evidence is None else order.pk in evidence[1])
+    if conflicted:
         return {"eligible": False, "code": "reconciliation_review_required"}
     return {"eligible": True, "code": "verified_paid"}
 

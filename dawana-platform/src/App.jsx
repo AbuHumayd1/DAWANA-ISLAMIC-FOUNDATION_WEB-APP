@@ -12,11 +12,13 @@ import GetInvolved from './pages/GetInvolved'
 import Contact from './pages/Contact'
 import FAQ from './pages/FAQ'
 import Donate from './pages/Donate'
-import Operations from './pages/Operations'
-import MediaStudio from './pages/MediaStudio'
-import ParticipantPortal from './pages/ParticipantPortal'
 import CamperFeedback from './pages/CamperFeedback'
 import './App.css'
+
+// Staff and portal screens download only when someone opens them.
+const Operations = lazy(() => import('./pages/Operations'))
+const MediaStudio = lazy(() => import('./pages/MediaStudio'))
+const ParticipantPortal = lazy(() => import('./pages/ParticipantPortal'))
 
 const CompetitionJoin = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionJoin})))
 const HifzParticipant = lazy(() => import('./components/competitions/HifzParticipant'))
@@ -24,7 +26,7 @@ const JudgeDesk = lazy(() => import('./components/competitions/JudgeDesk'))
 const CompetitionPlay = lazy(() => import('./components/competitions/CompetitionPublic').then(m => ({default:m.CompetitionPlay})))
 
 function App() {
-  return <BrowserRouter><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Kahoot…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/competition/projector/:id" element={<Suspense fallback={<p>Connecting projector…</p>}><CompetitionPlay projector /></Suspense>} /><Route path="/dic/competition/participant/:id" element={<Suspense fallback={null}><HifzParticipant key={window.location.pathname}/></Suspense>} /><Route path="/dic/competition/judges/:id" element={<Suspense fallback={<p>Opening judging desk…</p>}><JudgeDesk key={window.location.pathname}/></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></BrowserRouter>
+  return <BrowserRouter><Suspense fallback={<p role="status">Loading…</p>}><Routes><Route path="/dic/competition/join" element={<Suspense fallback={<p>Connecting to DIC Kahoot…</p>}><CompetitionJoin /></Suspense>} /><Route path="/dic/competition/play/:id" element={<Suspense fallback={<p>Connecting to DIC…</p>}><CompetitionPlay /></Suspense>} /><Route path="/dic/competition/projector/:id" element={<Suspense fallback={<p>Connecting projector…</p>}><CompetitionPlay projector /></Suspense>} /><Route path="/dic/competition/participant/:id" element={<Suspense fallback={null}><HifzParticipant key={window.location.pathname}/></Suspense>} /><Route path="/dic/competition/judges/:id" element={<Suspense fallback={<p>Opening judging desk…</p>}><JudgeDesk key={window.location.pathname}/></Suspense>} /><Route path="/dic/operations/*" element={<Operations />} /><Route path="/media-studio/*" element={<MediaStudio />} /><Route path="*" element={<PublicApplication />} /></Routes></Suspense></BrowserRouter>
 }
 
 function PublicApplication() {

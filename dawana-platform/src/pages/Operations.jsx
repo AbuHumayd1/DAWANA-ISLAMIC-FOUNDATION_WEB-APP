@@ -3,6 +3,9 @@ import RegistrationTabs from '../components/operations/RegistrationTabs'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
+  forgetPages,
+  recallPage,
+  rememberPage,
   downloadOperationsReport,
   changeOperationsPassword,
   getOperationsData,
@@ -15,19 +18,11 @@ import './Operations.css'
 import StaffPasswordChange from '../components/StaffPasswordChange'
 import AppearanceControls from '../components/layout/AppearanceControls'
 import { backendUrl } from '../services/productionContract.js'
-import StaffParticipantIDs from './StaffParticipantIDs'
 import LatePaymentResolution from '../components/operations/LatePaymentResolution'
 import AccountRecovery from '../components/operations/AccountRecovery'
-import Finance from './Finance'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
 import CampCheckIn from './CampCheckIn'
 import CampHeadcount from './CampHeadcount'
-import HouseScoring from './HouseScoring'
-import FeedbackDashboard, { FeedbackEntry, WelfareDashboard } from './Feedback'
-import Reporting from './Reporting'
-import AftercampReport from './AftercampReport'
-import TimetableOperations from './TimetableOperations'
-import { ClassesOperations, AnnouncementsOperations } from './CampManagement'
 import { campsiteModules } from '../services/campsiteModules'
 import { useNewComplaintCount } from '../services/welfareNotifications'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
@@ -100,6 +95,7 @@ function ErrorState({ error, onRetry }) {
 function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {}) {
   const [state, setState] = useState({ path: null, data: null, error: null })
   const [refresh, setRefresh] = useState(0)
+  const cached = state.path === path ? null : recallPage(path)
   useEffect(() => {
     const controller = new AbortController()
     let pending = false, lastStarted = 0, lastFull = 0, registrationVersion = null
@@ -122,7 +118,7 @@ function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {
         const data = await getOperationsData(path, options)
         registrationVersion = data.registration_version
         lastFull = Date.now()
-        if (!controller.signal.aborted) setState({path, data, error: null})
+        if (!controller.signal.aborted) { rememberPage(path, data); setState({path, data, error: null}) }
       } catch (error) {
         if (!controller.signal.aborted) setState(previous => ({path, data: previous.path === path ? previous.data : null, error}))
       } finally {
@@ -147,13 +143,24 @@ function useData(path, { refreshOnFocus = false, pollMs = 0, probe = false } = {
   }, [path, refresh, refreshOnFocus, pollMs, probe])
   return {
     ...state,
-    loading: state.path !== path,
-    data: state.path === path ? state.data : null,
+    loading: state.path !== path && !cached,
+    data: state.path === path ? state.data : cached,
     error: state.path === path ? state.error : null,
     retry: () => setRefresh((current) => current + 1),
   }
 }
 
+const StaffParticipantIDs = lazy(() => import('./StaffParticipantIDs'))
+const Finance = lazy(() => import('./Finance'))
+const HouseScoring = lazy(() => import('./HouseScoring'))
+const FeedbackDashboard = lazy(() => import('./Feedback'))
+const FeedbackEntry = lazy(() => import('./Feedback').then(m => ({ default: m.FeedbackEntry })))
+const WelfareDashboard = lazy(() => import('./Feedback').then(m => ({ default: m.WelfareDashboard })))
+const Reporting = lazy(() => import('./Reporting'))
+const AftercampReport = lazy(() => import('./AftercampReport'))
+const TimetableOperations = lazy(() => import('./TimetableOperations'))
+const ClassesOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.ClassesOperations })))
+const AnnouncementsOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.AnnouncementsOperations })))
 const CompetitionCentre = lazy(() => import('../components/competitions/CompetitionCentre'))
 
 function Operations() {
@@ -165,6 +172,7 @@ function Operations() {
   useEffect(() => {
     const expire = () => {
       setUser(null)
+      forgetPages()
       setError('Your session expired. Please sign in again.')
     }
     window.addEventListener('operations-session-expired', expire)
@@ -344,7 +352,7 @@ function OperationsShell({ user, onLogout, logoutError }) {
           <button type="button" className="ops-sidebar-signout" onClick={requestLogout} disabled={signingOut}><Icon name="logout" />{signingOut ? 'Signing out…' : 'Sign out'}</button>
           <div className="ops-sidebar-footer"><span className="ops-live-dot" />Staff workspace</div>
         </aside>
-        <main className="ops-main">{logoutError && <p role="alert" className="ops-signout-error">{logoutError}</p>}<Outlet /></main>
+        <main className="ops-main">{logoutError && <p role="alert" className="ops-signout-error">{logoutError}</p>}<Suspense fallback={<p role="status">Loading page…</p>}><Outlet /></Suspense></main>
       </div>
       {passwordOpen && <StaffPasswordChange onChangePassword={changeOperationsPassword} onClose={() => setPasswordOpen(false)} />}
     </div>

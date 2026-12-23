@@ -7,6 +7,16 @@ const apiBase = import.meta.env?.VITE_API_BASE_URL || '/api/v1'
 const operationsBase = `${apiBase.replace(/\/$/, '')}/dic/operations`
 let csrfToken
 
+// Memory only: emptied on sign-in, sign-out, any change and any refused request.
+const pages = new Map()
+export const recallPage = path => pages.get(path) || null
+export function rememberPage(path, data) {
+  pages.delete(path)
+  pages.set(path, data)
+  if (pages.size > 30) pages.delete(pages.keys().next().value)
+}
+export const forgetPages = () => pages.clear()
+
 export function getReportingExportUrl(values, format) {
   return operationsBase + reportingPath(values, format)
 }
@@ -54,6 +64,7 @@ async function request(path, options = {}) {
     credentials: 'include',
   })
   options.signal?.throwIfAborted()
+  if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) || response.status === 401 || response.status === 403) forgetPages()
   if (!response.ok) {
     let error
     try { await readApiResponse(response) } catch (failure) { error = failure }

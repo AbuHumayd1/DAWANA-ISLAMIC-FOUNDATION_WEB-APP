@@ -69,18 +69,26 @@ def batch_operational_eligibility(edition):
     """Load source records once for a read-only edition overview."""
     from collections import defaultdict
     from .models import RegistrationOrderItem
-    from .participant_services import evaluate_eligibility
+    from django.conf import settings
+    from .models import PaymentAttempt
+    from .participant_services import CONFLICTED_ATTEMPTS, evaluate_eligibility, settlement_candidates
     orders = lifecycle_orders(RegistrationOrder.objects.filter(edition=edition)).values_list(
         'pk', 'registration_lifecycle')
     states = dict(orders)
     source_rows = RegistrationOrderItem.objects.filter(order__edition=edition).select_related(
-        'category', 'order__current_price_revision')
+        'category', 'order__current_price_revision').prefetch_related('order__current_price_revision__items')
     sources = {}
     grouped = defaultdict(list)
     for item in source_rows:
         sources[item.pk] = item
         if states.get(item.order_id) not in (None, 'deleted'):
             grouped[item.participant_id].append(item)
+
+    successful = defaultdict(list)
+    for attempt in settlement_candidates(getattr(settings, 'PAYSTACK_MODE', None), order__edition=edition):
+        successful[attempt.order_id].append(attempt)
+    evidence = (successful, set(PaymentAttempt.objects.filter(
+        order__edition=edition, status__in=CONFLICTED_ATTEMPTS).values_list('order_id', flat=True)))
 
     def evaluate(candidate):
         item = sources.get(candidate.source_item_id)
@@ -89,6 +97,7 @@ def batch_operational_eligibility(edition):
             return {'eligible': False, 'code': 'invalid_source'}
         if state != 'active':
             return {'eligible': False, 'code': 'registration_' + state}
-        return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order)
+        return evaluate_eligibility(candidate, item, grouped[item.participant_id], active_order=item.order, evidence=evidence)
 
+    evaluate.states = states
     return evaluate
