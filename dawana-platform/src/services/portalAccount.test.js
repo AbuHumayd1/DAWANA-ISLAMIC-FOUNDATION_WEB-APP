@@ -31,7 +31,7 @@ test('password setup remains gated with OTP recovery available and Google hidden
   const html = render('PortalCredentialLogin', { recoveryAvailable: true })
   assert.match(html, /fieldset disabled=""/)
   assert.doesNotMatch(html, /Continue with Google|Link Google/)
-  for (const label of ['Email or username', 'Sign In', 'Forgot your sign-in details?', 'booking verification']) assert.ok(html.includes(label))
+  for (const label of ['Email or username', 'Sign In', 'Forgot username?', 'Forgot password?', 'booking verification']) assert.ok(html.includes(label))
   assert.doesNotMatch(html, />Forgot Password<|>First-Time Account Setup</)
 })
 test('configured credential form defaults to masked password and explicit unchecked persistence', () => {
@@ -60,7 +60,7 @@ test('username login and reviewed recovery never require email activation', () =
   const html = render('PortalCredentialLogin', { capabilities: { accounts: { enabled: true } } })
   assert.match(html, /Email or username/)
   assert.doesNotMatch(html, /No email activation is required/)
-  assert.match(html, /Forgot your sign-in details?/)
+  assert.match(html, /Forgot username\?/); assert.match(html, /Forgot password\?/)
   assert.doesNotMatch(html, /Recover username access without email|Resend email verification|Confirm email ownership/)
   const recovery = render('PortalCredentialRecovery', { busy: false, onSubmit() {} })
   assert.match(recovery, /Administrator-issued recovery code/)

@@ -39,7 +39,7 @@ export function CampsiteMetrics({ metrics, definitions }) {
   </section>
 }
 
-export default function CampsiteFoundation() {
+export default function CampsiteFoundation({ user } = {}) {
   const edition = ''
   const [state, setState] = useState({ data: null, error: '', path: '' })
   const [refresh, setRefresh] = useState(0)
@@ -62,7 +62,7 @@ export default function CampsiteFoundation() {
   const phase = clock?.stage || 'unknown'
   const guidance = {before:"Registration, verification and camper readiness",arrival:"Check-in, identification and house allocation",during:"Programme, announcements and house competition",final:"Final-day feedback, departures and reporting",after:"Review the edition’s records and reports"}[phase]
   return <div className="camp-command-centre" data-phase={phase}>
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div></div>
+    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div>{user?.can_access_campsite && user.permissions?.camper_account_recovery && <Link className="ops-button ops-button-secondary" to="/dic/operations/camper-account-recovery">Camper Account Recovery</Link>}</div>
     {error && !data ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button ops-button-secondary" onClick={() => { setState({ data: null, error: '', path: '' }); setRefresh(value => value+1) }}>Retry overview</button></section>
       : loading || !data ? <section className="ops-panel" aria-busy="true" role="status">Loading authorised campsite information…</section>
         : <>

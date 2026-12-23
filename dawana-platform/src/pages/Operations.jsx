@@ -163,6 +163,7 @@ const AftercampReport = lazy(() => import('./AftercampReport'))
 const TimetableOperations = lazy(() => import('./TimetableOperations'))
 const ClassesOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.ClassesOperations })))
 const AnnouncementsOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.AnnouncementsOperations })))
+const CamperAccountRecovery = lazy(() => import('../components/operations/CamperAccountRecovery'))
 const CompetitionCentre = lazy(() => import('../components/competitions/CompetitionCentre'))
 
 function Operations() {
@@ -246,6 +247,7 @@ function Operations() {
         <Route path="registrations" element={<RegistrationListPage user={user} />} />
         <Route path="assisted-registration" element={<EmptyState title="Assisted registration has been discontinued" />} />
         <Route path="registrations/:publicId" element={<RegistrationDetailPage user={user} />} />
+        <Route path="camper-account-recovery" element={user.can_access_campsite && user.permissions.camper_account_recovery ? <CamperAccountRecovery key={user.id} /> : <EmptyState title="Camper account recovery permission required" />} />
         <Route path="participants" element={<ParticipantListPage />} />
         <Route path="id-printing" element={<Navigate replace to="/dic/operations/participant-ids?view=printing" />} />
         <Route path="participant-ids" element={(user.permissions.ids || user.permissions.manage_ids) ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />

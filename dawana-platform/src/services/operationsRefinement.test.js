@@ -21,16 +21,16 @@ const user = { can_access_campsite: true, permissions: { finance: true, ids: tru
 const render = (Component, props = {}, route = '/dic/operations') => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [route] }, createElement(Component, props)))
 
 test('grouping preserves every allowed route once for all combinations of existing permissions', () => {
-  for (let mask = 0; mask < 16384; mask++) {
-    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements','check_in'].map((key,index) => [key, !!(mask & (1 << index))]))
-    const profile = { permissions, can_access_campsite: !!(mask & 8192) }
+  for (let mask = 0; mask < 65536; mask++) {
+    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements','check_in','competitions','camper_account_recovery'].map((key,index) => [key, !!(mask & (1 << index))]))
+    const profile = { permissions, can_access_campsite: !!(mask & 32768) }
     const flat = visibleOperationsNavigation(profile).map(item => item.to).sort()
     const grouped = visibleOperationsGroups(profile).flatMap(group => group.items.map(item => item.to)).sort()
     assert.deepEqual(grouped, flat)
     assert.equal(new Set(grouped).size, grouped.length)
   }
   assert.deepEqual(visibleOperationsGroups(user).map(group => group.label), ['Camp Overview','Participants & Registration','Camp Activities','Finance & Reports','Administration'])
-  assert.equal(navigation.length, 22)
+  assert.equal(navigation.length, 23)
   assert.equal(visibleOperationsNavigation({can_access_campsite:true,permissions:{competitions:false}}).some(item=>item.to.endsWith('/competitions')),false)
   const competitionUser = {can_access_campsite:true,permissions:{competitions:true}}
   assert.equal(visibleOperationsGroups(competitionUser).flatMap(group=>group.items).filter(item=>item.to.endsWith('/competitions')).length,1)
