@@ -25,7 +25,7 @@ function lease(key,engine){
 // The SDK checks the immutable model asset's hash before inference. The reference
 // and ONNX runtime are packaged with this app; never download executable script
 // from the model publisher. Disable optional reporting, telemetry and verifier.
-export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy='hybrid',singleThread=false}={}){
+export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy=rehearsal?'aligner':'hybrid',singleThread=false}={}){
   if(!isSecureContext||!crypto.subtle||!navigator.mediaDevices?.getUserMedia||!window.AudioContext||!window.AudioWorkletNode)throw new Error('This browser cannot safely run local microphone tracking.')
   const key=JSON.stringify([rehearsal,tier,strategy])
   const threads=recognitionThreads({rehearsal,singleThread})

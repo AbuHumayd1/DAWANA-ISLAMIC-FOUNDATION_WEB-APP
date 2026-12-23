@@ -26,7 +26,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const [testing,setTesting]=useState(false)
   const [cleanup,setCleanup]=useState(()=>{try{return localStorage.getItem('dic-mic-cleanup-v1')==='yes'}catch{return false}})
   const [tier,setTier]=useState(()=>{try{return localStorage.getItem('dic-quran-tier-v1')==='full'?'full':'lite'}catch{return 'lite'}})
-  const strategy=game.rehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'hybrid':'hybrid'
+  const strategy=game.rehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'aligner':'hybrid'
   const micTest=useRef(null)
 
   const model=useRef(null)

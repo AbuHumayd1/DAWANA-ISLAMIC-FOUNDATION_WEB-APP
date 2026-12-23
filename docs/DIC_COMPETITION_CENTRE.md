@@ -448,3 +448,50 @@ combines those directives on the single existing hashed runtime path.
 No JavaScript, recognition model, reference, application route, or
 ordinary production headers change; model Cache Storage continues to use
 the same stable branch origin.
+
+### Eighth investigation: one passage-wide aligner (private rehearsal default)
+
+Root causes found in the layered hybrid tracker, reproduced with real
+recitation audio and the pinned Lite model:
+
+- The word graph reports a word only after its boundary, and shares a
+  `lastTime` with the forward SDK tracker. It can display the previous word
+  and then cause the newer SDK word to be dropped as stale, so highlighting
+  trails the reciter and skips short words.
+- Contextual acceptance expires after 1.8 s, which elongated recitation
+  exceeds.
+- Long-session degradation did not reproduce: Node runs of about six minutes
+  and Chromium microphone sessions of up to 347 s had no growth in queue or
+  inference time.
+
+`passageAligner.js` replaces the layers for private rehearsal with one
+streaming Viterbi alignment of the CTC frame posteriors over all passage
+words. Continue, repeat, go back, skip and not-in-passage are competing
+paths. `?strategy=hybrid` restores the previous tracker for comparison.
+The official voice engine is unchanged.
+
+`scripts/voice-scenarios.mjs` (inputs listed in its header) on 36:1-5,
+204 spoken words per condition, compared with the hybrid tracker including
+the seventh revision's changes:
+
+| Condition | Words highlighted hybrid / aligner | p95 ms from word start | Backward median ms |
+|---|---|---|---|
+| no pause | 167 / 201 | 3720 / 600 | 1600 / 560 |
+| 600 ms pause | 162 / 200 | 3720 / 600 | 1600 / 600 |
+| quiet -24 dB | 173 / 201 | 3720 / 600 | 1600 / 520 |
+| noise 10 dB | 153 / 201 | 3720 / 600 | 1600 / 640 |
+| noise 3 dB | 147 / 201 | 3720 / 600 | 1640 / 640 |
+
+Both trackers recovered 13/13 backward moves in every condition. Wrong
+moves were 0-3 per condition for each. Across seven out-of-passage ranges
+each made two false moves. The worst backward recovery for the aligner was
+2.2 s (4.7 s at 0 dB).
+
+Limits: one adult reciter and one 12-word passage (plus a short unrelated
+clip); word timings come from the full model's own forced alignment, not
+human annotation; repeats are spliced, not performed; and the aligner's
+costs were tuned on these cases, so the figures are optimistic. Identical
+repeated phrases are covered only by a synthetic test. Latency figures
+exclude compute, rendering and projector transport. Physical microphone,
+hall, children, several reciters, Al-Fatiha/Al-Mulk/Ar-Rahman and Windows,
+Edge and iPhone checks remain outstanding.

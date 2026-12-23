@@ -4,15 +4,16 @@ import {createHybridPassageTracking} from './hybridPassageTracking.js'
 import {QURAN_MODELS,modelAsset,digest} from './recognitionAssets.js'
 import {recognitionThreads} from './voiceRecognitionRuntime.js'
 import {createRehearsalPassageTracking} from './rehearsalPassageTracking.js'
+import {createPassageAligner} from './passageAligner.js'
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import wasmModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
 
 export const MODEL_SHA=QURAN_MODELS.lite.sha
-let strategy='hybrid'
+let strategy='aligner'
 let tilawa=null,session=null,sessionId=null,unsubscribe=null,rehearsalTracker=null,referenceAsset=null,rehearsalPrepared=false
 async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy,requestedThreads){
   const asset=modelAsset(tier), MODEL_SHA=asset.sha,MODEL_BYTES=asset.bytes,MODEL_KEY=asset.id+'@1/model.onnx'
-  strategy=rehearsal&&['baseline','fifth','graph','hybrid'].includes(requestedStrategy)?requestedStrategy:'hybrid'
+  strategy=rehearsal&&['baseline','fifth','graph','hybrid','aligner'].includes(requestedStrategy)?requestedStrategy:rehearsal?'aligner':'hybrid'
   rehearsalPrepared=rehearsal===true;referenceAsset=rehearsalPrepared?reference:null
   const threads=recognitionThreads({rehearsal:rehearsalPrepared,singleThread:requestedThreads!==2})
   // The library validates downloads but only checks the size of cached bytes.
@@ -63,7 +64,7 @@ function openSession(value){
   if(rehearsalPrepared&&value.rehearsal===true&&strategy!=='baseline'){
     const map=value.map,words=localisationWords(referenceAsset,declared,map?.words?.length)
     if(!words||!Number.isSafeInteger(value.initialPosition)||value.initialPosition<0||value.initialPosition>=words.length)throw new Error('Passage localisation unavailable')
-    const create=strategy==='fifth'?createRehearsalPassageTracking:createHybridPassageTracking
+    const create=strategy==='aligner'?createPassageAligner:strategy==='fifth'?createRehearsalPassageTracking:createHybridPassageTracking
     rehearsalTracker=create({map,words,inventory:referenceAsset.inventory,ctc:strategy!=='graph',initialPosition:value.initialPosition,emit:send,
       observe:(event,reason)=>send({...event,type:'rehearsal-observation',reason}),
       createForwardTracker(first){
