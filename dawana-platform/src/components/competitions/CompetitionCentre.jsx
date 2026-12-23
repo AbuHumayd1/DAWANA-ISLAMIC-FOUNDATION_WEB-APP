@@ -2,7 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
-import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, joinLink, postOfficial } from './competitionApi'
+import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, sharedJudgeLink, hifzReportUrl, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
 
@@ -266,6 +266,8 @@ export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
   const [links,setLinks] = useState(()=>{
     try { return JSON.parse(sessionStorage.getItem(storageKey)) || {} } catch { return {} }
   })
+  const sharedKey='dic-host-shared-judge:'+game.id
+  const [shared,setShared] = useState(()=>{try{return JSON.parse(sessionStorage.getItem(sharedKey))}catch{return null}})
   const [copied,setCopied] = useState('')
   const [fallback,setFallback] = useState('')
   const [draft,setDraft] = useState(null)
@@ -310,7 +312,7 @@ export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
       for(const [id,invite] of Object.entries(response.judge_invites||{})){
         next[id]={id:invite.judge_access_id,url:judgeInviteLink(game.id,invite.token)}
       }
-      save(next);const {judge_invites,...state}=response;if(state.id)acceptGame?.(state);setDraft(null);setDraftLead(null);setCopied('Judges saved. Share each judge’s own invitation.');setFallback('')
+      save(next);const {judge_invites,...state}=response;if(state.id)acceptGame?.(state);setDraft(null);setDraftLead(null);setCopied('Judges saved. Create the common judges’ link below.');setFallback('')
     })
   }
   function refreshInvitation(id,current) {
@@ -323,6 +325,23 @@ export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
       save({...links,[id]:{id:issued.judge_access_id,url:judgeInviteLink(game.id,issued.token)}})
       setCopied('Invitation ready.');setFallback('')
     })
+  }
+  function createShared() {
+    run(async()=>{
+      const response=await postOfficial(eventPath(game.id),{action:'issue_shared_judges'})
+      const value={id:response.access_id,url:sharedJudgeLink(game.id,response.token),codes:response.codes}
+      setShared(value)
+      try {sessionStorage.setItem(sharedKey,JSON.stringify(value))}catch{/* in-memory fallback */}
+      setCopied('Common judges’ link ready. Give each judge only their own code.')
+      const fresh=await getOfficial(eventPath(game.id));acceptGame?.(fresh)
+    })
+  }
+  const activeShared=shared?.id===game.shared_judge_access_id?shared:null
+  const statusFor=id=>{
+    const current=game.judge_access?.[id]
+    if ((game.assessment_submissions||[]).includes(String(id))) return 'Assessment submitted'
+    if ((game.assessment_complete||[]).includes(String(id))) return 'Ready to submit'
+    return current?.recently_seen ? (game.current_id?'Judging in progress':'Connected') : 'Not connected'
   }
   return <section className="cc-judge-management" aria-label="Manage Judges">
     <h3>Manage Judges</h3>
@@ -367,16 +386,29 @@ export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
         setStaffDraft(null);setFallback('');setCopied('Staff assignments saved.')
       })}>Save staff assignments</Btn>
     </details>}
-    {ids.length>0&&<><div className="cc-judge-invitations-head">
+    {ids.length>0&&game.question_scoring&&<section className="qr-common-judge-links">
+      <div className="cc-judge-invitations-head"><strong>Judges’ link</strong>
+        {game.phase!=='finished'&&<Btn disabled={busy||![3,4].includes(ids.length)} onClick={createShared}>{activeShared?'Renew shared link':'Create shared link'}</Btn>}
+      </div>
+      {activeShared&&<><div className="cc-actions"><Btn primary onClick={()=>copy(activeShared.url,'Judges’ link copied.')}>Copy judges’ link</Btn>
+        <a href={activeShared.url} className="cc-button" target="_blank" rel="noreferrer">Open judges’ joining page</a></div>
+        <small>Share one link with all judges; privately give each judge their own one-time code.</small>
+        {ids.map((id,index)=><div key={id} className="cc-judge-row-title"><div><strong>{labelFor(id,index)}</strong><small>{statusFor(id)}</small></div>
+          {activeShared.codes[id]&&<Btn onClick={()=>copy(activeShared.codes[id],'Code copied for '+labelFor(id,index))}>Copy private code</Btn>}</div>)}
+      </>}
+      {!activeShared&&ids.map((id,index)=><div key={id} className="cc-judge-row-title"><strong>{labelFor(id,index)}</strong><small>{statusFor(id)}</small></div>)}
+    </section>}
+    {ids.length>0&&<details><summary>Advanced: individual invitations</summary><div className="cc-judge-invitations-head">
       <strong>Individual invitations</strong>
       <Btn disabled={busy||!canCopyAll} onClick={()=>copy(ids.map((id,index)=>labelFor(id,index)+': '+activeLink(id).url).join('\n\n'),'All invitations copied.')}>Copy all invitations</Btn>
     </div>
     <ul className="cc-judge-invites">{ids.map((id,index)=>{
       const label=labelFor(id,index),current=game.judge_access?.[id],link=activeLink(id)
-      const submitted=game.judge_submissions?.some(judge=>String(judge)===String(id))
+      const submitted=(game.assessment_submissions||game.judge_submissions)?.some(judge=>String(judge)===String(id))
+      const complete=game.assessment_complete?.some(judge=>String(judge)===String(id))
       return <li key={id}>
         <div className="cc-judge-row-title"><strong>{label}{String(game.lead_id??ids[0])===String(id)?' · Lead':''}</strong>
-          <small>{submitted?'Submitted':current?.recently_seen?'Connected':current?'Disconnected':'No invitation'}</small></div>
+          <small>{submitted?'Submitted':complete?'Assessment incomplete: ready to submit':current?.recently_seen?'Connected · Judging in progress':current?'Disconnected':'Not connected · No invitation'}</small></div>
         <div className="cc-actions">
           {link&&<><Btn disabled={busy} onClick={()=>copy(link.url,'Invitation copied for '+label+'.')}>Copy invitation</Btn>
             <a className="cc-button" href={link.url} target="_blank" rel="noreferrer">Open desk</a></>}
@@ -388,9 +420,28 @@ export function JudgeInvitations({game,roster,run,busy,acceptGame}) {
         </div>
         {current&&!link&&<p>Invitation active in another tab. Regenerate if you need a new copy.</p>}
       </li>
-    })}</ul></>}
+    })}</ul></details>}
     {copied&&<p role="status">{copied}</p>}
     {fallback&&<Field label="Invitation text"><textarea readOnly value={fallback} onFocus={event=>event.target.select()}/></Field>}
+  </section>
+}
+
+export function QuranResults({game,roster}) {
+  const [category,setCategory]=useState('')
+  const rows=(game.results||[]).filter(r=>!category||r.category===category)
+  const selected=(game.entries||[]).filter(r=>!category||r.category===category)
+  const remaining=selected.filter(r=>!rows.some(row=>row.id===r.id))
+  const allRows=[...rows,...remaining]
+  return <section className="qr-result-panel">
+    <h3>{game.phase==='finished'?'Published results':'Private provisional results'}</h3>
+    <label className="cc-field">Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>{(game.categories||[]).map(c=><option key={c}>{c}</option>)}</select></label>
+    <p>{rows.length}/{selected.length} contestants assessed</p>
+    <div className="qr-result-scroll"><table><thead><tr><th>Rank</th><th>Contestant</th><th>House</th><th>Category</th><th>Score</th><th>Submission</th></tr></thead><tbody>{allRows.map(r=><tr key={r.id}>
+      <td>{r.rank??'—'}</td><td>{r.name}</td><td>{roster?.campers?.find(c=>c.id===r.id)?.house_name||'—'}</td><td>{r.category}</td><td>{r.score==null?'Pending':r.score+'/100'}</td><td>{game.absent?.includes(r.id)?'Absent':Object.keys(game.marks?.[r.id]||{}).length+'/'+game.judges}</td>
+    </tr>)}</tbody></table></div>
+    {roster?.edition&&<div className="cc-actions"><a className="cc-button" href={hifzReportUrl(game.id,roster.edition,'xlsx',category)}>Download Excel</a>
+      <a className="cc-button" href={hifzReportUrl(game.id,roster.edition,'pdf',category)}>Download PDF</a>
+      <a className="cc-button" target="_blank" rel="noreferrer" href={hifzReportUrl(game.id,roster.edition,'print',category)}>Print results</a></div>}
   </section>
 }
 
@@ -430,7 +481,8 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
       </Field></details>}
       {projectorCopied && <p role="status">Projector link copied.</p>}
       {game.kind==='quran'&&<div className="cc-actions">
-        {game.question_scoring&&game.current_id&&<Btn disabled={busy} onClick={()=>issue('participant')}>Open participant window</Btn>}
+        {game.question_scoring&&game.current_id&&<Btn disabled={busy} onClick={()=>issue('participant')}>{links.some(l=>l.label==='Participant')?'Renew contestant link':'Create contestant link'}</Btn>}
+        {links.filter(l=>l.label==='Participant').map(l=><div className="cc-actions" key={l.label}><Btn primary onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy contestant link</Btn><a className="cc-button" href={l.url} target="_blank" rel="noreferrer">Open contestant</a></div>)}
         {game.can_judge&&<a className="cc-button" href={judgeDeskUrl} target="_blank" rel="noreferrer">Open my Judges’ Desk</a>}
 
       </div>}
@@ -440,9 +492,9 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
         <Btn onClick={()=>run(()=>navigator.clipboard.writeText(joinLink(game.pin)))}>Copy invite link</Btn>
       </div>}
-      <details><summary>{game.kind==='quest'?'House links and audio':'Session links'}</summary><div className="cc-actions">
+      <details><summary>{game.kind==='quest'?'House links and audio':'More session links'}</summary><div className="cc-actions">
       {game.kind==='quest'&&phase!=='finished'&&[0,1].map(i=><Btn key={i} onClick={()=>issue('seat',i)}>{game.teams[i].name} team link</Btn>)}
-      {links.filter(l=>game.kind!=='quest'||l.match===game.match).map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
+      {links.filter(l=>game.kind==='quest'?l.match===game.match:l.label!=='Participant').map(l=><div className="cc-link" key={l.label}><b>{l.label}</b><input readOnly value={l.url} onFocus={e=>e.target.select()}/><Btn onClick={()=>run(()=>navigator.clipboard.writeText(l.url))}>Copy</Btn><a href={l.url} target="_blank" rel="noreferrer">Open</a></div>)}
       {game.kind==='quest'&&<><h3>Optional voice-only audio</h3><p>Choose an approved vocals-only nasheed. No audio is included or played automatically.</p><input type="file" accept="audio/*" onChange={e=>setAudio(e.target.files[0]?URL.createObjectURL(e.target.files[0]):'')}/>{audio&&<audio controls src={audio}/>}</>}
       </div></details>
     </Card>
@@ -510,7 +562,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         </details>}
       </>}
       {game.kind==='quran'&&phase!=='finished'&&<div className="cc-actions">{game.paused?<>{!game.rehearsal&&<Btn onClick={onNewLive}>Start a Kahoot break</Btn>}{click('resume','Resume competition')}</>:click('pause','Pause for intermission',!game.question_scoring&&phase==='reciting'&&!!game.current_id&&Object.keys(game.marks?.[game.current_id]||{}).length<game.judges)}</div>}
-      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&!game.question_scoring&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=(ids??game.judge_ids??[]).filter(id=>id>0);return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||(!game.question_scoring&&assigned.length<game.judges)|| (game.question_scoring&&assigned.length+Object.keys(game.judge_slots||{}).length>4)} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn>{game.guided&&!game.question_scoring&&!game.rehearsal&&<Btn disabled={!assigned||![3,4].includes(assigned.length)} onClick={()=>action('assign_judges',{judge_ids:assigned,live_hifz:true})}>Save judges and enable Hifz</Btn>}</details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<p>Private provisional results</p>{game.results?.map(r=><p key={r.id}>{r.name} · {r.category} · {r.score}/100</p>)}
+      {game.kind==='quran'&&!game.paused&&<>{phase==='ready'&&!game.question_scoring&&<details><summary>Manage judges</summary>{(roster?.judges||[]).map(j=><label key={j.id}><input type="checkbox" checked={(assigned??game.judge_ids??[]).includes(j.id)} onChange={e=>setAssigned(ids=>{const current=(ids??game.judge_ids??[]).filter(id=>id>0);return e.target.checked?[...current,j.id]:current.filter(id=>id!==j.id)})}/>{j.name}</label>)}<Btn disabled={!assigned||(!game.question_scoring&&assigned.length<game.judges)|| (game.question_scoring&&assigned.length+Object.keys(game.judge_slots||{}).length>4)} onClick={()=>action('assign_judges',{judge_ids:assigned})}>Save judge assignments</Btn>{game.guided&&!game.question_scoring&&!game.rehearsal&&<Btn disabled={!assigned||![3,4].includes(assigned.length)} onClick={()=>action('assign_judges',{judge_ids:assigned,live_hifz:true})}>Save judges and enable Hifz</Btn>}</details>}{!game.guided&&<div className="cc-bank-list">{game.entries?.map(e=><article key={e.id}><b>{e.name}</b><small>{e.category} · {Object.keys(game.marks?.[e.id]||{}).length}/{game.judges} marks</small><p>{e.prompt}</p><Btn disabled={phase==='finished'} onClick={()=>action('call',{entry:e.id})}>Call contestant</Btn></article>)}</div>}<QuranResults game={game} roster={roster}/>
         <details><summary>Saved individual assessments and audited corrections</summary>
         <div className="cc-judge-assessments">{Object.entries(game.marks||{}).flatMap(([entry,marks])=>Object.entries(marks).map(([judge,values])=><article key={entry+':'+judge}>
           <div className="cc-judge-row-title"><strong>{game.entries.find(e=>e.id===entry)?.name} · {game.judge_slots?.[judge]||roster?.judges?.find(j=>String(j.id)===String(judge))?.name||'Judge '+judge}</strong>
@@ -520,7 +572,9 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
         {phase!=='finished'&&judgeEdit&&<><Fields>{Object.entries(judgeEdit.marks).map(([key,value])=>{
           const max=key==='Memorisation'?50:game.criteria[key]
           return <Field label={key+' / '+max} key={key}><input type="number" min={0} max={max} step="any" value={value} onChange={e=>setJudgeEdit(x=>({...x,marks:{...x.marks,[key]:number(e.target.value)}}))}/></Field>
-        })}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details><Btn disabled={phase==='finished'||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
+        })}</Fields><Field label="Reason"><input value={judgeEdit.reason} onChange={e=>setJudgeEdit(x=>({...x,reason:e.target.value}))}/></Field><Btn disabled={!judgeEdit.reason} onClick={()=>action('correct_mark',judgeEdit)}>Save correction</Btn></>}</details>
+        {game.requires_finalization&&phase!=='finished'&&<Btn primary disabled={game.results_finalized||busy||!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length} onClick={()=>action('finalize_results')}>{game.results_finalized?'Results finalised':'Finalise reviewed results'}</Btn>}
+        <Btn disabled={phase==='finished'||busy||(game.requires_finalization&&!game.results_finalized)||(game.guided&&(!game.results.length||game.results.length+(game.absent?.length||0)!==game.entries.length))} onClick={()=>{if(window.confirm('Publish the reviewed competition results?'))action('publish')}}>Publish results</Btn></>}
       {game.corrections?.length>0&&<details><summary>Correction audit history</summary>{game.corrections.map((c,i)=><p key={i}>{c.created_at} · Official {c.actor_id}: {c.details.reason}</p>)}</details>}
     </Card>
   </div>
