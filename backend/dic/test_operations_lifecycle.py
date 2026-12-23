@@ -69,10 +69,12 @@ class LifecycleFixture:
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
-    def assert_active(self, count):
+    def assert_active(self, count, gate=None):
+        # The gate list omits unverified people who have not arrived.
+        gate = count if gate is None else gate
         checkin = self.get('operations-check-in')
-        self.assertEqual(checkin['totals']['registered'], count)
-        self.assertEqual(checkin['count'], count)
+        self.assertEqual(checkin['totals']['registered'], gate)
+        self.assertEqual(checkin['count'], gate)
         self.assertEqual(self.get('operations-enrollments')['count'], count)
         self.assertEqual(self.get('operations-participants')['count'], count)
         self.assertEqual(self.get('operations-dashboard')['metrics']['participants'], count)
@@ -83,12 +85,13 @@ class OperationsLifecycleTests(LifecycleFixture, TestCase):
     def test_complete_lifecycles_update_every_active_directory_but_keep_receipts(self):
         self.assert_active(2)
         for hidden in (self.deleted_unpaid, self.deleted_paid):
-            self.change(hidden, 'restore'); self.assert_active(4)
+            gate = 2 if hidden == self.deleted_unpaid else 4
+            self.change(hidden, 'restore'); self.assert_active(4, gate)
             self.change(hidden, 'archive'); self.assert_active(2)
-            self.change(hidden, 'unarchive'); self.assert_active(4)
+            self.change(hidden, 'unarchive'); self.assert_active(4, gate)
             self.change(hidden, 'delete'); self.assert_active(2)
             self.assertEqual(self.get('operations-finance')['summary']['net_position_kobo'], 400000)
-        self.change(self.archived, 'unarchive'); self.assert_active(3)
+        self.change(self.archived, 'unarchive'); self.assert_active(3, 2)
         self.change(self.archived, 'archive'); self.assert_active(2)
 
     def test_active_checkin_and_search_exclude_hidden_registrations_and_preserve_arrivals(self):
