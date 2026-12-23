@@ -22,9 +22,9 @@ from .models import Event
 frontend = Path(__file__).resolve().parents[2] / 'dawana-platform' / 'dist'
 urlpatterns = [
     *app_urlpatterns,
-    re_path(r'^dic/competition/(participant|projector|judges)/[0-9a-f-]+/?$', lambda request, **_:
+    re_path(r'^dic/competition/(?:participant|projector|judges)/[0-9a-f-]+/?$', lambda request, **_:
             serve(request, 'index.html', document_root=frontend)),
-    re_path(r'^(?P<path>assets/[a-zA-Z0-9_./-]+|appearance.js|UthmanicHafs-v-3.0.ttf|dawana-official-logo.png)$',
+    re_path(r'^(?P<path>assets/[a-zA-Z0-9_./-]+|appearance.js|fonts.css|theme.css|fonts/[a-zA-Z0-9_./-]+|UthmanicHafs-v-3.0.ttf|dawana-official-logo.png|favicon.svg)$',
             serve, {'document_root': frontend}),
 ]
 
@@ -102,6 +102,7 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                     pages[index].get_by_label('Judge code').fill(code)
                     pages[index].get_by_role('button',name='Join judging session').click()
                     pages[index].get_by_text('Waiting for the games master to start a recitation.').wait_for()
+                    self.assertTrue(pages[index].evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'))
                     desk_tokens[index] = pages[index].evaluate(f'sessionStorage.getItem("dic-judge-invite:{event.pk}")')
                 else:
                     desk_tokens[index] = request(index,desk+'join/',dict(code=code),token=shared['token'],expected=201)['token']
@@ -118,10 +119,11 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                 prior = participant
                 for slot in range(count):
                     select = dict(action='select', slot=slot)
-                    if rendered and entry == 'one' and slot == 0:
+                    if rendered and slot == 0:
                         pages[4].goto(f'{self.live_server_url}/dic/competition/participant/{event.pk}#{participant}')
                         pages[4].get_by_role('button', name='Question 1, available').click()
                         pages[4].get_by_text('Question 1 selected. Wait for the host.').wait_for()
+                        self.assertTrue(pages[4].evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'))
                     else:
                         request(4, play, select, token=participant)
                     self.assertNotIn('passage', request(5, play, token=projector))
@@ -131,10 +133,11 @@ class HifzBrowserRehearsal(LiveServerTestCase):
                         view = request(index, official if index == 0 else desk if index <= 3 else play,
                                        token=projector if index == 5 else None)
                         self.assertEqual(len(view['passage']['lines']), lines)
-                    if rendered and entry == 'one' and slot == 0:
+                    if rendered and slot == 0:
                         pages[4].get_by_text('Question 1 is open.').wait_for()
                         self.assertEqual(pages[4].locator('[dir=rtl]').count(), 0)
                         pages[5].locator('[dir=rtl]').first.wait_for()
+                        self.assertTrue(pages[5].evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'))
                     participant_view = request(4, play, token=participant)
                     self.assertFalse({'passage', 'errors', 'cursor', 'my_question', 'marks'} & participant_view.keys())
                     if slot == 0:

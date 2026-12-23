@@ -28,7 +28,7 @@ export function ParticipantBoard({ game, connected, busy, select }) {
 export default function HifzParticipant() {
   const {id} = useParams()
   const key = 'dic-hifz-participant:'+id
-  const [token] = useState(() => {
+  const [token,setToken] = useState(() => {
     try { return window.location.hash.slice(1) || sessionStorage.getItem(key) } catch { return window.location.hash.slice(1) }
   })
   const [game,setGame] = useState(null)
@@ -36,16 +36,34 @@ export default function HifzParticipant() {
   const [connected,setConnected] = useState(false)
   const [error,setError] = useState('')
   const [connectionError,setConnectionError] = useState('')
-  const requesting = useRef(false)
+  const requesting = useRef(null)
+  const tokenRef = useRef(token)
   const url = '/play/'+id+'/'
-  function accept(next) {
+  function accept(next,sourceToken) {
+    if (sourceToken!==tokenRef.current) return
     if (next.kind !== 'quran' || next.role !== 'participant') throw new Error('Open a participant link from the games master.')
     setGame(previous => !previous || next.version >= previous.version ? next : previous)
   }
   useEffect(() => {
+    function changeLink() {
+      const next=window.location.hash.slice(1)
+      if (!next || next===tokenRef.current) return
+      // A renewed contestant link may change only the URL fragment.
+      // Immediately invalidate the old poll/answer generations before rendering.
+      tokenRef.current=next
+      requesting.current=null
+      setGame(null);setConnected(false);setBusy(false);setError('');setConnectionError('')
+      setToken(next)
+    }
+    window.addEventListener('hashchange',changeLink)
+    return ()=>window.removeEventListener('hashchange',changeLink)
+  },[])
+  useEffect(() => {
     if (!token) return
-    try { sessionStorage.setItem(key,token) } catch { /* Storage can be disabled. */ }
-    if (window.location.hash) window.history.replaceState(null,'',window.location.pathname)
+    try {
+      sessionStorage.setItem(key,token)
+      if (window.location.hash.slice(1)===token) window.history.replaceState(null,'',window.location.pathname)
+    } catch { /* Preserve the fragment if storage is unavailable. */ }
   },[key,token])
   useEffect(() => {
     if (!token) return
@@ -57,13 +75,13 @@ export default function HifzParticipant() {
       let delay = 650
       try {
         const next = await fetchState(url)
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || tokenRef.current!==token) return
         delay=competitionPollDelay(delay,next)
-        accept(next)
+        accept(next,token)
         setConnected(true)
         setConnectionError('')
       } catch (failure) {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || tokenRef.current!==token) return
         setConnected(false)
         if ([401,403,404].includes(failure.status)) setGame(null)
         setConnectionError(failure.message)
@@ -80,11 +98,12 @@ export default function HifzParticipant() {
   },[token,url])
   async function select(slot) {
     if (!game || !connected || requesting.current) return
-    requesting.current = true
+    const sourceToken=token
+    requesting.current=sourceToken
     setBusy(true); setError('')
-    try { accept(await publicGame(url,token,{action:'select',slot,version:game.version})) }
-    catch (failure) { setError(failure.message) }
-    finally { requesting.current=false; setBusy(false) }
+    try { accept(await publicGame(url,sourceToken,{action:'select',slot,version:game.version}),sourceToken) }
+    catch (failure) { if (tokenRef.current===sourceToken) setError(failure.message) }
+    finally { if (requesting.current===sourceToken) {requesting.current=null;setBusy(false)} }
   }
   return <div className="cc-public">
     {(!token || error || connectionError) && <p role="alert" className="cc-alert">{error || connectionError || 'Open a participant link from the games master.'}</p>}
