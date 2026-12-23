@@ -440,3 +440,11 @@ tests, lint (nonblocking warnings), normal build and private preview
 build passed locally. The ordinary dist contains neither a rehearsal
 document nor COOP/COEP headers. This is a diagnostic draft, never an
 approval to activate automatic tracking during the actual competition.
+
+Hosted seventh-rehearsal verification found a Cloudflare-specific header
+override: two matching runtime paths in the preview header file preserved
+COEP but replaced the previous immutable Cache-Control. The follow-up
+combines those directives on the single existing hashed runtime path.
+No JavaScript, recognition model, reference, application route, or
+ordinary production headers change; model Cache Storage continues to use
+the same stable branch origin.
