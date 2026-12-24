@@ -17,6 +17,7 @@ import './App.css'
 
 // Staff and portal screens download only when someone opens them.
 const Operations = lazy(() => import('./pages/Operations'))
+const PresentationLibrary = lazy(() => import('./components/dic/PresentationLibrary'))
 const MediaStudio = lazy(() => import('./pages/MediaStudio'))
 const ParticipantPortal = lazy(() => import('./pages/ParticipantPortal'))
 
@@ -30,7 +31,7 @@ function App() {
 }
 
 function PublicApplication() {
-  return <Layout><Routes><Route path="/" element={<Home />} /><Route path="/programs" element={<Programs />} /><Route path="/events" element={<Events />} /><Route path="/projects" element={<Projects />} /><Route path="/dic/feedback" element={<CamperFeedback />} /><Route path="/dic/participant/*" element={<ParticipantPortal />} /><Route path="/dic/register/payment-return" element={<PaymentReturn />} /><Route path="/dic/register/confirmation" element={<PaymentReturn />} /><Route path="/dic/register/confirmation/:orderId" element={<PaymentReturn />} /><Route path="/dic/*" element={<DIC />} /><Route path="/media" element={<Media />} /><Route path="/get-involved" element={<GetInvolved />} /><Route path="/contact" element={<Contact />} /><Route path="/faq" element={<FAQ />} /><Route path="/donate" element={<Donate />} /><Route path="*" element={<PlaceholderPage />} /></Routes></Layout>
+  return <Layout><Routes><Route path="/" element={<Home />} /><Route path="/programs" element={<Programs />} /><Route path="/events" element={<Events />} /><Route path="/projects" element={<Projects />} /><Route path="/dic/feedback" element={<CamperFeedback />} /><Route path="/dic/participant/*" element={<ParticipantPortal />} /><Route path="/dic/register/payment-return" element={<PaymentReturn />} /><Route path="/dic/register/confirmation" element={<PaymentReturn />} /><Route path="/dic/register/confirmation/:orderId" element={<PaymentReturn />} /><Route path="/dic/presentations" element={<PresentationLibrary />} /><Route path="/dic/*" element={<DIC />} /><Route path="/media" element={<Media />} /><Route path="/get-involved" element={<GetInvolved />} /><Route path="/contact" element={<Contact />} /><Route path="/faq" element={<FAQ />} /><Route path="/donate" element={<Donate />} /><Route path="*" element={<PlaceholderPage />} /></Routes></Layout>
 }
 
 function PlaceholderPage() {
