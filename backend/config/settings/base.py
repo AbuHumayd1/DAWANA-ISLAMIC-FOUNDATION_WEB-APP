@@ -112,6 +112,7 @@ INSTALLED_APPS = [
     "dic.apps.DicConfig",
     "dic_scoring.apps.DicScoringConfig",
     "dic_competitions",
+    "dic_presentations",
     "dic_finance.apps.DicFinanceConfig",
     "dic_movement.apps.DicMovementConfig",
     "dic_assistance.apps.DicAssistanceConfig",
@@ -259,3 +260,8 @@ FOUNDATION_DONATION_CURRENCY = env('FOUNDATION_DONATION_CURRENCY', default='NGN'
 FOUNDATION_DONATION_MIN_NGN = env('FOUNDATION_DONATION_MIN_NGN', default='0.01')
 FOUNDATION_DONATION_MAX_NGN = env('FOUNDATION_DONATION_MAX_NGN', default='92233720368547758.07')
 
+
+# Owner confirms private bucket access before enabling presentation file delivery.
+DIC_PRESENTATIONS_PRIVATE_STORAGE_VERIFIED = env.bool("DIC_PRESENTATIONS_PRIVATE_STORAGE_VERIFIED",default=False)
+
+DIC_PRESENTATIONS_EDGE_SECRET = env("DIC_PRESENTATIONS_EDGE_SECRET",default="")
