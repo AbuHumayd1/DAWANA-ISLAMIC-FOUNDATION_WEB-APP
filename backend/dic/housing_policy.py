@@ -1,5 +1,6 @@
 """Approved housing policy. No inferred guardians, inventory or payment changes."""
-from datetime import date
+from datetime import date, timedelta
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from .house_configuration import house_capacity_limit
 
@@ -25,12 +26,24 @@ def age_on(participant, edition):
     return reference.year - birth.year - ((reference.month, reference.day) < (birth.month, birth.day))
 
 
-def age_band(participant, edition):
-    # DIC 2026 balances by age range, not exact age. A recorded adult
-    # self-declaration establishes the open-ended 17+ housing band only.
-    # Do not invent a DOB or relax exact-age/guardian checks elsewhere.
+def dic2026_asserted_adult_band(participant, edition):
+    """A recorded 18+ declaration during camp establishes 17+ at camp start.
+
+    This is only a coarse class/housing band, never an exact age or a
+    safeguarding assertion. Bound late declarations by today, camp end,
+    and less than one year after the reference date.
+    """
+    if edition.year != 2026:
+        return False
     from .registration_age import asserted_adult
-    if edition.year == 2026 and asserted_adult(participant, age_reference(edition)):
+    reference = age_reference(edition)
+    cutoff = min(edition.camp_end_date, timezone.localdate(),
+                 reference + timedelta(days=364))
+    return asserted_adult(participant, cutoff)
+
+
+def age_band(participant, edition):
+    if dic2026_asserted_adult_band(participant, edition):
         return len(AGE_BANDS) - 1
     age = age_on(participant, edition)
     return next(index for index, (low, high) in enumerate(AGE_BANDS) if age >= low and (high is None or age <= high))
