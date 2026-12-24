@@ -81,7 +81,6 @@ class ParticipantAwareUserAdmin(UserAdmin):
         if self._protected(request,obj): raise PermissionDenied("This account is protected.")
         # User management can confer staff/superuser access: reserve it for owners.
         if not request.user.is_superuser:
-            from django.core.exceptions import PermissionDenied
             raise PermissionDenied('Owner administrator authority is required to manage staff accounts.')
         super().save_model(request,obj,form,change)
 
