@@ -96,6 +96,13 @@ class PresentationStorage(PrivateMemoryStorage):
         elif not (settings.DEBUG and settings.DIC_MEMORY_STORAGE == 'local'):
             raise ImproperlyConfigured('Private presentation storage is not provisioned.')
         return super()._backend()
+    def _client(self):
+        import boto3
+        from botocore.config import Config
+        from dic.storage_configuration import production_storage
+        params=production_storage(settings,'private')
+        params.pop('bucket')
+        return boto3.client('s3',**params,config=Config(signature_version='s3v4',s3={'addressing_style':'path'},connect_timeout=5,read_timeout=30))
     def put(self, upload, kind):
         ext, payload = checked(upload,kind)
         key = 'camp-presentations/'+uuid.uuid4().hex+ext
