@@ -112,6 +112,7 @@ INSTALLED_APPS = [
     "dic.apps.DicConfig",
     "dic_scoring.apps.DicScoringConfig",
     "dic_competitions",
+    "dic_presentations",
     "dic_finance.apps.DicFinanceConfig",
     "dic_movement.apps.DicMovementConfig",
     "dic_assistance.apps.DicAssistanceConfig",
