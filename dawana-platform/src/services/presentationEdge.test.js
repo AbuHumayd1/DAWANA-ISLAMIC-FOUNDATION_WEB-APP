@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {onRequestGet} from '../../functions/presentation-files/[id]/[kind].js'
 const id='54f05bea-c811-416d-90df-fc4729e4dc04',kind='pdf',env={DIC_PRESENTATIONS_EDGE_SECRET:'synthetic-only'}
-const url='https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/dawana-production-private/camp-presentations/sample.pdf?X-Amz-Signature=fake'
+const url='https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/dawana-production-private/camp-presentations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf?X-Amz-Signature=fake'
 test('edge checks backend authorization every request and never exposes the R2 capability',async()=>{
   const previous=global.fetch;let calls=[]
   try{
-    global.fetch=async (u,options)=>{calls.push([String(u),options]);return calls.length===1?Response.json({url,mime:'application/pdf'}):new Response('sample')}
+    global.fetch=async (u,options)=>{calls.push([String(u),options]);return calls.length===1?Response.json({url,mime:'application/pdf'}):new Response('sample',{headers:{'Content-Length':'6'}})}
     const r=await onRequestGet({params:{id,kind},env})
     assert.equal(r.status,200);assert.equal(await r.text(),'sample');assert.equal(r.headers.get('Location'),null)
     assert.match(r.headers.get('Cache-Control'),/no-store/)
