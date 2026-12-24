@@ -30,6 +30,7 @@ urlpatterns = [
     path("api/v1/dic/participant/quran/", CamperQuranView.as_view()),
     path("api/v1/dic/participant/kahoot/", CamperKahootView.as_view()),
     path("api/v1/dic/competitions/", include("dic_competitions.urls")),
+    path("api/v1/dic/", include("dic_gratitude.urls")),
     path("api/v1/dic/", include("dic.urls")),
     path("api/v1/foundation/", include("dic.foundation_urls")),
     path("api/v1/", include("health.urls")),

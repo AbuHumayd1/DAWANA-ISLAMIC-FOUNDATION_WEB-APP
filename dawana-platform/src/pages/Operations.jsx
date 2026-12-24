@@ -1,3 +1,4 @@
+import { GratitudeOwner } from "../components/dic/Gratitude"
 import { ArrivalTable, ArrivalTotals, useArrivalSnapshot } from '../components/operations/ArrivalMonitor'
 import RegistrationTabs from '../components/operations/RegistrationTabs'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -247,6 +248,7 @@ function Operations() {
         <Route path="registrations" element={<RegistrationListPage user={user} />} />
         <Route path="assisted-registration" element={<EmptyState title="Assisted registration has been discontinued" />} />
         <Route path="registrations/:publicId" element={<RegistrationDetailPage user={user} />} />
+        <Route path="gratitude" element={user.permissions.gratitude ? <GratitudeOwner key={user.id} /> : <EmptyState title="Workspace unavailable" />} />
         <Route path="camper-account-recovery" element={user.can_access_campsite && user.permissions.camper_account_recovery ? <CamperAccountRecovery key={user.id} /> : <EmptyState title="Camper account recovery permission required" />} />
         <Route path="participants" element={<ParticipantListPage />} />
         <Route path="id-printing" element={<Navigate replace to="/dic/operations/participant-ids?view=printing" />} />

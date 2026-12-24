@@ -61,7 +61,24 @@ class ParticipantAwareUserAdmin(UserAdmin):
                     return HttpResponseRedirect(reverse("admin:accounts_user_changelist"))
         return TemplateResponse(request, "admin/accounts/user/provision_staff.html", context)
 
+    def _protected(self, request, obj):
+        from dic_gratitude.access import owner_id, is_owner
+        return obj is not None and owner_id() == obj.pk and not is_owner(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return not self._protected(request, obj) and super().has_change_permission(request,obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not self._protected(request,obj) and super().has_delete_permission(request,obj)
+
+    def delete_queryset(self, request, queryset):
+        from dic_gratitude.access import owner_id, is_owner
+        if owner_id() and not is_owner(request.user) and queryset.filter(pk=owner_id()).exists():
+            raise PermissionDenied("This account is protected.")
+        super().delete_queryset(request,queryset)
+
     def save_model(self, request, obj, form, change):
+        if self._protected(request,obj): raise PermissionDenied("This account is protected.")
         # User management can confer staff/superuser access: reserve it for owners.
         if not request.user.is_superuser:
             from django.core.exceptions import PermissionDenied

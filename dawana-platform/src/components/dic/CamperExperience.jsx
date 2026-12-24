@@ -1,3 +1,4 @@
+import { CamperGratitude } from "./Gratitude"
 import CamperQuran from './CamperQuran'
 import CamperKahoot from './CamperKahoot'
 import CamperInstall from './CamperInstall'
@@ -48,6 +49,7 @@ export function ExperienceContent({ tab, participant: p, order, data, error, onN
   const view = tutor && resolvedView === 'arena' ? 'me' : resolvedView
   const scoreState = error ? <div className="participant-error" role="alert"><p>{error}</p><button className="cp-text-button" onClick={onRefresh}>Retry points</button></div> : !data ? <p className="cp-skeleton" role="status">Loading verified camp points…</p> : !data.ready ? <p className="participant-notice" role="status">{data.message}</p> : null
   if (view === 'settings') return null
+  if (view === 'gratitude' && !tutor) return <CamperGratitude key={p.registration_item_id} item={p.registration_item_id} />
   if (view === 'recordings') return <CamperResources key={p.registration_item_id} item={p.registration_item_id} />
   if (view === 'tickets') return <CamperTickets key={p.registration_item_id} item={p.registration_item_id} />
   if (view === 'certificate') return <CamperResources key={p.registration_item_id} item={p.registration_item_id} certificateOnly />
@@ -57,7 +59,7 @@ export function ExperienceContent({ tab, participant: p, order, data, error, onN
   if (view === 'me') return <><CamperProfile participant={p} order={order} ID={DigitalIDStatus} Icon={PortalIcon} onOpenID={onOpenID} busy={busy} /><CamperTickets key={'tickets-'+p.registration_item_id} item={p.registration_item_id} /><CamperResources key={p.registration_item_id} item={p.registration_item_id} certificateOnly /></>
   if (view === 'feedback') return <><div className="cp-section-heading"><span className="cp-kicker">WE ARE LISTENING</span><h1>Your voice matters</h1><p>Use your verified booking to share your experience.</p></div><div className="cp-explore-grid">{[['daily', 'Daily feedback', 'Reflect on your camp day.'], ['welfare', 'Submit a complaint', 'Raise a welfare concern securely.'], ['history', 'My complaints / complaint status', 'Follow updates on your existing concerns.'], ['final', 'Final camp evaluation', 'Help shape the next camp experience.']].map(([channel, title, text]) => <Link className="cp-card cp-link-card" key={channel} to={`/dic/participant?view=feedback&channel=${channel}`}><div><h2>{title}{channel === 'history' && replyCount > 0 && <span className="dic-unread-count">{replyCount}</span>}</h2><p>{text}</p></div><span aria-hidden="true">↗</span></Link>)}</div></>
   if (view === 'announcements') return <><div className="cp-section-heading"><span className="cp-kicker">IN THE KNOW</span><h1>Camp announcements</h1></div><CampUpdates key={p.registration_item_id} item={p.registration_item_id} /></>
-  if (view === 'explore') return <><CamperExplore participant={p} camp={camp} replyCount={replyCount} onNavigate={onNavigate} Icon={PortalIcon} /><CamperInstall /></>
+  if (view === 'explore') return <>{!tutor&&<button className="cp-card cp-link-card" onClick={()=>onNavigate('gratitude')}><strong>Night of Gratitude</strong><span>Every blessing has a story.</span></button>}<CamperExplore participant={p} camp={camp} replyCount={replyCount} onNavigate={onNavigate} Icon={PortalIcon} /><CamperInstall /></>
   if (view === 'arena') return <CamperArena participant={p} data={data} scoreState={scoreState} onRefresh={onRefresh} onPage={onPage} Arena={HouseArena} Contributions={ContributionList} Icon={PortalIcon} />
   return <CamperHome camp={camp} key={p.registration_item_id} participant={p} data={data} scoreState={!tutor && scoreState} onNavigate={onNavigate} Icon={PortalIcon} Arena={HouseArena} />
 }
