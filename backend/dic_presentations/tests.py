@@ -61,6 +61,33 @@ class PresentationTests(TestCase):
         self.assertEqual(self.client.get(self.prefix+f'public/{p.pk}/').status_code,404)
         self.assertIn(self.client.get('/api/v1/dic/participant/presentations/').status_code,(401,403))
 
+    def test_office_file_validation_and_permissions(self):
+        import zipfile
+        from django.core.exceptions import ValidationError
+        def pptx(active=False):
+            stream=io.BytesIO()
+            with zipfile.ZipFile(stream,'w') as archive:
+                archive.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+                archive.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+                archive.writestr('ppt/presentation.xml','<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>')
+                if active: archive.writestr('ppt/vbaProject.bin',b'macro')
+            return SimpleUploadedFile('synthetic.pptx',stream.getvalue())
+        self.assertEqual(checked(pptx(),'original')[0],'.pptx')
+        with self.assertRaises(ValidationError): checked(pptx(True),'original')
+        editor=get_user_model().objects.create_user(username='slides-editor',is_staff=True)
+        editor.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic_presentations',codename__in=['view_presentation','manage_presentation_drafts']))
+        self.client.force_authenticate(editor)
+        r=self.client.post(self.prefix+'manage/',{'edition':self.edition.pk,'category':self.category.pk,'title':'Synthetic slides','speaker':'Test','date':'2030-01-01','visibility':'public','distribution_authorised':True,'original':pptx(),'pdf':pdf()},format='multipart')
+        self.assertEqual(r.status_code,201,r.data)
+        pk=r.data['id'];self.assertTrue(r.data['has_pdf'])
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'publish'},format='json').status_code,403)
+        replacement=self.client.patch(self.prefix+f'manage/{pk}/',{'original':pdf()},format='multipart')
+        self.assertEqual(replacement.status_code,200,replacement.data)
+        self.assertEqual(replacement.data['format'],'PDF')
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'archive'},format='json').status_code,403)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'archive'},format='json').status_code,200)
+
     def test_signature_required(self):
         from django.core.exceptions import ValidationError
         for filename in ('payload.pdf','payload.ppt','payload.pptx'):
