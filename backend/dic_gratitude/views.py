@@ -1,8 +1,10 @@
 import csv, uuid, math
 from django.db import transaction
 from django.db.models import Q, Sum
-from django.http import FileResponse,HttpResponse
+from django.http import StreamingHttpResponse,HttpResponse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
+from dic.promo_views import parse_range, media_chunks
 from django.core.exceptions import ImproperlyConfigured, ValidationError as DjangoValidation
 from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
@@ -27,6 +29,8 @@ def active(config): return config and config.opened and config.deadline and time
 
 def require_open(config):
     if not active(config):raise ValidationError('Submissions are closed.')
+    try:storage._backend()
+    except ImproperlyConfigured:raise ValidationError('Private story storage is unavailable.') from None
 def id_value(value):
     try:return uuid.UUID(str(value))
     except (ValueError,TypeError):raise ValidationError('Invalid request reference.')
@@ -52,13 +56,35 @@ def get_enrollment(request, item):
     if not operational_eligibility(enrollment)['eligible']:raise PermissionDenied('Eligible camper registration required.')
     return enrollment
 
-def download(asset,original=False):
+def download(request,asset,original=False):
+    use_original=original and bool(asset.original_key)
+    key=asset.original_key if use_original else asset.key
+    size=asset.original_size if use_original else asset.size
+    name=asset.original_name if use_original else asset.filename
+    mime='application/octet-stream' if use_original else asset.mime
+    inline=not original and mime.startswith(('audio/','image/'))
     try:
-        file=storage.read(asset.original_key if original and asset.original_key else asset.key)
-    except Exception:
-        raise APIException('The original file is unavailable.') from None
-    inline=not original and asset.mime.startswith(('audio/','image/'))  # Documents never execute or render on authenticated origin.
-    response=FileResponse(file,as_attachment=not inline,filename=asset.original_name if original and asset.original_key else asset.filename,content_type="application/octet-stream" if original and asset.original_key else asset.mime)
+        start,end,partial=parse_range(request.headers.get('Range'),size)
+    except ValueError:
+        response=HttpResponse(status=416)
+        response['Content-Range']=f'bytes */{size}'
+    else:
+        try:
+            storage.assert_key(key)
+            backend=storage._backend()
+            if backend is not None:
+                body=backend.open(key,'rb');body.seek(start)
+            else:
+                body=storage._client().get_object(Bucket=storage._bucket(),Key=key,Range=f'bytes={start}-{end}')['Body']
+        except Exception:
+            raise APIException('The original file is unavailable.') from None
+        length=end-start+1
+        response=StreamingHttpResponse(media_chunks(body,length),content_type=mime,status=206 if partial else 200)
+        response._resource_closers.append(body.close)
+        response['Content-Length']=str(length)
+        response['Accept-Ranges']='bytes'
+        response['Content-Disposition']=content_disposition_header(not inline,name)
+        if partial:response['Content-Range']=f'bytes {start}-{end}/{size}'
     response['Cache-Control']='private, no-store'
     response['X-Content-Type-Options']='nosniff'
     response['Content-Security-Policy']="default-src 'none'; sandbox"
@@ -142,12 +168,14 @@ class CamperEntry(CamperBase):
             if total(Asset.objects.filter(entry__competition=cfg))+requested>cfg.max_edition_mb*1024*1024:raise ValidationError('Competition storage limit reached; contact the administrator.')
             if entry.assets.filter(digest=digest).exists():raise ValidationError('This file has already been added.')
             key='gratitude/'+uuid.uuid4().hex
+            written=[]
             try:
-                storage.put(key,data,mime)
-                if original_key:storage.put(original_key,original_data,'application/octet-stream')
+                storage.put(key,data,mime);written.append(key)
+                if original_key:
+                    storage.put(original_key,original_data,'application/octet-stream');written.append(original_key)
                 Asset.objects.create(entry=entry,request_id=rid,key=key,filename=filename,mime=mime,size=len(data),position=entry.assets.count(),digest=digest,original_key=original_key,original_name=original_name,original_size=len(original_data))
             except Exception:
-                for attempted_key in [key,original_key]:
+                for attempted_key in written:
                     if attempted_key:delete_best_effort(attempted_key)
                 raise APIException('Private upload failed. Retry this file.') from None
         elif action=='remove':
@@ -177,7 +205,7 @@ class CamperAsset(CamperEntry):
     def get(self,request,entry_id,asset_id):
         entry,_=self.entry(request,entry_id)
         if entry.status=='withdrawn':raise PermissionDenied('Entry withdrawn.')
-        return download(get_object_or_404(entry.assets,pk=asset_id),request.query_params.get('original')=='1')
+        return download(request,get_object_or_404(entry.assets,pk=asset_id),request.query_params.get('original')=='1')
 
 class OwnerBase(OperationsBaseView):
     def initial(self,request,*args,**kwargs):
@@ -225,7 +253,7 @@ class OwnerEntries(OwnerBase):
         if 'formats' in data and (not isinstance(data['formats'],list) or not data['formats'] or any(f not in ['document','handwritten','audio'] for f in data['formats'])):raise ValidationError('Choose accepted formats.')
         if 'criteria' in data and (not isinstance(data['criteria'],list) or not 1<=len(data['criteria'])<=10 or any(not isinstance(x,str) or not 0<len(x)<=100 for x in data['criteria']) or len(set(data['criteria']))!=len(data['criteria'])):raise ValidationError('Choose distinct scoring criteria.')
         updated=serializer.save()
-        if updated.opened and (not updated.deadline or updated.deadline<=timezone.now()):raise ValidationError('Set a future submission deadline before opening.')
+        if updated.opened:require_open(updated)
         Audit.objects.create(action='settings')
         return Response(config_data(cfg))
 
@@ -243,4 +271,4 @@ class OwnerEntry(OwnerBase):
 
 class OwnerAsset(OwnerBase):
     def get(self,request,entry_id,asset_id):
-        return download(get_object_or_404(Asset,pk=asset_id,entry_id=entry_id,entry__status='submitted'),request.query_params.get('original')=='1')
+        return download(request,get_object_or_404(Asset,pk=asset_id,entry_id=entry_id,entry__status='submitted'),request.query_params.get('original')=='1')
