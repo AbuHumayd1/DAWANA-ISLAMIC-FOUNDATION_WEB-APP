@@ -63,7 +63,9 @@ class ParticipantAwareUserAdmin(UserAdmin):
 
     def _protected(self, request, obj):
         from dic_gratitude.access import owner_id, is_owner
-        return obj is not None and owner_id() == obj.pk and not is_owner(request.user)
+        configured_id = owner_id()
+        return (configured_id is not None and obj is not None and obj.pk is not None
+                and configured_id == obj.pk and not is_owner(request.user))
 
     def has_change_permission(self, request, obj=None):
         return not self._protected(request, obj) and super().has_change_permission(request,obj)
