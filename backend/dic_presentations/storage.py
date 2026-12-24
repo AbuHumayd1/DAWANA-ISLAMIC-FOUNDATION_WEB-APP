@@ -90,7 +90,10 @@ def checked(upload, kind):
 class PresentationStorage(PrivateMemoryStorage):
     asset_kind = 'private'
     def _backend(self):
-        if not getattr(settings,'DIC_PRODUCTION_STORAGE',False) and not (settings.DEBUG and settings.DIC_MEMORY_STORAGE == 'local'):
+        if getattr(settings,'DIC_PRODUCTION_STORAGE',False):
+            if settings.DIC_MEMORY_STORAGE != 's3' or not getattr(settings,'DIC_PRESENTATIONS_PRIVATE_STORAGE_VERIFIED',False):
+                raise ImproperlyConfigured('Verified private presentation storage is required.')
+        elif not (settings.DEBUG and settings.DIC_MEMORY_STORAGE == 'local'):
             raise ImproperlyConfigured('Private presentation storage is not provisioned.')
         return super()._backend()
     def put(self, upload, kind):
