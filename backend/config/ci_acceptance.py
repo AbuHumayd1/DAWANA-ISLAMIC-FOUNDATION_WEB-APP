@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from django.test.runner import DiscoverRunner
 
-APPS = ('accounts', 'config', 'health', 'dic', 'dic_scoring', 'dic_finance', 'dic_movement', 'dic_assistance', 'dic_competitions', 'dic_gratitude')
+APPS = ('accounts', 'config', 'health', 'dic', 'dic_scoring', 'dic_finance', 'dic_movement', 'dic_assistance', 'dic_competitions', 'dic_gratitude', 'dic_presentations')
 REGRESSION_PREFIX = 'dic.test_production_payments.PaymentEntitlementModeTests.'
 
 
