@@ -191,6 +191,43 @@ class PortalHousingTests(HousingFixtures, TestCase):
         self.assertEqual(job.state, 'completed')
         self.assertEqual(HouseAllocation.objects.filter(participant=camper, status='allocated').count(), 1)
 
+    def test_dic2026_late_private_adult_pending_and_held_jobs_recover(self):
+        from .models import AcademicAssignment
+        self._set_up_independent_dic2026()
+        with patch('dic.housing_policy.timezone.localdate', return_value=date(2026, 12, 24)):
+            pending, held, supervisor, unpaid = [
+                self.participant(age=25, sex='Female', paid=paid)
+                for paid in (True, True, True, False)]
+            for camper in (pending, held, supervisor, unpaid):
+                camper.date_of_birth = None
+                camper.age_declaration = 'adult'
+                camper.adult_declared_on = date(2026, 12, 24)
+                camper.save(update_fields=['date_of_birth', 'age_declaration', 'adult_declared_on'])
+            held_job = HousingJob.objects.create(edition=self.edition, participant=held,
+                state='held', reason='Exact DOB withheld: age-dependent housing/guardian policy requires authorized review.')
+            unrelated_hold = HousingJob.objects.create(edition=self.edition, participant=supervisor,
+                state='held', reason='Supervisor release: retained for review.')
+            with override_settings(DAWANA_WEBSITE_ONLY=False, DIC_AUTOMATION_ACTOR_ID=self.actor.pk):
+                for camper in (pending, held):
+                    order = camper.registration_items.first().order
+                    self.assertEqual(process_authorized_housing([order]), 'processed')
+                    self.assertEqual(process_authorized_housing([order]), 'awaiting')
+                    allocation = HouseAllocation.objects.get(participant=camper, status='allocated')
+                    self.assertEqual(allocation.house.gender, 'female')
+                    self.assertEqual(AcademicAssignment.objects.get(edition=self.edition,
+                        participant=camper).academic_class.name, "Da'wah")
+                    camper.refresh_from_db()
+                    self.assertIsNone(camper.date_of_birth)
+                    order.refresh_from_db()
+                    self.assertEqual(order.payment_status, 'paid')
+                for camper in (supervisor, unpaid):
+                    self.assertEqual(process_authorized_housing([camper.registration_items.first().order]), 'awaiting')
+                    self.assertFalse(HouseAllocation.objects.filter(participant=camper).exists())
+            held_job.refresh_from_db()
+            unrelated_hold.refresh_from_db()
+            self.assertEqual(held_job.state, 'completed')
+            self.assertEqual(unrelated_hold.state, 'held')
+
     def test_dic2026_automatic_classes_preserve_manual_and_unpaid(self):
         from .academic_automation import assign_unassigned
         from .models import AcademicAssignment, AcademicClass

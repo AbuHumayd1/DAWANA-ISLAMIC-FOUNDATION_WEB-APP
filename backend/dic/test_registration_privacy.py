@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import re
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 from django.core.exceptions import ValidationError as ModelError
 from django.db import connection, transaction, IntegrityError
@@ -78,7 +79,8 @@ class RegistrationPrivacyPolicyTests(SimpleTestCase):
     def test_housing_age_withheld_is_controlled_review_not_fabricated_age(self):
         from .registration_age import asserted_adult
         person = SimpleNamespace(date_of_birth=None, age_declaration='adult')
-        edition = SimpleNamespace(year=2026, housing_age_reference_date=date(2026, 12, 23))
+        edition = SimpleNamespace(year=2026, housing_age_reference_date=date(2026, 12, 23),
+                                  camp_end_date=date(2027, 1, 1))
         self.assertFalse(asserted_adult(person, edition.housing_age_reference_date))
         person.adult_declared_on = date(2026, 10, 26)
         self.assertTrue(asserted_adult(person, edition.housing_age_reference_date))
@@ -95,11 +97,37 @@ class RegistrationPrivacyPolicyTests(SimpleTestCase):
             invalid = SimpleNamespace(date_of_birth=None, age_declaration=declaration,
                                       adult_declared_on=asserted_on)
             with self.subTest(declaration=declaration, asserted_on=asserted_on):
-                with self.assertRaisesMessage(ModelError, 'requires authorized review'):
-                    age_band(invalid, edition)
+                with patch('dic.housing_policy.timezone.localdate', return_value=date(2026, 12, 23)):
+                    with self.assertRaisesMessage(ModelError, 'requires authorized review'):
+                        age_band(invalid, edition)
         other = SimpleNamespace(year=2027, housing_age_reference_date=date(2027, 12, 23))
         with self.assertRaisesMessage(ModelError, 'requires authorized review'):
             age_band(person, other)
+
+    def test_late_adult_declaration_is_only_eligible_for_dic2026_open_ended_band(self):
+        from .academic_automation import class_name
+        from .registration_age import asserted_adult
+        edition = SimpleNamespace(year=2026, housing_age_reference_date=date(2026, 12, 23),
+                                  camp_end_date=date(2027, 1, 1))
+        person = SimpleNamespace(date_of_birth=None, age_declaration='adult',
+                                 adult_declared_on=date(2026, 12, 24))
+        with patch('dic.housing_policy.timezone.localdate', return_value=date(2026, 12, 24)):
+            self.assertEqual(age_band(person, edition), 4)
+            self.assertEqual(class_name(person, edition), "Da'wah")
+            self.assertFalse(asserted_adult(person, edition.housing_age_reference_date))
+            with self.assertRaisesMessage(ModelError, 'requires authorized review'):
+                age_on(person, edition)
+            person.adult_declared_on = date(2026, 12, 25)
+            with self.assertRaises(ModelError):
+                age_band(person, edition)
+            self.assertIsNone(class_name(person, edition))
+        with patch('dic.housing_policy.timezone.localdate', return_value=date(2027, 1, 2)):
+            person.adult_declared_on = date(2027, 1, 1)
+            self.assertEqual(age_band(person, edition), 4)
+            person.adult_declared_on = date(2027, 1, 2)
+            with self.assertRaises(ModelError):
+                age_band(person, edition)
+            self.assertIsNone(class_name(person, edition))
 
     def test_legacy_fingerprint_and_repeat_payload_are_stable(self):
         from django.utils.crypto import salted_hmac
