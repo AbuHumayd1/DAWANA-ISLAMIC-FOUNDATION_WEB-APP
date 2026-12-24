@@ -67,3 +67,12 @@ class PresentationTests(TestCase):
             with self.assertRaises(ValidationError):
                 checked(SimpleUploadedFile(filename,b'<html>bad</html>'),'original')
         self.assertEqual(checked(pdf(),'original')[0],'.pdf')
+
+    @override_settings(DIC_PRESENTATIONS_EDGE_SECRET='test-only')
+    def test_public_edge_requires_secret_and_published_public(self):
+        p=Presentation.objects.create(edition=self.edition,category=self.category,title='Private',speaker='Synthetic',date=date(2030,1,1),visibility='campers',status='published',distribution_authorised=True,created_by=self.owner,original='camp-presentations/fake.pdf',original_size=10)
+        endpoint=self.prefix+f'public/{p.pk}/edge/original/'
+        self.assertEqual(self.client.get(endpoint).status_code,403)
+        self.assertEqual(self.client.get(endpoint,HTTP_X_PRESENTATION_EDGE='test-only').status_code,404)
+        p.visibility='public';p.status='draft';p.save()
+        self.assertEqual(self.client.get(endpoint,HTTP_X_PRESENTATION_EDGE='test-only').status_code,404)
