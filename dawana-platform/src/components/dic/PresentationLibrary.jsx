@@ -16,7 +16,7 @@ export default function PresentationLibrary({scope='public'}) {
     fetch(root+'?'+new URLSearchParams({q,category,edition,date,sort,page}),{credentials:'include',cache:'no-store',signal:controller.signal}).then(readApiResponse).then(setData).catch(e=>{if(e.name!=='AbortError'){setData(null);setError(e.message)}})
     return ()=>controller.abort()
   },[scope,q,category,edition,date,sort,page,revision])
-  const link=(row,kind)=>root+row.id+'/files/'+kind+'/'
+  const link=(row,kind)=>(scope==='public'||scope==='camper'&&row.public)&&import.meta.env.PROD?'/presentation-files/'+row.id+'/'+kind:root+row.id+'/files/'+kind+'/'
   useEffect(()=>{
     if(!preview)return
     let url='',active=true;const controller=new AbortController()
