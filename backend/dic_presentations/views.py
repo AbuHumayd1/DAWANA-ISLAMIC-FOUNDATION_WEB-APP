@@ -1,5 +1,5 @@
 from pathlib import Path
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, ImproperlyConfigured
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.http import FileResponse
@@ -152,6 +152,7 @@ class Library(NoStore):
                     try: storage.remove_uncommitted(values[name])
                     except Exception: pass  # Report orphan inventory through maintenance, never log credentials.
             if isinstance(exc,ValidationError): raise Invalid(exc.messages)
+            if isinstance(exc,ImproperlyConfigured): raise Invalid('Private upload storage is not yet available.')
             raise
         return Response(row(p,True),status=200 if instance else 201)
 
@@ -194,7 +195,9 @@ class File(NoStore):
         if not key: raise Invalid('File unavailable.')
         ext=Path(key).suffix
         # Office files always download; PDF preview is isolated in the browser's PDF viewer.
-        response=FileResponse(storage.download(key),as_attachment=(kind=='original'),filename='presentation'+ext,content_type=MIMES[ext])
+        try: body=storage.download(key)
+        except ImproperlyConfigured: raise Invalid('Private file storage is not yet available.')
+        response=FileResponse(body,as_attachment=(kind=='original'),filename='presentation'+ext,content_type=MIMES[ext])
         response['Content-Security-Policy']="sandbox; default-src 'none'; frame-ancestors 'self' https://dawanaislamicfoundation.org https://dawana-islamic-foundation-web-app.pages.dev"
         response['Referrer-Policy']='no-referrer'
         return response
