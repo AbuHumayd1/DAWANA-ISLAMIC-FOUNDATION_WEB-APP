@@ -31,7 +31,9 @@ class Command(BaseCommand):
                 if not expired:continue
                 # Keep the DB row when object deletion fails, so an authorised operator can retry.
                 for asset in entry.assets.all():
-                    try:storage.remove(asset.key)
+                    try:
+                        storage.remove(asset.key)
+                        if asset.original_key:storage.remove(asset.original_key)
                     except Exception:raise CommandError('Private object deletion failed; retry maintenance.') from None
                 Audit.objects.create(entry=entry,action='purge')
                 entry.delete();removed+=1

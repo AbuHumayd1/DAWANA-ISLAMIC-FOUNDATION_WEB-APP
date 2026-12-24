@@ -27,6 +27,22 @@ class FilePolicyTests(SimpleTestCase):
         self.assertEqual((mime,name),('image/jpeg','story.jpg'))
         self.assertEqual(len(digest),64)
         self.assertEqual(Image.open(BytesIO(result)).size,(40,30))
+    def test_real_docx_heic_and_audio(self):
+        from docx import Document
+        from pillow_heif import register_heif_opener
+        import wave, shutil
+        doc=Document();doc.add_paragraph('Synthetic gratitude');buf=BytesIO();doc.save(buf)
+        self.assertEqual(validate(SimpleUploadedFile('story.docx',buf.getvalue()),'document',Competition())[1],
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        register_heif_opener()
+        buf=BytesIO();Image.new('RGB',(40,32),'white').save(buf,format='HEIF')
+        self.assertEqual(validate(SimpleUploadedFile('page.heic',buf.getvalue()),'handwritten',Competition())[1],'image/jpeg')
+        if not shutil.which('ffprobe'):self.fail('ffprobe is required in the isolated acceptance job')
+        buf=BytesIO()
+        with wave.open(buf,'wb') as recording:
+            recording.setnchannels(1);recording.setsampwidth(2);recording.setframerate(8000)
+            recording.writeframes(b'\x00\x00'*800)
+        self.assertEqual(validate(SimpleUploadedFile('story.wav',buf.getvalue()),'audio',Competition())[1],'audio/wav')
     def test_key_is_namespace_confined(self):
         for key in ['../gratitude/a','gratitude/../x','media/'+'a'*32,'https://r2/foo']:
             with self.assertRaises(ValueError):storage.assert_key(key)
@@ -44,10 +60,15 @@ class GratitudeIntegrationTests(PortalFixtures,TestCase):
         self.config=Competition.objects.create(edition=self.edition,opened=True,deadline=timezone.now()+timedelta(days=1))
     def test_other_superuser_and_staff_cannot_read_or_reset_owner(self):
         path='/api/v1/dic/operations/gratitude/'
-        for user in [self.other,self.id_manager]:
+        other_roles=[get_user_model().objects.create_user(username='role-'+str(i),is_staff=True) for i in range(6)]
+        from django.contrib.auth.models import Permission
+        for user in other_roles:
+            user.user_permissions.add(*Permission.objects.filter(codename__in=['can_view_dic_operations','host_event','judge_event','can_manage_dic_ids','view_campphotograph','manage_dic_classes']))
+        for user in [self.other,self.id_manager,*other_roles]:
             client=Client();client.force_login(user)
             self.assertEqual(client.get(path).status_code,403)
             self.assertEqual(client.post(path,{'opened':False}).status_code,403)
+        self.assertEqual(Client().get(path).status_code,403)
         client=Client();client.force_login(self.other)
         self.assertEqual(client.get('/admin/accounts/user/'+str(self.owner.pk)+'/password/').status_code,403)
         self.assertEqual(client.get(reverse('admin:accounts_user_delete',args=[self.owner.pk])).status_code,403)
@@ -72,6 +93,33 @@ class GratitudeIntegrationTests(PortalFixtures,TestCase):
         owner=Client();owner.force_login(self.owner)
         result=owner.get('/api/v1/dic/operations/gratitude/');self.assertEqual(result.json()['counts']['total'],1)
         self.assertIn('no-store',owner.get('/api/v1/dic/operations/gratitude/'+entry+'/files/'+asset+'/')['Cache-Control'])
+        review=owner.post('/api/v1/dic/operations/gratitude/'+entry+'/',{'review_status':'winner','review_notes':'Synthetic private note','scores':{self.config.criteria[0]:15}},content_type='application/json')
+        self.assertEqual(review.status_code,200,review.content)
+        self.assertNotIn('Synthetic private note',str(client.get(base+qs).json()))
+        self.assertIn('Rank',owner.get('/api/v1/dic/operations/gratitude/?export=csv').content.decode())
+        second_item=self.paid_order.items.exclude(pk=self.item.pk).first()
+        self.assertEqual(client.get(base+entry+'/files/'+asset+'/?item='+str(second_item.pk)).status_code,404)
         forbidden=client.get(base+entry+'/files/'+asset+'/?item='+str(self.unpaid_order.items.first().pk));self.assertEqual(forbidden.status_code,403)
         self.assertEqual(post(entry+'/',{'action':'withdraw'}).status_code,200)
         self.assertEqual(owner.get('/api/v1/dic/operations/gratitude/'+entry+'/files/'+asset+'/').status_code,404)
+    def test_ordered_pages_original_and_closed_deadline(self):
+        client,_=self.login()
+        base='/api/v1/dic/participant/gratitude/'
+        qs='?item='+str(self.item.pk)
+        def post(path,data):return client.post(base+path+qs,data,content_type='application/json',HTTP_X_CSRFTOKEN=self.csrf(client))
+        entry=post('',{'title':'Pages','format':'handwritten','request_id':str(uuid.uuid4())}).json()['id']
+        originals={}
+        for colour in ('white','blue'):
+            buf=BytesIO();Image.new('RGB',(40,30),colour).save(buf,format='PNG')
+            response=client.post(base+entry+'/'+qs,{'action':'upload','request_id':str(uuid.uuid4()),'file':SimpleUploadedFile('page.png',buf.getvalue())},HTTP_X_CSRFTOKEN=self.csrf(client))
+            self.assertEqual(response.status_code,200,response.content)
+            file_id=response.json()['files'][-1]['id'];originals[file_id]=buf.getvalue()
+        order=list(reversed(list(originals)))
+        response=post(entry+'/',{'action':'reorder','order':order})
+        self.assertEqual([f['id'] for f in response.json()['files']],order)
+        for file_id in order:
+            original=client.get(base+entry+'/files/'+file_id+'/'+qs+'&original=1')
+            self.assertEqual(b''.join(original.streaming_content),originals[file_id])
+            self.assertIn('attachment',original['Content-Disposition'])
+        self.config.deadline=timezone.now()-timedelta(seconds=1);self.config.save()
+        self.assertEqual(post(entry+'/',{'action':'submit'}).status_code,400)

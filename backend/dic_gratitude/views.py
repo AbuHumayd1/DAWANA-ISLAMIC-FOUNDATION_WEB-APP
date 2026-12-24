@@ -1,6 +1,6 @@
 import csv, uuid, math
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import FileResponse,HttpResponse
 from django.utils import timezone
 from django.core.exceptions import ImproperlyConfigured, ValidationError as DjangoValidation
@@ -20,7 +20,7 @@ from .models import Competition,Entry,Asset,Audit
 from .files import storage,validate
 
 STATUSES=['new','under_review','reviewed','shortlisted','finalist','winner']
-FIELDS=['opened','deadline','instructions','formats','max_mb','max_pages','max_audio_seconds','max_entries','replace','criteria','rankings_by_class','retention_days']
+FIELDS=['opened','deadline','instructions','formats','max_mb','max_entry_mb','max_edition_mb','max_pages','max_audio_seconds','max_entries','replace','criteria','rankings_by_class','retention_days']
 
 def config_data(config): return {k:getattr(config or Competition(),k) for k in FIELDS}
 def active(config): return config and config.opened and config.deadline and timezone.now()<config.deadline
@@ -36,7 +36,7 @@ def text(value,maxlen):
 
 def serialize(entry,admin=False):
     result={'id':entry.pk,'title':entry.title,'format':entry.format,'status':entry.status,'submitted_at':entry.submitted_at,
-        'files':[{'id':a.pk,'name':a.filename,'mime':a.mime,'position':a.position,'size':a.size} for a in entry.assets.all()]}
+        'files':[{'id':a.pk,'name':a.filename,'mime':a.mime,'position':a.position,'size':a.size,'has_original':bool(a.original_key)} for a in entry.assets.all()]}
     if admin: result.update(name=entry.participant_name,number=entry.number,house=entry.house,academic_class=entry.academic_class,
         review_status=entry.review_status,review_notes=entry.review_notes,scores=entry.scores)
     return result
@@ -52,13 +52,13 @@ def get_enrollment(request, item):
     if not operational_eligibility(enrollment)['eligible']:raise PermissionDenied('Eligible camper registration required.')
     return enrollment
 
-def download(asset):
+def download(asset,original=False):
     try:
-        file=storage.read(asset.key)
+        file=storage.read(asset.original_key if original and asset.original_key else asset.key)
     except Exception:
         raise APIException('The original file is unavailable.') from None
-    inline=asset.mime.startswith(('audio/','image/'))  # Documents never execute or render on authenticated origin.
-    response=FileResponse(file,as_attachment=not inline,filename=asset.filename,content_type=asset.mime)
+    inline=not original and asset.mime.startswith(('audio/','image/'))  # Documents never execute or render on authenticated origin.
+    response=FileResponse(file,as_attachment=not inline,filename=asset.original_name if original and asset.original_key else asset.filename,content_type="application/octet-stream" if original and asset.original_key else asset.mime)
     response['Cache-Control']='private, no-store'
     response['X-Content-Type-Options']='nosniff'
     response['Content-Security-Policy']="default-src 'none'; sandbox"
@@ -121,24 +121,39 @@ class CamperEntry(CamperBase):
             entry.save();Audit.objects.create(entry=entry,action='replace')
         elif entry.status!='draft':raise ValidationError('This entry is not editable.')
         if action=='upload':
+            cfg=Competition.objects.select_for_update().get(pk=cfg.pk);require_open(cfg)
+            if entry.format not in cfg.formats:raise ValidationError('Submission format is no longer accepted.')
             rid=id_value(request.data.get('request_id'))
             prior=entry.assets.filter(request_id=rid).first()
             if prior:return Response(serialize(entry))
             if entry.assets.count() >= (cfg.max_pages if entry.format=='handwritten' else 1):raise ValidationError('Remove an existing file or page first.')
-            data,mime,filename,digest=validate(request.FILES.get('file'),entry.format,cfg)
+            upload=request.FILES.get('file')
+            if not upload or upload.size>cfg.max_mb*1024*1024:raise ValidationError('File exceeds maximum size.')
+            from pathlib import Path
+            original_data=upload.read() if entry.format=='handwritten' else b''
+            upload.seek(0)
+            data,mime,filename,digest=validate(upload,entry.format,cfg)
+            original_key='gratitude/'+uuid.uuid4().hex if original_data else ''
+            original_name='original'+Path(upload.name).suffix.lower() if original_data else ''
+            requested=len(data)+len(original_data)
+            def total(query):
+                return (query.aggregate(n=Sum('size'))['n'] or 0)+(query.aggregate(n=Sum('original_size'))['n'] or 0)
+            if total(entry.assets.all())+requested>cfg.max_entry_mb*1024*1024:raise ValidationError('Entry storage limit reached; remove a file first.')
+            if total(Asset.objects.filter(entry__competition=cfg))+requested>cfg.max_edition_mb*1024*1024:raise ValidationError('Competition storage limit reached; contact the administrator.')
             if entry.assets.filter(digest=digest).exists():raise ValidationError('This file has already been added.')
             key='gratitude/'+uuid.uuid4().hex
             try:
                 storage.put(key,data,mime)
-                Asset.objects.create(entry=entry,request_id=rid,key=key,filename=filename,mime=mime,size=len(data),position=entry.assets.count(),digest=digest)
+                if original_key:storage.put(original_key,original_data,'application/octet-stream')
+                Asset.objects.create(entry=entry,request_id=rid,key=key,filename=filename,mime=mime,size=len(data),position=entry.assets.count(),digest=digest,original_key=original_key,original_name=original_name,original_size=len(original_data))
             except Exception:
-                try: storage.remove(key)
-                except Exception: pass
+                for attempted_key in [key,original_key]:
+                    if attempted_key:delete_best_effort(attempted_key)
                 raise APIException('Private upload failed. Retry this file.') from None
         elif action=='remove':
             asset=get_object_or_404(entry.assets,pk=id_value(request.data.get('file_id')))
-            key=asset.key;asset.delete()
-            transaction.on_commit(lambda: delete_best_effort(key))
+            keys=[asset.key,asset.original_key];asset.delete()
+            transaction.on_commit(lambda: [delete_best_effort(k) for k in keys if k])
         elif action=='reorder':
             order=request.data.get('order')
             if not isinstance(order,list):raise ValidationError('Invalid page order.')
@@ -162,7 +177,7 @@ class CamperAsset(CamperEntry):
     def get(self,request,entry_id,asset_id):
         entry,_=self.entry(request,entry_id)
         if entry.status=='withdrawn':raise PermissionDenied('Entry withdrawn.')
-        return download(get_object_or_404(entry.assets,pk=asset_id))
+        return download(get_object_or_404(entry.assets,pk=asset_id),request.query_params.get('original')=='1')
 
 class OwnerBase(OperationsBaseView):
     def initial(self,request,*args,**kwargs):
@@ -228,4 +243,4 @@ class OwnerEntry(OwnerBase):
 
 class OwnerAsset(OwnerBase):
     def get(self,request,entry_id,asset_id):
-        return download(get_object_or_404(Asset,pk=asset_id,entry_id=entry_id,entry__status='submitted'))
+        return download(get_object_or_404(Asset,pk=asset_id,entry_id=entry_id,entry__status='submitted'),request.query_params.get('original')=='1')
