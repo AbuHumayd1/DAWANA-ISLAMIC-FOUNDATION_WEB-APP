@@ -59,7 +59,7 @@ class PresentationTests(TestCase):
     def test_restricted(self):
         p=Presentation.objects.create(edition=self.edition,category=self.category,title='Private',speaker='Synthetic',date=date(2030,1,1),visibility='campers',status='published',distribution_authorised=True,created_by=self.owner,original='camp-presentations/fake.pdf',original_size=10)
         self.assertEqual(self.client.get(self.prefix+f'public/{p.pk}/').status_code,404)
-        self.assertIn(self.client.get(self.prefix+'camper/').status_code,(401,403))
+        self.assertIn(self.client.get('/api/v1/dic/participant/presentations/').status_code,(401,403))
 
     def test_signature_required(self):
         from django.core.exceptions import ValidationError
