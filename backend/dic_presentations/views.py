@@ -1,4 +1,6 @@
 from pathlib import Path
+import hmac
+from django.conf import settings
 from django.core.exceptions import ValidationError, ImproperlyConfigured
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -62,7 +64,7 @@ class Metadata(serializers.ModelSerializer):
 
 def row(p, manage=False):
     data={'id':str(p.pk),'title':p.title,'speaker':p.speaker,'session':p.session,'date':p.date,'edition':p.edition_id,'edition_name':p.edition.name,'category':p.category.name,'category_id':p.category_id,'description':p.description,
-          'format':Path(p.original).suffix[1:].upper(),'has_pdf':bool(p.pdf or p.original.endswith('.pdf')),'has_cover':bool(p.cover),'size':p.original_size}
+          'format':Path(p.original).suffix[1:].upper(),'has_pdf':bool(p.pdf or p.original.endswith('.pdf')),'has_cover':bool(p.cover),'size':p.original_size,'public':p.visibility=='public'}
     if manage:
         data.update(status=p.status,visibility=p.visibility,distribution_authorised=p.distribution_authorised,programme=p.programme_id)
     return data
@@ -185,13 +187,32 @@ class Detail(Library):
         PresentationAudit.objects.create(presentation=p,actor=request.user,action=action)
         return Response(row(p,True))
 
+def file_key(p,kind):
+    if kind=='pdf': return p.pdf or (p.original if p.original.endswith('.pdf') else '')
+    if kind=='original': return p.original
+    if kind=='cover': return p.cover
+    raise Invalid('Invalid file format.')
+
+class PublicEdge(NoStore):
+    def get(self,request,pk,kind):
+        secret=getattr(settings,'DIC_PRESENTATIONS_EDGE_SECRET','')
+        supplied=request.headers.get('X-Presentation-Edge','')
+        if not secret or not hmac.compare_digest(secret,supplied): raise PermissionDenied()
+        p=get_object_or_404(accessible(request,'public'),pk=pk)
+        key=file_key(p,kind)
+        if not key: raise Invalid('File unavailable.')
+        try: storage._backend()
+        except ImproperlyConfigured: raise Invalid('Private file storage is not yet available.')
+        if not getattr(settings,'DIC_PRODUCTION_STORAGE',False): raise PermissionDenied()
+        url=storage._client().generate_presigned_url('get_object',Params={'Bucket':storage._bucket(),'Key':key},ExpiresIn=30)
+        return Response({'url':url,'mime':MIMES[Path(key).suffix]})
+
 class File(NoStore):
     def get(self,request,scope,pk,kind):
         p=get_object_or_404(accessible(request,scope),pk=pk)
-        if kind=='pdf': key=p.pdf or (p.original if p.original.endswith('.pdf') else '')
-        elif kind=='original': key=p.original
-        elif kind=='cover': key=p.cover
-        else: raise Invalid('Invalid file format.')
+        if scope in ('public','camper') and p.visibility=='public' and getattr(settings,'DIC_PRODUCTION_STORAGE',False):
+            raise PermissionDenied('Use the published website to download this presentation.')
+        key=file_key(p,kind)
         if not key: raise Invalid('File unavailable.')
         ext=Path(key).suffix
         # Office files always download; PDF preview is isolated in the browser's PDF viewer.
