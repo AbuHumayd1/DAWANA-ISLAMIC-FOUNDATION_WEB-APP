@@ -72,6 +72,11 @@ class GratitudeIntegrationTests(PortalFixtures,TestCase):
         client=Client();client.force_login(self.other)
         self.assertEqual(client.get('/admin/accounts/user/'+str(self.owner.pk)+'/password/').status_code,403)
         self.assertEqual(client.get(reverse('admin:accounts_user_delete',args=[self.owner.pk])).status_code,403)
+        from types import SimpleNamespace
+        from django.core.exceptions import PermissionDenied
+        officer=admin.site._registry[get_user_model()]
+        with self.assertRaises(PermissionDenied):
+            officer.save_model(SimpleNamespace(user=self.other),self.owner,None,True)
         client.force_login(self.owner);self.assertEqual(client.get(path).status_code,200)
         with override_settings(DIC_GRATITUDE_OWNER_ID=''):self.assertEqual(client.get(path).status_code,403)
     def test_camper_upload_submit_repeat_and_withdraw(self):
