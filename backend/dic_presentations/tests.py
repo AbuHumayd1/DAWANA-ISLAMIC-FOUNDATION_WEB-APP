@@ -76,3 +76,25 @@ class PresentationTests(TestCase):
         self.assertEqual(self.client.get(endpoint,HTTP_X_PRESENTATION_EDGE='test-only').status_code,404)
         p.visibility='public';p.status='draft';p.save()
         self.assertEqual(self.client.get(endpoint,HTTP_X_PRESENTATION_EDGE='test-only').status_code,404)
+
+from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
+
+@override_settings(**TEST_DELIVERY)
+class PresentationCamperTests(PortalFixtures, TestCase):
+    def test_verified_booking_only_own_edition_restricted_presentations(self):
+        category=Category.objects.create(name='Synthetic presentation category')
+        owner=get_user_model().objects.create_user(username='slides-author',is_staff=True)
+        other=CampEdition.objects.create(name='Other edition',year=2031,camp_start_date=date(2031,1,1),camp_end_date=date(2031,1,10))
+        def make(edition,visibility):
+            return Presentation.objects.create(edition=edition,category=category,title='Synthetic slides',speaker='Synthetic speaker',date=date(2026,12,24),created_by=owner,visibility=visibility,status='published',distribution_authorised=True,original='camp-presentations/fake.pdf',original_size=10)
+        own=make(self.edition,'campers')
+        foreign=make(other,'campers')
+        public=make(other,'public')
+        client,response=self.login()
+        endpoint='/api/v1/dic/participant/presentations/'
+        result=client.get(endpoint)
+        self.assertEqual(result.status_code,200,result.content)
+        self.assertEqual({row['id'] for row in result.json()['results']},{str(own.pk),str(public.pk)})
+        self.assertEqual(client.get(endpoint+str(foreign.pk)+'/').status_code,404)
+        own.status='draft';own.save()
+        self.assertEqual(client.get(endpoint+str(own.pk)+'/').status_code,404)
