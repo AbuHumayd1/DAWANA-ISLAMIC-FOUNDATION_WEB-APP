@@ -7,15 +7,23 @@ const empty = {title:'',speaker:'',session:'',description:'',date:'',edition:'',
 
 export default function PresentationLibrary({scope='public'}) {
   const manage=scope==='manage'
+  const root=base+(scope==='camper'?'/participant/presentations/':'/presentations/'+scope+'/')
   const [data,setData]=useState(null),[error,setError]=useState(''),[q,setQ]=useState(''),[category,setCategory]=useState(''),[edition,setEdition]=useState(''),[date,setDate]=useState(''),[sort,setSort]=useState('newest'),[page,setPage]=useState(1),[revision,refresh]=useState(0)
-  const [editing,setEditing]=useState(null),[fields,setFields]=useState(empty),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[preview,setPreview]=useState(null)
+  const [editing,setEditing]=useState(null),[fields,setFields]=useState(empty),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[preview,setPreview]=useState(null),[previewUrl,setPreviewUrl]=useState('')
   useEffect(()=>{
     const controller=new AbortController()
     setData(null);setError('');setPreview(null)
-    fetch(base+'/presentations/'+scope+'/?'+new URLSearchParams({q,category,edition,date,sort,page}),{credentials:'include',cache:'no-store',signal:controller.signal}).then(readApiResponse).then(setData).catch(e=>{if(e.name!=='AbortError'){setData(null);setError(e.message)}})
+    fetch(root+'?'+new URLSearchParams({q,category,edition,date,sort,page}),{credentials:'include',cache:'no-store',signal:controller.signal}).then(readApiResponse).then(setData).catch(e=>{if(e.name!=='AbortError'){setData(null);setError(e.message)}})
     return ()=>controller.abort()
   },[scope,q,category,edition,date,sort,page,revision])
-  const link=(row,kind)=>base+'/presentations/'+scope+'/'+row.id+'/files/'+kind+'/'
+  const link=(row,kind)=>root+row.id+'/files/'+kind+'/'
+  useEffect(()=>{
+    if(!preview)return
+    let url='',active=true;const controller=new AbortController()
+    setPreviewUrl('')
+    fetch(link(preview,'pdf'),{credentials:'include',cache:'no-store',signal:controller.signal}).then(async response=>{if(!response.ok)throw new Error('Presentation preview is unavailable.');return response.blob()}).then(blob=>{if(active){url=URL.createObjectURL(blob);setPreviewUrl(url)}}).catch(e=>{if(active&&e.name!=='AbortError'){setError(e.message);setPreview(null)}})
+    return()=>{active=false;controller.abort();if(url)URL.revokeObjectURL(url);setPreviewUrl('')}
+  },[preview,root])
   const change=(name,value)=>setFields(old=>({...old,[name]:value}))
   const start=(row)=>{setFields(row?{...empty,...row,category:row.category_id,programme:row.programme||''}:empty);setEditing(row||{});setError('')}
   const send=async (row,action,event)=>{
@@ -52,6 +60,6 @@ export default function PresentationLibrary({scope='public'}) {
       <div className="pl-grid">{data.results.map(row=><article key={row.id}>{row.has_cover&&<img loading="lazy" src={link(row,'cover')} alt=""/>}<small>{row.category} · {row.date}</small><h2>{row.title}</h2><p>{row.speaker}{row.session&&' · '+row.session}</p><p>{row.description}</p>{manage&&<small>{row.status} · {row.visibility}</small>}<div className="pl-actions">{row.has_pdf&&<button onClick={()=>setPreview(row)}>View PDF</button>}<a href={link(row,'original')} download>Download {row.format}</a>{manage&&row.status==='draft'&&data.permissions.edit&&<button onClick={()=>start(row)}>Edit / replace</button>}{manage&&data.permissions.publish&&row.status==='draft'&&row.distribution_authorised&&row.visibility!=='private'&&<button disabled={busy} onClick={()=>send(row,'publish')}>Publish</button>}{manage&&data.permissions.publish&&row.status==='published'&&<button disabled={busy} onClick={()=>send(row,'unpublish')}>Unpublish</button>}{manage&&data.permissions.archive&&row.status==='draft'&&<button disabled={busy} onClick={()=>send(row,'archive')}>Archive</button>}</div></article>)}</div>
       <div className="pl-actions"><button disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous</button><span>Page {page}</span><button disabled={!data.next} onClick={()=>setPage(n=>n+1)}>Next</button></div>
     </>}
-    {preview&&<section className="pl-preview"><h2>{preview.title}</h2><button onClick={()=>setPreview(null)}>Close preview</button><a href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a><iframe title="Presentation PDF" sandbox="" src={link(preview,'pdf')}/></section>}
+    {preview&&<section className="pl-preview"><h2>{preview.title}</h2><button onClick={()=>setPreview(null)}>Close preview</button><a href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a>{previewUrl?<iframe title="Presentation PDF" sandbox="" src={previewUrl}/>:<p role="status">Preparing PDF…</p>}</section>}
   </section>
 }
