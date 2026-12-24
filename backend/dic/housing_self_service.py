@@ -57,10 +57,9 @@ def process_authorized_housing(orders):
                     if edition.year == 2026 and not created:
                         with transaction.atomic():
                             locked = HousingJob.objects.select_for_update().get(pk=job.pk)
-                            from .registration_age import asserted_adult
-                            from .housing_policy import age_reference
+                            from .housing_policy import dic2026_asserted_adult_band
                             adult_hold = (locked.reason == 'Exact DOB withheld: age-dependent housing/guardian policy requires authorized review.'
-                                          and asserted_adult(locked.participant, age_reference(edition)))
+                                          and dic2026_asserted_adult_band(locked.participant, edition))
                             if (locked.state == 'held' and (adult_hold or locked.reason in (
                                 'Dependent child has no approved guardian; hold for supervisor review.',
                                 'Dependent child requires an approved female guardian; hold for review.',
