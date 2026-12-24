@@ -263,3 +263,5 @@ FOUNDATION_DONATION_MAX_NGN = env('FOUNDATION_DONATION_MAX_NGN', default='922337
 
 # Owner confirms private bucket access before enabling presentation file delivery.
 DIC_PRESENTATIONS_PRIVATE_STORAGE_VERIFIED = env.bool("DIC_PRESENTATIONS_PRIVATE_STORAGE_VERIFIED",default=False)
+
+DIC_PRESENTATIONS_EDGE_SECRET = env("DIC_PRESENTATIONS_EDGE_SECRET",default="")
