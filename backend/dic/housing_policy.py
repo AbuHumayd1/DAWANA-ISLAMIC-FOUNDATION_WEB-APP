@@ -33,7 +33,7 @@ def dic2026_asserted_adult_band(participant, edition):
     safeguarding assertion. Bound late declarations by today, camp end,
     and less than one year after the reference date.
     """
-    if edition.year != 2026:
+    if edition.year != 2026 or participant.date_of_birth is not None:
         return False
     from .registration_age import asserted_adult
     reference = age_reference(edition)
