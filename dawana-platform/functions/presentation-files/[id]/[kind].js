@@ -11,11 +11,13 @@ export async function onRequestGet({params,env}) {
     if(!auth.ok)return fail(auth.status===404?404:503)
     const data=await auth.json()
     const url=new URL(data.url)
-    if(url.protocol!=='https:'||!(/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname))||url.username||url.password||url.port||!url.pathname.startsWith('/dawana-production-private/camp-presentations/'))return fail(503)
+    if(url.protocol!=='https:'||!(/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(url.hostname))||url.username||url.password||url.port||!/^\/dawana-production-private\/camp-presentations\/[a-f0-9]{32}\.(pdf|ppt|pptx|jpg)$/.test(url.pathname))return fail(503)
     const allowed={'application/pdf':'.pdf','application/vnd.ms-powerpoint':'.ppt','application/vnd.openxmlformats-officedocument.presentationml.presentation':'.pptx','image/jpeg':'.jpg'}
     if(!Object.hasOwn(allowed,data.mime))return fail(503)
     const object=await fetch(url,{redirect:'error',cache:'no-store'})
     if(!object.ok)return fail(404)
+    const size=Number(object.headers.get('Content-Length'))
+    if(!Number.isSafeInteger(size)||size<1||size>20*1024*1024)return fail(503)
     return new Response(object.body,{status:200,headers:{...headers,'Content-Type':data.mime,'Content-Disposition':(kind==='original'?'attachment':'inline')+'; filename="presentation'+allowed[data.mime]+'"'}})
   }catch{return fail(503)}
 }
