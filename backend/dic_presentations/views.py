@@ -197,7 +197,7 @@ class PublicEdge(NoStore):
     def get(self,request,pk,kind):
         secret=getattr(settings,'DIC_PRESENTATIONS_EDGE_SECRET','')
         supplied=request.headers.get('X-Presentation-Edge','')
-        if not secret or not hmac.compare_digest(secret,supplied): raise PermissionDenied()
+        if not secret or not hmac.compare_digest(secret.encode(),supplied.encode()): raise PermissionDenied()
         p=get_object_or_404(accessible(request,'public'),pk=pk)
         key=file_key(p,kind)
         if not key: raise Invalid('File unavailable.')
