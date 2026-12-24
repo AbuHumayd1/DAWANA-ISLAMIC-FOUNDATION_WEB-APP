@@ -3,6 +3,7 @@ from django.conf import settings
 from django.urls import include, path
 
 from dic_competitions.urls import official_patterns
+from dic_presentations.urls import camper_patterns as presentation_camper_patterns
 from dic_competitions.views import CamperKahootView, CamperQuranView
 from dic.operations import operations_dashboard
 from dic.production_inspection import production_inspection
@@ -31,6 +32,8 @@ urlpatterns = [
     path("api/v1/dic/participant/kahoot/", CamperKahootView.as_view()),
     path("api/v1/dic/competitions/", include("dic_competitions.urls")),
     path("api/v1/dic/", include("dic_gratitude.urls")),
+    path("api/v1/dic/presentations/", include("dic_presentations.urls")),
+    path("api/v1/dic/participant/presentations/", include(presentation_camper_patterns)),
     path("api/v1/dic/", include("dic.urls")),
     path("api/v1/foundation/", include("dic.foundation_urls")),
     path("api/v1/", include("health.urls")),
