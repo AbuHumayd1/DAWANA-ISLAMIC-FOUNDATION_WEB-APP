@@ -1,0 +1,69 @@
+from datetime import date
+import io
+import tempfile
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from rest_framework.test import APIClient
+from reportlab.pdfgen.canvas import Canvas
+from .models import Category,Presentation
+from .storage import checked,storage
+from dic.models import CampEdition
+
+def pdf():
+    stream=io.BytesIO()
+    canvas=Canvas(stream)
+    canvas.drawString(50,50,'Synthetic presentation')
+    canvas.showPage();canvas.save()
+    return SimpleUploadedFile('synthetic.pdf',stream.getvalue(),content_type='application/pdf')
+
+class PresentationTests(TestCase):
+    def setUp(self):
+        self.client=APIClient()
+        self.owner=get_user_model().objects.create_user(username='slides-publisher',password='test',is_staff=True)
+        self.viewer=get_user_model().objects.create_user(username='slides-viewer',password='test',is_staff=True)
+        self.other=get_user_model().objects.create_user(username='other-staff',password='test',is_staff=True)
+        self.edition=CampEdition.objects.create(name='Synthetic edition',year=2030,camp_start_date=date(2030,1,1),camp_end_date=date(2030,1,10))
+        self.category=Category.objects.create(name='Synthetic category')
+        self.owner.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic_presentations',codename__in=['view_presentation','manage_presentation_drafts','publish_presentations','archive_presentations']))
+        self.viewer.user_permissions.add(Permission.objects.get(content_type__app_label='dic_presentations',codename='view_presentation'))
+        self.prefix='/api/v1/dic/presentations/'
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.override=override_settings(DEBUG=True,DIC_MEMORY_STORAGE='local',DIC_MEMORY_LOCAL_ROOT=self.temp.name,DIC_PRODUCTION_STORAGE=False)
+        self.override.enable();self.addCleanup(self.override.disable)
+    def test_workflow(self):
+        self.client.force_authenticate(self.owner)
+        r=self.client.post(self.prefix+'manage/',{'edition':self.edition.pk,'category':self.category.pk,'title':'Test slides','speaker':'Test speaker','date':'2030-01-01','visibility':'public','distribution_authorised':True,'original':pdf()},format='multipart')
+        self.assertEqual(r.status_code,201,r.data)
+        pk=r.data['id'];self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.prefix+'public/').data['results'],[])
+        self.assertEqual(self.client.get(self.prefix+f'public/{pk}/files/original/').status_code,404)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(self.prefix+'manage/').status_code,403)
+        self.client.force_authenticate(self.viewer)
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'publish'},format='json').status_code,403)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'publish'},format='json').status_code,200)
+        self.client.force_authenticate(None)
+        self.assertEqual(len(self.client.get(self.prefix+'public/').data['results']),1)
+        result=self.client.get(self.prefix+f'public/{pk}/files/original/')
+        self.assertEqual(result.status_code,200);self.assertIn('no-store',result['Cache-Control']);result.close()
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.post(self.prefix+f'manage/{pk}/',{'action':'unpublish'},format='json').status_code,200)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.prefix+f'public/{pk}/files/original/').status_code,404)
+
+    def test_restricted(self):
+        p=Presentation.objects.create(edition=self.edition,category=self.category,title='Private',speaker='Synthetic',date=date(2030,1,1),visibility='campers',status='published',distribution_authorised=True,created_by=self.owner,original='camp-presentations/fake.pdf',original_size=10)
+        self.assertEqual(self.client.get(self.prefix+f'public/{p.pk}/').status_code,404)
+        self.assertIn(self.client.get(self.prefix+'camper/').status_code,(401,403))
+
+    def test_signature_required(self):
+        from django.core.exceptions import ValidationError
+        for filename in ('payload.pdf','payload.ppt','payload.pptx'):
+            with self.assertRaises(ValidationError):
+                checked(SimpleUploadedFile(filename,b'<html>bad</html>'),'original')
+        self.assertEqual(checked(pdf(),'original')[0],'.pdf')
