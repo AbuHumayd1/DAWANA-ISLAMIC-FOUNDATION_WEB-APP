@@ -59,7 +59,7 @@ const dateLabel = value => value ? new Intl.DateTimeFormat('en-NG',{dateStyle:'m
 export function GratitudeSummary({counts}){
  return <section className="gratitude-overview" aria-label="Submission overview">
   <dl className="gratitude-counts">
-   {[['total','Total submissions'],['unreviewed','To review'],['reviewed','Reviewed'],['shortlisted','Shortlisted'],['finalist','Finalists'],['winner','Winners']].map(([key,label])=><div key={key}><dt>{label}</dt><dd>{counts[key] ?? 0}</dd></div>)}
+   {[['total','Total entries'],['unreviewed','To review'],['reviewed','Reviewed'],['shortlisted','Shortlisted'],['finalist','Finalists'],['winner','Winners']].map(([key,label])=><div key={key}><dt>{label}</dt><dd>{counts[key] ?? 0}</dd></div>)}
   </dl>
   <div className="gratitude-breakdown" aria-label="Submission formats"><span><b>{counts.document ?? 0}</b> documents</span><span><b>{counts.handwritten ?? 0}</b> handwritten</span><span><b>{counts.audio ?? 0}</b> audio</span><span><b>{counts.new ?? 0}</b> new</span><span><b>{counts.under_review ?? 0}</b> under review</span></div>
  </section>
@@ -113,7 +113,7 @@ export function GratitudeOwner(){
    <section className="gratitude-submissions" aria-labelledby="gratitude-submissions-title">
     <div className="gratitude-toolbar"><h2 id="gratitude-submissions-title">Submissions <span>{data.count}</span></h2>{data.count>0&&<div className="gratitude-actions"><a className="gratitude-secondary" href={root+'/operations'+path+query+'&export=csv'}>Download CSV</a><button type="button" className="gratitude-secondary" onClick={()=>window.print()}>Print</button></div>}</div>
     <form className="gratitude-filterform" onSubmit={apply}>
-     <div className="gratitude-search"><label>Search stories<input type="search" placeholder="Camper name, number or title" maxLength={100} value={draftFilters.search} onChange={e=>filter('search',e.target.value)}/></label><button type="submit" className="gratitude-primary">Search</button></div>
+     <div className="gratitude-search"><label>Search stories<input type="search" placeholder="Name, number, title" maxLength={100} value={draftFilters.search} onChange={e=>filter('search',e.target.value)}/></label><button type="submit" className="gratitude-primary">Search</button></div>
      <details className="gratitude-filterdetails"><summary><span>More filters</span><DisclosureChevron/></summary><div className="gratitude-secondary-filters">
       <label>House<input value={draftFilters.house} onChange={e=>filter('house',e.target.value)}/></label>
       <label>Academic class<input value={draftFilters.class} onChange={e=>filter('class',e.target.value)}/></label>
