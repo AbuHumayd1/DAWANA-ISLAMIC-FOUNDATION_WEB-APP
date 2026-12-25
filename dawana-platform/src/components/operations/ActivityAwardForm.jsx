@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getOperationsData } from '../../services/operationsApi'
 import { submissionReference } from '../../services/houseScoring'
-import { activityScoringPath, campToday, dailyAwardPayload, dailyAwardState } from '../../services/activityScoring'
+import { activityScoringPath, campToday, dailyAwardPayload, dailyAwardState, activityPayload } from '../../services/activityScoring'
 import { checkInTime } from '../../services/checkIn'
 
 const empty = () => ({ activity: '', date: campToday(), participants: [], house: '', note: '' })
@@ -10,6 +10,7 @@ export default function ActivityAwardForm({ edition, busy, onSave, mode = 'house
   const [options, setOptions] = useState(null), [error, setError] = useState(''), [values, setValues] = useState(empty)
   const [daily, setDaily] = useState(null), [refresh, setRefresh] = useState(0)
   const [memberSearch, setMemberSearch] = useState('')
+  const [feedback, setFeedback] = useState('')
   const reference = useRef(null)
   const dailyRef = useRef(null)
   const submitting = useRef(false)
@@ -75,18 +76,19 @@ export default function ActivityAwardForm({ edition, busy, onSave, mode = 'house
   async function submit(event) {
     event.preventDefault()
     if (submitting.current || !awards) return
-    setError('')
+    setError(''); setFeedback('')
     try {
       const payload = dailyAwardPayload(values, rule, options.members, options.houses, awards)
       reference.current = submissionReference(reference.current, payload)
       submitting.current = true
       if (await onSave({ ...payload, request_id: reference.current.id })) {
         reference.current = null
+        setFeedback(individual ? `Award recorded for ${values.participants.length} camper${values.participants.length === 1 ? '' : 's'}.` : 'House award recorded.')
         setValues(current => ({ ...current, participants: [], house: '', note: '' }))
         setMemberSearch('')
         setRefresh(current => current + 1)
       } else setRefresh(current => current + 1)
-    } catch (failure) { setError(failure.message) }
+    } catch (failure) { setFeedback(failure.message); setRefresh(current => current + 1) }
     finally { submitting.current = false }
   }
   const selectedCount = values.participants.length
@@ -116,6 +118,7 @@ export default function ActivityAwardForm({ edition, busy, onSave, mode = 'house
         {rule && <><label className="score-wide">Remark (optional)<input maxLength={600} value={values.note} onChange={event => change('note', event.target.value)}/></label>
           <button className="ops-button ops-button-primary" disabled={beforeCamp || !options.ready || !options.storage_ready || !awards || (individual ? !selectedCount || values.participants.some(id => taken.has(id)) : !values.house || houseTaken)}>{busy ? 'Saving…' : 'Confirm award'}</button></>}
       </fieldset></form>
+      <p role="status" aria-live="polite">{feedback}</p>
       <div className="daily-award-summary"><h3>Daily awards</h3><p className="ops-small-note">{values.date} · Updates automatically</p>
         {!awards ? <p role="status">Checking awards…</p> : activities.map(activity => {
           const rows = awards.filter(row => row.activity === activity.code)
@@ -123,6 +126,48 @@ export default function ActivityAwardForm({ edition, busy, onSave, mode = 'house
             {rows.map(row => <p key={row.id}><b>{row.name}</b>{individual ? ' · ' + row.house : ''} · +{row.points}<small>{row.staff} · {checkInTime(row.time)}</small></p>)}</details>
         })}
       </div>
+      {!individual && !!options.competition_awards?.length && <CompetitionResultAward options={options} date={values.date} busy={busy || beforeCamp} onSave={onSave}/>}
     </>}
   </section>
+}
+
+// Keep the existing manually assessed competition-result lane separate from
+// the eight observable routine awards. No extra routine monitoring is required.
+function CompetitionResultAward({options, date, busy, onSave}) {
+  const [values, setValues] = useState({activity:'', house:'', slot:'', note:'', marks:{}, verified:false, exemptions:{}, attendees:[], reading_target:''})
+  const [message, setMessage] = useState('')
+  const reference = useRef(null)
+  const submitting = useRef(false)
+  const change = (key, value) => setValues(current => ({...current, [key]:value}))
+  const rule = options.competition_awards.find(row => row.code === values.activity)
+  async function submit(event) {
+    event.preventDefault()
+    if (submitting.current) return
+    setMessage('')
+    try {
+      const payload = activityPayload({...values, date}, rule, options.members, options.houses)
+      reference.current = submissionReference(reference.current, payload)
+      submitting.current = true
+      if (await onSave({...payload, request_id:reference.current.id})) {
+        reference.current = null
+        setMessage('Competition points recorded.')
+        setValues(current => ({...current, house:'', verified:false}))
+      }
+    } catch (error) { setMessage(error.message) }
+    finally { submitting.current = false }
+  }
+  return <details className="ops-help"><summary>Verified competition results</summary>
+    <p>Separate from daily activities. Record official assessment results only.</p>
+    <form className="score-form" onSubmit={submit}><fieldset disabled={busy}>
+      <label>Competition<select required value={values.activity} onChange={event => change('activity',event.target.value)}><option value="">Select competition</option>{options.competition_awards.map(row => <option key={row.code} value={row.code}>{row.name} (+{row.points})</option>)}</select></label>
+      <label>Winning house<select required value={values.house} onChange={event => change('house',event.target.value)}><option value="">Select house</option>{options.houses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      {rule && <>
+        <label>Official result reference<input required maxLength={80} pattern="[a-z0-9][a-z0-9_-]{0,79}" value={values.slot} onChange={event => change('slot',event.target.value)} /></label>
+        <label>Verification note<input required maxLength={600} value={values.note} onChange={event => change('note',event.target.value)} /></label>
+        <div className="score-wide"><p>Enter participating houses' official marks. Tied winners receive the approved points.</p>{options.houses.map(row => <label key={row.id}>{row.name}<input type="number" step="0.01" min="0" max="99999999.99" value={values.marks[row.id] ?? ''} onChange={event => change('marks',{...values.marks,[row.id]:event.target.value})}/></label>)}</div>
+        <label className="score-wide activity-check"><input type="checkbox" required checked={values.verified} onChange={event=>change('verified',event.target.checked)}/>I verified the official result.</label>
+        <button className="ops-button ops-button-primary">Confirm competition award</button>
+      </>}
+    </fieldset></form><p role="status" aria-live="polite">{message}</p>
+  </details>
 }

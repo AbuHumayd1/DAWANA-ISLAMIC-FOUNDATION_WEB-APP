@@ -82,8 +82,10 @@ def record_score(edition, actor, data):
     def normalize(value):
         return ''.join(character for character in unicodedata.normalize('NFKD', value.casefold())
             if character.isalnum() and not unicodedata.combining(character))
-    reserved = {normalize(value) for rule in catalogue() + daily_catalogue() for value in (rule.code, rule.name)}
-    if data['entry_type'] == 'award' and normalize(data['activity']) in reserved:
+    simplified = getattr(edition, 'year', None) == 2026
+    key = normalize if simplified else lambda value: value.strip().casefold()
+    reserved = {key(value) for rule in catalogue() + (daily_catalogue() if simplified else ()) for value in (rule.code, rule.name)}
+    if data['entry_type'] == 'award' and key(data['activity']) in reserved:
         raise ValidationError('Use the approved activity selector for catalogue awards. Direct house awards are for other agreed adjustments.')
     # Serialise this small camp's writes, including idempotency checks/corrections.
     CampEdition.objects.select_for_update().get(pk=edition.pk)
@@ -91,7 +93,7 @@ def record_score(edition, actor, data):
     # correction authority in DIC'26 so a scorer cannot bypass fixed daily rules
     # with an arbitrary free-text name/amount. Competition result services still
     # append their own authorized, immutable ledger entries independently.
-    if getattr(edition, 'year', None) == 2026 and data['entry_type'] == 'award':
+    if simplified and data['entry_type'] == 'award':
         require_scoring_staff(actor, 'can_correct_dic_scores')
     house = scoring_houses(edition).filter(pk=data['house']).first()
     if not house:

@@ -90,7 +90,7 @@ class ActivityScoringView(OperationsBaseView):
             participant_id__in=[row.participant_id for row in members],
             academic_class__edition=edition).values_list('participant_id', 'academic_class__name'))
         if edition.year != 2026:
-            options.update(ready=False, individual=[], collective=[], message='The fixed activity catalogue is approved for DIC 2026 only. Direct house scoring remains available.')
+            options.update(ready=False, individual=[], collective=[], competition_awards=[], message='The fixed activity catalogue is approved for DIC 2026 only. Direct house scoring remains available.')
         options.update(storage_ready=activity_storage_ready(), edition=edition.pk,
             start_date=edition.camp_start_date, end_date=edition.camp_end_date,
             year=edition.year, today=today, daily=daily_summary(edition, today),

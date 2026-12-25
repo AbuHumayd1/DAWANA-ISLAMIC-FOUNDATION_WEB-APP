@@ -6,6 +6,7 @@ explicitly constrained. This module does not create or migrate any DB on import.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 from django.contrib.auth import get_user_model
@@ -214,7 +215,7 @@ class DailyAwardIntegrationTests(AwardFixtures, TestCase):
             for i in range(3):
                 self.award('QUR01', date=self.day - timedelta(days=i))
             milestone, _ = self.award('MIL03')
-        for code in ('MIL03', 'SAL01', 'HCL01', 'HKN01'):
+        for code in ('MIL03', 'SAL01', 'HCL01'):
             with self.assertRaises(ValidationError):
                 self.award(code)
         self.assertEqual(milestone.ledger_entry.points, 10)
@@ -225,6 +226,22 @@ class DailyAwardIntegrationTests(AwardFixtures, TestCase):
             with self.assertRaises(ValidationError):
                 record_score(self.edition, self.actor, dict(house=self.house.pk, entry_type='award',
                     activity=spelling, points=99, request_id=uuid4()))
+
+    def test_verified_legacy_competition_result_lane_unchanged(self):
+        # Competitions have their own verified target and official result marks;
+        # these four result awards do not appear in either daily catalogue.
+        data = dict(activity='HKN03', date=self.day, house=self.house.pk, slot='seerah-finals',
+            verified=True, results=[dict(house=self.house.pk, marks=Decimal('90')), dict(house=self.other_house.pk, marks=Decimal('90'))],
+            note='Synthetic assessed tie', request_id=uuid4())
+        first, _ = record_activity(self.edition, self.actor, data)
+        second, _ = record_activity(self.edition, self.actor, {**data, 'house': self.other_house.pk, 'request_id': uuid4()})
+        self.assertEqual((first.ledger_entry.points, second.ledger_entry.points), (20, 20))
+        self.assertEqual(daily_summary(self.edition, self.day)['awards'], [])
+        with self.assertRaises(ValidationError):
+            record_activity(self.edition, self.actor, {**data, 'slot': '', 'request_id': uuid4()})
+        with self.assertRaises(ValidationError):
+            record_activity(self.edition, self.actor, {**data, 'request_id': uuid4()})
+        self.assertEqual(ActivityAward.objects.count(), 2)
 
     def test_atomic_multi_camper_award_and_reference_binding(self):
         other = self.paid_order.items.exclude(pk=self.item.pk).get()
@@ -335,3 +352,32 @@ class DailyAwardConcurrencyTests(AwardFixtures, TransactionTestCase):
         self.assertCountEqual(outcomes, ['recorded', 'rejected'])
         self.assertEqual(ActivityAward.objects.count(), 1)
         self.assertEqual(sum(HouseScoreTransaction.objects.values_list('points', flat=True)), 10)
+
+
+    def test_two_officials_cannot_award_same_camper_twice(self):
+        from threading import Barrier
+        from django.contrib.auth.models import Permission
+        users = []
+        for index in range(2):
+            user = get_user_model().objects.create_user(username=f'synthetic-individual-scorer-{index}', is_staff=True)
+            user.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic',
+                codename__in=('can_view_dic_operations', 'can_view_dic_scores', 'can_record_dic_scores')))
+            users.append(user.pk)
+        edition_id, pid, day = self.edition.pk, self.item.participant_id, self.day
+        barrier = Barrier(2)
+        def submit(user_id):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                record_activity(CampEdition.objects.get(pk=edition_id), get_user_model().objects.get(pk=user_id),
+                    dict(activity='D26I04', date=day, participant=pid, verified=True, request_id=uuid4()))
+                return 'recorded'
+            except ValidationError:
+                return 'rejected'
+            finally:
+                close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertCountEqual(list(executor.map(submit, users)), ['recorded', 'rejected'])
+        self.assertEqual(ActivityAward.objects.count(), 1)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 5)
+        self.assertEqual(sum(HouseScoreTransaction.objects.values_list('points', flat=True)), 5)

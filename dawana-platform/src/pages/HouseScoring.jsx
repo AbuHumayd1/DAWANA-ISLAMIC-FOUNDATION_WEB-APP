@@ -122,6 +122,7 @@ export default function HouseScoring({ user, mode = 'house' }) {
       return true
     } catch (failure) {
       if (currentPath.current === submittedPath) setNotice({ path: submittedPath, message: failure.message })
+      if (activity) throw failure
       return false
     } finally { posting.current = false; setBusy(false) }
   }

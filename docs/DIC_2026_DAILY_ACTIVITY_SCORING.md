@@ -18,7 +18,7 @@ Individual activity points credit the camper and their allocated house exactly o
 
 Operations → Individual Scoring / House Scoring: choose date, activity and eligible camper(s) or house, optionally enter a short remark, then Confirm award. Up to 50 campers in a batch, written atomically. Daily summary refreshes in visible tabs, rechecks on focus and returns only a version token when unchanged. Reversed entries remain in History, but their active award entitlement is released. Retry of a reversed submission still returns its original receipt. Only the existing correction permission may record direct positive non-routine house adjustments; ordinary recording officials can record the fixed daily awards and authorised deductions. No permission grants are made. Official Competition Centre scoring and publication are separate, unchanged.
 
-Previously credited entries keep their original values, timing, identities, and house allocations. No recalculation, deletion, or historical category rewrite. The former once-per-edition 10-point Qur'an consistency milestone remains distinct from the new 5-point daily award. New routine submissions cannot use any of the codes below. The legacy competition-labelled activities were manually verified catalogue awards, not the official DIC Quest/Live/Hifz result engines. Official competition result ledgers and specifically authorised non-routine adjustments remain available.
+Previously credited entries keep their original values, timing, identities, and house allocations. No recalculation, deletion, or historical category rewrite. The former once-per-edition 10-point Qur'an consistency milestone remains distinct from the new 5-point daily award. New routine submissions cannot use any of the retired codes below. The four existing manually verified competition-result awards remain available separately under Verified competition results, retaining their original points, result-reference and highest-mark/tie rules. Official competition result ledgers and specifically authorised non-routine adjustments remain available.
 
 ## Retired legacy catalogue (new routine awards blocked)
 | Code | Former activity | Historic points |
@@ -74,6 +74,10 @@ Previously credited entries keep their original values, timing, identities, and 
 | HCL04 | Cleanest assigned dining area | 10 |
 | HCL05 | House environmental clean-up | 15 |
 | HCL06 | Best house organisation and tidiness | 10 |
+
+## Preserved verified competition result awards (not daily activities)
+| Code | Competition | Points |
+|---|---|---:|
 | HKN01 | Qur'ān memorisation challenge | 20 |
 | HKN02 | Ḥadīth memorisation challenge | 20 |
 | HKN03 | Sīrah challenge | 20 |

@@ -160,7 +160,13 @@ def active_activity_for(code):
     return rule
 
 
+def legacy_competition_awards():
+    """Existing verified competition-result awards are not routine activities."""
+    return tuple(rule for rule in COLLECTIVE_ACTIVITIES if rule.mode == 'competition')
+
+
 def daily_catalogue_options():
     return dict(ready=daily_policy_ready(), message='' if daily_policy_ready() else POLICY_PENDING,
         individual=[asdict(row) for row in DAILY_INDIVIDUAL],
-        collective=[asdict(row) for row in DAILY_COLLECTIVE], prayers=[], rawatib=[])
+        collective=[asdict(row) for row in DAILY_COLLECTIVE],
+        competition_awards=[asdict(row) for row in legacy_competition_awards()], prayers=[], rawatib=[])

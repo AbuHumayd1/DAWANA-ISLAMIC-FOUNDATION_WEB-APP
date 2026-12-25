@@ -12,7 +12,7 @@ from dic_scoring.models import ActivityAward
 from .models import (CampEdition, Participant, CampEnrollment, RegistrationOrder,
     RegistrationOrderItem, HouseAllocation, CampCheckIn, HouseScoreTransaction, LAGOS_TIME_ZONE)
 from .participant_services import eligibility
-from .scoring_catalogue import PRAYERS, RAWATIB, active_activity_for
+from .scoring_catalogue import PRAYERS, RAWATIB, active_activity_for, legacy_competition_awards
 from .scoring_services import require_scoring_staff, append_score, scoring_houses
 
 
@@ -180,7 +180,10 @@ def record_activity(edition, actor, data):
         if not award or award.submission_fingerprint != signature:
             raise ValidationError('This submission reference was already used for different details.')
         return award, False
-    rule = active_activity_for(data['activity'])
+    # HKN result awards are not daily routine claims. Retain the exact existing
+    # assessed-competition workflow, including tied winners and target validation.
+    competition_rule = next((row for row in legacy_competition_awards() if row.code == data['activity']), None)
+    rule = competition_rule or active_activity_for(data['activity'])
     if edition.year != 2026:
         raise ValidationError('This fixed activity policy is approved for DIC 2026 only.')
     day, slot = data['date'], data.get('slot', '')
