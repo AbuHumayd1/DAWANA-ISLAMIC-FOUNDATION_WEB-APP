@@ -1,1 +1,83 @@
-.gratitude{display:grid;gap:1rem;min-width:0;color:inherit}.gratitude h1{font-size:clamp(1.4rem,3vw,2rem);margin:0}.gratitude p{margin:.25rem 0;overflow-wrap:anywhere}.gratitude label{display:grid;gap:.3rem;margin:.35rem 0}.gratitude input:not([type=checkbox]),.gratitude textarea,.gratitude select{width:100%;max-width:100%;min-width:0;font:inherit;padding:.65rem;border:1px solid #B79B58;border-radius:.5rem;background:transparent;color:inherit}.gratitude button{min-height:44px;padding:.5rem .75rem;border:1px solid #B79B58;border-radius:.5rem;background:#103E30;color:#fff;cursor:pointer}.gratitude button:disabled{opacity:.55;cursor:not-allowed}.gratitude a{color:inherit;text-decoration:underline}.gratitude-file,.gratitude-entry,.gratitude-review{display:grid;gap:.5rem;padding:.75rem;border:1px solid #B79B5866;border-radius:.6rem;min-width:0}.gratitude-file span{overflow-wrap:anywhere}.gratitude-file img{max-width:100%;max-height:400px;object-fit:contain}.gratitude-file audio{width:100%;max-width:100%}.gratitude-image{overflow:auto}.gratitude-counts,.gratitude-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.75rem}.gratitude-counts span{padding:.5rem;border-bottom:1px solid #B79B58}.gratitude-counts strong{display:block;font-size:1.3rem}.gratitude progress{width:100%}
+/* Scoped to both Gratitude workspaces; no changes to shared portal controls. */
+.gratitude{--gt-line:var(--ops-ex-border,var(--cp-line,#d9e0d9));--gt-muted:var(--ops-ex-muted,var(--cp-muted,#526458));--gt-surface:var(--ops-ex-surface,var(--panel,#fff));--gt-soft:var(--ops-ex-soft,var(--cp-paper,#f7f8f5));display:grid;gap:16px;min-width:0;color:inherit}
+.gratitude h1{font:600 clamp(1.35rem,2.4vw,1.75rem)/1.2 var(--font-heading,inherit);letter-spacing:-.025em;margin:0}
+.gratitude p{margin:0;overflow-wrap:anywhere}
+.gratitude label{display:grid;gap:5px;margin:0;font-size:.875rem;font-weight:600;min-width:0}
+.gratitude input:not([type=checkbox]),.gratitude textarea,.gratitude select{width:100%;max-width:100%;min-width:0;min-height:44px;font:inherit;font-size:1rem;font-weight:400;padding:8px 11px;border:1px solid var(--gt-line);border-radius:8px;background:var(--gt-surface);color:inherit}
+.gratitude button,.gratitude a.gratitude-secondary{display:inline-flex;align-items:center;justify-content:center;justify-self:start;min-height:44px;padding:8px 14px;border:1px solid #103E30;border-radius:8px;background:#103E30;color:#fff!important;font:600 .875rem/1.4 var(--font-body,inherit);text-decoration:none;cursor:pointer}
+.gratitude button.gratitude-secondary,.gratitude a.gratitude-secondary{background:var(--gt-surface);border-color:var(--gt-line);color:inherit!important}
+.gratitude button:disabled{opacity:.55;cursor:not-allowed}
+.gratitude :is(button,a,input,select,textarea,summary):focus-visible,.gratitude-home-link:focus-visible{outline:2px solid #B79B58;outline-offset:3px}
+.gratitude a{color:inherit;text-decoration:underline}
+.gratitude-file,.gratitude-review{display:grid;gap:8px;padding:12px;border:1px solid var(--gt-line);border-radius:10px;min-width:0}
+.gratitude-file span{overflow-wrap:anywhere}
+.gratitude-file img{max-width:100%;max-height:400px;object-fit:contain}
+.gratitude-file audio{width:100%;max-width:100%}
+.gratitude button.gratitude-image{display:block;overflow:auto;max-width:100%;justify-self:stretch;padding:0;background:var(--gt-soft);border-color:var(--gt-line)}
+.gratitude progress{width:100%}
+.gratitude-owner-heading,.gratitude-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.gratitude-eyebrow{font-size:.75rem;font-weight:700;color:var(--gt-muted);margin-bottom:5px!important;text-transform:uppercase;letter-spacing:.055em}
+.gratitude-opening{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.8rem;color:var(--gt-muted)}
+.gratitude-state{display:inline-flex;width:fit-content;align-items:center;min-height:28px;padding:4px 10px;border-radius:999px;background:var(--gt-soft);border:1px solid var(--gt-line);font-size:.75rem;font-weight:650;color:inherit}
+.gratitude-state.is-open{background:#e3f1e8;color:#103e30;border-color:#b5d6c0}
+.gratitude-overview{border:1px solid var(--gt-line);border-radius:12px;overflow:hidden}
+.gratitude-counts{margin:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0}
+.gratitude-counts>div{min-width:0;padding:14px;border-inline-end:1px solid var(--gt-line)}
+.gratitude-counts>div:last-child{border-inline-end:0}
+.gratitude-counts dt{margin-bottom:4px;color:var(--gt-muted);font-size:.8rem}
+.gratitude-counts dd{margin:0;font:600 1.45rem/1.2 var(--font-heading,inherit);font-variant-numeric:tabular-nums}
+.gratitude-breakdown{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 14px;border-top:1px solid var(--gt-line);color:var(--gt-muted);font-size:.75rem}
+.gratitude-breakdown b{color:inherit;font-weight:650}
+.gratitude-settings,.gratitude-filterdetails,.gratitude-instructions{min-width:0}
+.gratitude-settings{border:1px solid var(--gt-line);border-radius:10px;background:var(--gt-soft)}
+.gratitude details > summary{list-style:none;display:flex;align-items:center;gap:8px;width:fit-content;min-height:44px;color:inherit;font-weight:650;font-size:.875rem;cursor:pointer;padding:6px 10px}
+.gratitude details > summary::-webkit-details-marker{display:none}
+.gratitude summary .gratitude-chevron{width:16px;height:16px;flex-shrink:0;margin-inline-start:4px}
+.gratitude details[open] > summary .gratitude-chevron{transform:rotate(90deg)}
+.gratitude-settings > summary{width:100%!important;justify-content:space-between}
+.gratitude-settings-body{display:grid;gap:12px;padding:12px;border-top:1px solid var(--gt-line)}
+.gratitude-settings-grid,.gratitude-secondary-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:start;gap:12px;min-width:0}
+.gratitude-span{grid-column:1/-1}
+.gratitude label.gratitude-check{display:flex;flex-wrap:wrap;min-height:44px;align-items:center;gap:8px;font-weight:500}
+.gratitude-check input{width:20px;height:20px;margin:0;accent-color:#103E30}
+.gratitude-formats{border:1px solid var(--gt-line);border-radius:8px;padding:10px;display:flex;flex-wrap:wrap;gap:8px 18px}
+.gratitude-submissions{display:grid;gap:10px;min-width:0}
+.gratitude-toolbar h2{margin:0}
+.gratitude-toolbar h2 span{display:inline-block;font-size:.75rem;background:var(--gt-soft);border:1px solid var(--gt-line);border-radius:999px;padding:3px 8px;vertical-align:2px;margin-inline-start:4px;font-variant-numeric:tabular-nums}
+.gratitude-actions,.gratitude-row-actions,.gratitude-pagination{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.gratitude-filterform{display:grid;gap:5px}
+.gratitude-search{display:flex;align-items:end;gap:8px;min-width:0;max-width:600px}
+.gratitude-search label{flex:1;min-width:0}
+.gratitude-filterdetails > summary{padding-inline:0!important}
+.gratitude-filterdetails > .gratitude-actions{padding:10px 0 2px}
+.gratitude-empty{text-align:center;display:grid;justify-items:center;gap:5px;padding:30px 12px;border:1px dashed var(--gt-line);border-radius:10px;background:var(--gt-soft)}
+.gratitude-empty-icon{display:grid;place-items:center;border:1px solid var(--gt-line);background:var(--gt-surface);width:48px;height:48px;border-radius:14px;color:var(--gt-muted);margin-bottom:7px}
+.gratitude-empty-icon svg{width:26px;height:26px}
+.gratitude-empty h2{margin:0}
+.gratitude-empty p,.gratitude-entry small{font-size:.85rem;color:var(--gt-muted)}
+.gratitude-list{display:grid;gap:0;border:1px solid var(--gt-line);border-radius:10px;overflow:hidden}
+.gratitude-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;min-width:0;border-bottom:1px solid var(--gt-line)}
+.gratitude-entry:last-child{border-bottom:0}
+.gratitude-entry h3{font-size:1rem;margin:0 0 5px;overflow-wrap:anywhere}
+.gratitude-entry p{font-size:.875rem}
+.gratitude-entry>div:first-child{min-width:0}
+.gratitude-pagination{justify-content:flex-end;font-size:.85rem}
+.gratitude-error{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--gt-line);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.gratitude-camper-heading{display:grid;gap:5px}
+.gratitude-privacy{font-size:.875rem;border-inline-start:3px solid #B79B58;padding:8px 12px;background:var(--gt-soft);border-radius:6px}
+.gratitude-deadline{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:.875rem}
+.gratitude-deadline span{color:var(--gt-muted)}
+.gratitude-instructions>p{padding:6px 10px;font-size:.9rem}
+.gratitude-camper > button.gratitude-primary{justify-self:stretch}
+.cp-route .cp-page .gratitude-home-link{display:flex;align-items:center;gap:12px;min-width:0;text-align:start;padding:16px;border:1px solid #B79B5866;background:var(--cp-paper);color:inherit}
+.gratitude-home-link > span:nth-child(2){display:grid;gap:3px;flex:1}
+.gratitude-home-link small{font-size:.85rem;color:var(--cp-muted,#526458)}
+.gratitude-home-icon{display:grid;place-items:center;flex-shrink:0;width:42px;height:42px;border-radius:11px;background:#103e30;color:#fff}
+.gratitude-home-icon svg{width:23px;height:23px}
+[data-theme="dark"] .gratitude{--gt-surface:var(--ops-ex-surface,#132b23);--gt-soft:var(--ops-ex-soft,#16372a);--gt-line:var(--ops-ex-border,#315348);--gt-muted:var(--ops-ex-muted,#b6c9be)}
+[data-theme="dark"] .gratitude button:not(.gratitude-secondary):not(.gratitude-image){background:#e5efe8;color:#103E30!important;border-color:#e5efe8}
+[data-theme="dark"] .cp-page .gratitude-home-link{background:#16372a;border-color:#B79B5866;color:#f7f8f5}
+[data-theme="dark"] .gratitude-home-link small{color:#b6c9be}
+@media(max-width:900px){.gratitude-counts{grid-template-columns:repeat(3,minmax(0,1fr))}.gratitude-counts>div:nth-child(3){border-inline-end:0}.gratitude-counts>div:nth-child(-n+3){border-bottom:1px solid var(--gt-line)}}
+@media(max-width:540px){.gratitude{gap:12px}.gratitude-counts dt{font-size:.75rem}.gratitude-counts>div{padding:9px}.gratitude-counts dd{font-size:1.25rem}.gratitude-breakdown{padding:9px;gap:7px 11px}.gratitude-entry{align-items:start;flex-direction:column}.gratitude-row-actions{width:100%;justify-content:space-between}.gratitude-search button{padding-inline:10px}.gratitude-filterform .gratitude-search{max-width:none}.gratitude-camper>button{width:100%}}
+@media print{.gratitude-owner :is(.gratitude-settings,.gratitude-filterform,.gratitude-actions,.gratitude-row-actions,.gratitude-pagination,.gratitude-review,.gratitude-error){display:none!important}}

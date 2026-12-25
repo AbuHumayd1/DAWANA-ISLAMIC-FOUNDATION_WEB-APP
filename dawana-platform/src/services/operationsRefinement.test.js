@@ -63,6 +63,20 @@ test('executive sidebar renders semantic accordion headings, current-page state 
   for (const path of ['/finance','/payments','/activity','/id-printing','/participant-ids','/reports','/scoring','/individual-scoring','/scoring-history','/feedback','/feedback-submit','/welfare']) assert.equal(restricted.includes(`href="/dic/operations${path}"`), false)
 })
 
+test('the actual sidebar exposes Night of Gratitude only to the designated profile', () => {
+  const route = '/dic/operations/gratitude'
+  const owner = {can_access_campsite:true, permissions:{gratitude:true}}
+  const markup = render(Nav,{user:owner,onSelect:()=>{}},route)
+  assert.match(markup,/Camp Management/)
+  assert.equal(markup.split('href="'+route+'"').length-1,1)
+  assert.match(markup,/aria-current="page"[^>]*href="\/dic\/operations\/gratitude"|href="\/dic\/operations\/gratitude"[^>]*aria-current="page"/)
+  assert.match(markup,/Night of Gratitude/)
+  for(const permissions of [{},{competitions:true},{scores:true,media:true}]){
+    const ordinary=render(Nav,{user:{can_access_campsite:true,permissions},onSelect:()=>{}},route)
+    assert.doesNotMatch(ordinary,/Night of Gratitude|href="\/dic\/operations\/gratitude"/)
+  }
+})
+
 test('overview shows only essential readiness cards with exact definitions and safe unavailable values', () => {
   const keys = ['awaiting_house_assignment','active_ids','additional_attendees','total_recorded_arrivals']
   const definitions = Object.fromEntries(keys.map(key => [key, `Exact definition for ${key}`]))
