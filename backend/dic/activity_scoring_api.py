@@ -1,18 +1,21 @@
 """Existing Operations/session and booking authentication, with scoped projections."""
 from decimal import Decimal
+import hashlib
+from django.utils import timezone
+from .launch_models import AcademicAssignment
 
 from django.db import connection, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Max, Sum
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from dic_scoring.models import ActivityAward
-from .activity_scoring import activity_storage_ready, eligible_members, record_activity
-from .models import HouseAllocation, HouseScoreTransaction, RegistrationOrderItem, CampEdition
+from .activity_scoring import activity_storage_ready, eligible_members, record_activity, record_daily_batch
+from .models import HouseAllocation, HouseScoreTransaction, RegistrationOrderItem, CampEdition, LAGOS_TIME_ZONE
 from .operations_api import OperationsBaseView
 from .participant_api import PortalView, authorized_grant, scoped_orders
 from .scoring_api import write_edition
-from .scoring_catalogue import catalogue_options
+from .scoring_catalogue import daily_catalogue_options, daily_catalogue
 from .camper_catalogue import camper_catalogue
 from .scoring_services import require_scoring_staff, scoring_houses, combined_leaderboard
 
@@ -39,6 +42,7 @@ class ActivityInput(StrictInput):
     date = serializers.DateField()
     slot = serializers.RegexField(r'^[a-z0-9][a-z0-9_-]{0,79}$', required=False, allow_blank=True, default='')
     participant = serializers.UUIDField(required=False)
+    participants = serializers.ListField(child=serializers.UUIDField(), min_length=2, max_length=50, required=False)
     house = serializers.IntegerField(min_value=1, required=False)
     attendees = serializers.ListField(child=serializers.UUIDField(), max_length=500, default=list)
     exemptions = ExemptionInput(many=True, max_length=500, default=list)
@@ -49,17 +53,49 @@ class ActivityInput(StrictInput):
     request_id = serializers.UUIDField()
 
 
+def daily_summary(edition, day, known_version=None):
+    if edition.year != 2026 or not activity_storage_ready():
+        return dict(date=day, awards=[], version='')
+    claims = ActivityAward.objects.filter(edition=edition, activity_date=day,
+        activity_code__in=[rule.code for rule in daily_catalogue()])
+    # Immutable awards/reversals only grow. Fixed-size freshness token avoids
+    # downloading the private summary repeatedly when nobody has scored.
+    watermark = claims.aggregate(last=Max('pk'), reversal=Max('ledger_entry__reversal__pk'))
+    version = hashlib.sha256(f"{edition.pk}:{day}:{watermark['last']}:{watermark['reversal']}".encode()).hexdigest()
+    if known_version == version:
+        return dict(date=day, version=version, unchanged=True)
+    rows = claims.filter(ledger_entry__reversal__isnull=True).select_related(
+        'participant', 'house', 'ledger_entry__created_by').order_by('verified_at', 'pk')
+    return dict(date=day, version=version, awards=[dict(id=row.pk, activity=row.activity_code, kind=row.kind,
+        participant=str(row.participant_id) if row.participant_id else None,
+        name=row.participant.full_name if row.participant_id else row.house.name,
+        house=row.house.name, points=row.ledger_entry.points,
+        staff=row.ledger_entry.created_by.get_full_name() or row.ledger_entry.created_by.get_username(),
+        time=row.verified_at.isoformat()) for row in rows])
+
+
 class ActivityScoringView(OperationsBaseView):
     def get(self, request):
         require_scoring_staff(request.user, 'can_record_dic_scores')
         edition = write_edition(request)
-        options = catalogue_options()
+        today = timezone.localdate(timezone=LAGOS_TIME_ZONE)
+        if request.query_params.get('summary') == '1':
+            day = serializers.DateField().run_validation(request.query_params.get('date', str(today)))
+            if not edition.camp_start_date <= day <= min(edition.camp_end_date, today):
+                return Response(dict(date=day, awards=[]))
+            return Response(daily_summary(edition, day, request.query_params.get('version')))
+        options = daily_catalogue_options()
+        members = eligible_members(edition)
+        classes = dict(AcademicAssignment.objects.filter(edition=edition,
+            participant_id__in=[row.participant_id for row in members],
+            academic_class__edition=edition).values_list('participant_id', 'academic_class__name'))
         if edition.year != 2026:
-            options.update(ready=False, message='The fixed activity catalogue is approved for DIC 2026 only. Direct house scoring remains available.')
+            options.update(ready=False, individual=[], collective=[], competition_awards=[], message='The fixed activity catalogue is approved for DIC 2026 only. Direct house scoring remains available.')
         options.update(storage_ready=activity_storage_ready(), edition=edition.pk,
             start_date=edition.camp_start_date, end_date=edition.camp_end_date,
+            year=edition.year, today=today, daily=daily_summary(edition, today),
             members=[dict(id=str(row.participant_id), name=row.participant.full_name,
-                house=row.house_id, house_name=row.house.name) for row in eligible_members(edition)],
+                house=row.house_id, house_name=row.house.name, academic_class=classes.get(row.participant_id, '')) for row in members],
             houses=list(scoring_houses(edition).filter(status='active').values('id', 'name')))
         return Response(options)
 
@@ -68,6 +104,12 @@ class ActivityScoringView(OperationsBaseView):
         edition = write_edition(request)
         data = ActivityInput(data=request.data)
         data.is_valid(raise_exception=True)
+        if 'participants' in data.validated_data:
+            rows = record_daily_batch(edition, request.user, data.validated_data)
+            created = any(created for _, created in rows)
+            return Response(dict(ids=[row.pk for row, _ in rows], count=len(rows),
+                points=sum(row.ledger_entry.points for row, _ in rows), created=created),
+                status=201 if created else 200)
         award, created = record_activity(edition, request.user, data.validated_data)
         return Response(dict(id=award.pk, ledger_id=award.ledger_entry_id,
             points=award.ledger_entry.points, created=created), status=201 if created else 200)

@@ -178,7 +178,7 @@ test('new scoring workspaces retain permission gates and never create a separate
   assert.match(scoring, /mode === 'history' && <section className="ops-panel"/)
   assert.match(form, /Choose a checked-in camper/)
   assert.match(form, /options\.members\.filter\(/)
-  assert.match(form, /disabled=\{beforeCamp \|\| !options\.ready \|\| !options\.storage_ready\}/)
+  assert.match(form, /disabled=\{beforeCamp \|\| !options\.ready \|\| !options\.storage_ready \|\| !awards/)
   assert.match(form, /activityScoringPath\(edition\)/)
   assert.match(scoring, /activityScoringPath\(data\.edition\.id\)/)
   assert.doesNotMatch(source, /import MediaManagement from/)

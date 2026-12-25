@@ -1,14 +1,16 @@
 """Compact, name-only printable daily checklists; scoring authority stays server-side."""
 import io
 import unicodedata
-from .scoring_catalogue import INDIVIDUAL_ACTIVITIES, COLLECTIVE_ACTIVITIES, PRAYERS, RAWATIB
+from .scoring_catalogue import INDIVIDUAL_ACTIVITIES, COLLECTIVE_ACTIVITIES, PRAYERS, RAWATIB, DAILY_INDIVIDUAL, DAILY_COLLECTIVE
 
 
 def printable(value):
     return ''.join(c for c in unicodedata.normalize('NFKD',str(value)) if not unicodedata.combining(c)).replace('ʿ', "'").replace('ʾ', "'")
 
 
-def worksheet_groups():
+def worksheet_groups(year=2026):
+    if year == 2026:
+        return [('Individual activities', [(printable(a.name), a.points) for a in DAILY_INDIVIDUAL])]
     prayers = [(f'{prayer.title()} {label}', points) for prayer in PRAYERS
         for label, points in [('before Adhan',3),('before Iqamah',2),('congregation',2),('Adhkar',2)]]
     rawatib = [(f'Rawatib {period.replace("_"," ")}',2) for period in RAWATIB]
@@ -35,6 +37,7 @@ def render_daily_worksheet(edition, house, rows, day):
     header_height=70
     row_height=12
     page=0
+    simplified = getattr(edition, 'year', day.year) == 2026
     ink=HexColor('#172420')
     green=HexColor('#103E30')
     line=HexColor('#a6b6ab')
@@ -50,14 +53,14 @@ def render_daily_worksheet(edition, house, rows, day):
         pdf.drawString(margin,height-59,f'{edition.name} | {house.name} | {day}')
         pdf.setFont('PremiumSans',8)
         pdf.drawRightString(width-margin,height-24,f'{len(rows)} assigned members')
-        pdf.drawString(margin,height-72,'Tick verified activities only. One punctuality box per prayer. Blank = not verified. Secretariat applies scoring rules.')
+        pdf.drawString(margin,height-72, 'Tick observed achievements only. One award per camper/activity/day; no extra monitoring is required.' if simplified else 'Tick verified activities only. One punctuality box per prayer. Blank = not verified. Secretariat applies scoring rules.')
     def footer():
         pdf.setFillColor(ink)
         pdf.setFont('PremiumSans',8)
         pdf.drawString(margin,21,'House leader: ____________________   Signature: ______________')
         pdf.drawRightString(width-margin,21,f'Confidential | {page}')
         pdf.showPage()
-    for title,columns in worksheet_groups():
+    for title,columns in worksheet_groups(getattr(edition, 'year', day.year)):
         for start in range(0,max(1,len(rows)),30):
             heading(title)
             top=height-82
@@ -102,8 +105,9 @@ def render_daily_worksheet(edition, house, rows, day):
     # Render these with the same roster grid through worksheet_groups below.
     heading('Collective house activities')
     pdf.setFont('PremiumSans',9)
-    pdf.drawString(margin,height-88,'Tick completed activities; official points, thresholds and exemptions are verified by the secretariat.')
-    for i,a in enumerate(a for a in COLLECTIVE_ACTIVITIES if not a.threshold):
+    pdf.drawString(margin,height-88,'One winning house per activity per day across camp. Officials may leave awards unassigned.' if simplified else 'Tick completed activities; official points, thresholds and exemptions are verified by the secretariat.')
+    collective = DAILY_COLLECTIVE if simplified else COLLECTIVE_ACTIVITIES
+    for i,a in enumerate(a for a in collective if not a.threshold):
         y=height-110-i*24
         pdf.setStrokeColor(ink)
         pdf.rect(margin,y-2,11,11,stroke=1,fill=0)

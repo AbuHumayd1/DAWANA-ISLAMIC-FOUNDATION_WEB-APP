@@ -179,11 +179,12 @@ class CampOfficialAccessTests(TestCase):
         self.assertEqual(client.get(f'{BASE}check-in/', {'edition': self.edition.pk, 'view': 'history'}).status_code, 403)
         self.assertEqual(self.post(self.client_for('DIC Scoring Officials'), 'scan/', {'token': token}).status_code, 403)
 
-    def test_scoring_official_records_idempotent_awards_without_reversal(self):
+    def test_scoring_official_records_idempotent_deductions_without_reversal(self):
         client = self.client_for('DIC Scoring Officials')
         house = House.objects.create(edition=self.edition, name='Synthetic scoring house', gender=House.Gender.MALE)
-        payload = dict(house=house.pk, entry_type='award', points=12, activity='Synthetic agreed adjustment',
+        payload = dict(house=house.pk, entry_type='deduction', points=12, activity='Synthetic disciplinary deduction',
             request_id=str(uuid4()), note='Test only')
+        self.assertEqual(self.post(client, 'scoring/', {**payload, 'entry_type': 'award'}).status_code, 403)
         response = self.post(client, 'scoring/', payload)
         self.assertEqual(response.status_code, 201, response.data)
         replay = self.post(client, 'scoring/', payload)
