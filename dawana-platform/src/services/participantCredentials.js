@@ -36,3 +36,19 @@ export function registrationFieldErrors(error) {
   }
   return result
 }
+
+
+// Keep field-specific guidance beside Save as well as beneath the input.
+// Do not echo submitted account identifiers or secrets in a summary.
+const registrationErrorLabels = { username: 'Username', password: 'Password', password_confirmation: 'Confirm password' }
+
+export function registrationCredentialErrorSummary(fields) {
+  return Object.entries(registrationErrorLabels).flatMap(([field, label]) =>
+    fields?.[field] ? [`${label}: ${fields[field]}`] : [],
+  )
+}
+
+export function registrationSaveError(error, fallback) {
+  if (error?.statusCode === 429) return 'Too many attempts. Wait before trying again or ask a camp official to help. Your registration details are still here.'
+  return error?.message || fallback
+}
