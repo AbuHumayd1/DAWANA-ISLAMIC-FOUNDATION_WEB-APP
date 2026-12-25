@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { checkInPath, checkInTime } from './checkIn.js'
+import { applyConfirmedCheckIn, checkInPath, checkInTime } from './checkIn.js'
 import { visibleOperationsGroups } from './operationsNavigation.js'
 
 let server, Results
@@ -65,4 +65,30 @@ test('existing arrival shows original time and staff without another check-in bu
   assert.doesNotMatch(markup, /House One/)
   assert.doesNotMatch(markup, /<button/)
   assert.match(checkInTime('2026-12-20T08:30:00Z'), /09:30|9:30/)
+})
+
+test('only a confirmed arrival patches the named row and edition totals exactly once', () => {
+  const checkIn = { time: '2026-12-25T15:02:00Z', staff: 'Arrival official' }
+  const pending = person(), already = person({ participant_id: 'synthetic-2', check_in: checkIn })
+  const snapshot = { page: 3, count: 75, totals: { registered: 110, checked_in: 70, not_yet_arrived: 40, needs_attention: 2 }, results: [pending, already] }
+  const confirmed = applyConfirmedCheckIn(snapshot, pending.participant_id, checkIn)
+  assert.deepEqual(confirmed.totals, { registered: 110, checked_in: 71, not_yet_arrived: 39, needs_attention: 2 })
+  assert.equal(confirmed.count, snapshot.count)
+  assert.equal(confirmed.page, snapshot.page)
+  assert.deepEqual(confirmed.results[0].check_in, checkIn)
+  assert.equal(confirmed.results[1], already)
+  assert.equal(snapshot.results[0].check_in, null)
+  assert.equal(applyConfirmedCheckIn(confirmed, pending.participant_id, { time: 'later', staff: 'Another official' }), confirmed)
+  assert.equal(applyConfirmedCheckIn(snapshot, 'not-on-this-page', checkIn), snapshot)
+})
+
+test('pending arrival has row-local busy announcement without claiming confirmation', () => {
+  const pending = render(person(), { busy: 'synthetic-1' })
+  assert.match(pending, /aria-busy="true"/)
+  assert.match(pending, /Recording arrival/)
+  assert.doesNotMatch(pending, /Checked in/)
+  const failed = render(person(), { actionError: { participantId: 'synthetic-1', message: 'Try again' } })
+  assert.match(failed, /role="alert"[^>]*>Try again/)
+  assert.match(failed, />Check In<\/button>/)
+  assert.doesNotMatch(render(person({ check_in: { time: '2026-12-25T15:02:00Z', staff: 'Official' } }), { actionError: { participantId: 'synthetic-1', message: 'Try again' } }), /Try again/)
 })
