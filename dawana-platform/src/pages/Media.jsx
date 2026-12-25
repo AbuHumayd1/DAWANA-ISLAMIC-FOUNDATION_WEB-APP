@@ -1,5 +1,6 @@
 import MediaGlide from '../components/media/MediaGlide'
 import PublishedCarousels from '../components/media/PublishedCarousels'
+import PresentationLibrary from '../components/dic/PresentationLibrary'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Container } from '../components/layout/SiteChrome'
@@ -18,7 +19,7 @@ const COLLECTIONS = [
   { id: 'other', name: 'Other Programmes', detail: 'Youth outreach and special programmes.' },
   { id: 'podcasts', name: 'Podcasts', detail: 'Shows and recorded episodes.' },
   { id: 'live', name: 'Live Broadcasts', detail: 'Upcoming and current live programmes.' },
-  { id: 'publications', name: 'Articles & PDFs', detail: 'Research, reflections and documents.' },
+  { id: 'publications', name: 'Articles & PDFs', detail: 'Research, articles, PDFs and camp presentations.' },
   { id: 'events', name: 'Events', detail: 'Programme schedules and announcements.' },
 ]
 const isVideo = item => ['hosted', 'videos', 'promotions'].includes(item.source_kind)
@@ -155,13 +156,15 @@ export default function Media() {
               onClick={() => setFormat(value)}>{value === 'all' ? 'All formats' : value === 'audio' ? 'Audio' : 'Videos'}</button>)}
           </div>}
         </div>
+        {selected === 'publications' && <PresentationLibrary scope="public" embedded />}
         {(collectionItems.length > 0 || newItems.length > 0) ? <div className="media-clean-grid">{collectionItems.map((item,i) => <MediaEntry key={item.url + i} item={item}/>)}{newItems.map(item => <EditorialMediaEntry key={'editorial-' + item.id} item={item}/>)}</div>
+          : selected === 'publications' ? (editorial.status === 'loading' ? <p className="media-clean-empty" role="status">Loading articles…</p> : editorial.status === 'error' ? <p className="media-clean-empty" role="alert">Articles unavailable. Please refresh to try again.</p> : null)
           : status === 'loading' ? <p className="media-clean-empty" role="status">Loading approved publications…</p>
           : status === 'error' ? <p className="media-clean-empty" role="alert">The media archive is temporarily unavailable. Please refresh to try again.</p>
           : <p className="media-clean-empty">No published {selectedCollection.name.toLowerCase()} yet. Approved recordings will appear here when available.</p>}
-        {status === 'error' && items.length > 0 && <p role="alert">Could not load more media. Please retry.</p>}
+        {selected !== 'publications' && status === 'error' && items.length > 0 && <p role="alert">Could not load more media. Please retry.</p>}
         {editorial.hasMore && <button className="media-clean-more" type="button" onClick={() => setEditorialPage(v => v + 1)}>Load more publications</button>}
-        {hasMore && <button className="media-clean-more" type="button" disabled={status === 'loading'} onClick={() => setPage(value => value + 1)}>{status === 'loading' ? 'Loading…' : 'Load more media'}</button>}
+        {selected !== 'publications' && hasMore && <button className="media-clean-more" type="button" disabled={status === 'loading'} onClick={() => setPage(value => value + 1)}>{status === 'loading' ? 'Loading…' : 'Load more media'}</button>}
       </div>
       {visualItems.length > 0 && <section className="media-clean-visuals" aria-label="Published photographs and visuals">
         <div className="media-clean-results-header"><div><span className="eyebrow">Photography</span><h2>Photo gallery</h2></div></div>
