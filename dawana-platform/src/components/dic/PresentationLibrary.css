@@ -5,6 +5,7 @@
   line-height:1.45; min-width:0;
 }
 [data-theme="dark"] .presentation-library {
+  color-scheme:dark;
   --pl-ink:#e8f2e9; --pl-muted:#b7cbbf; --pl-surface:#182b22; --pl-soft:#21372b;
   --pl-border:#48604f; --pl-accent:#236248; --pl-gold:#d6bd80;
 }
