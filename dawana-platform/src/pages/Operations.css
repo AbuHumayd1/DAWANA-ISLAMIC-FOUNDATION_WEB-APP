@@ -1059,3 +1059,7 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 .ops-app .daily-award-summary details { border-top: 1px solid var(--ops-border, #a6b6ab); padding: .45rem 0; }
 .ops-app .daily-award-summary summary { min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
 .ops-app .daily-award-summary summary strong { float: right; margin-left: .5rem; font-size: .83em; }
+
+/* Arrival acknowledgements replace the action in place, not the whole list. */
+.ops-app.ops-executive .compact-checkin-list .checkin-arrival { min-height: 44px; }
+.ops-app.ops-executive .compact-checkin-list .checkin-person .ops-form-error { margin: 4px 0 0; }
