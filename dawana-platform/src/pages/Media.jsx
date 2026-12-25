@@ -4,16 +4,15 @@ import PresentationLibrary from '../components/dic/PresentationLibrary'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Container } from '../components/layout/SiteChrome'
-import { PageHero } from '../components/pages/PublicPage'
 import MediaSubscribe from '../components/media/MediaSubscribe'
 import { backendUrl } from '../services/productionContract'
 import { hostedVideoThumbnail } from '../services/hostedVideoThumbnail'
 import './MediaCollections.css'
 
 const COLLECTIONS = [
+  { id: 'dic', name: 'Darul Islam Camp', detail: 'Camp presentations, recordings and photographs.' },
   { id: 'videos', name: 'All Videos', detail: 'Foundation lectures, reminders and programme recordings.' },
   { id: 'audio', name: 'All Audio', detail: 'Publicly released audio lectures and reminders.' },
-  { id: 'dic', name: 'Darul Islam Camp', detail: 'DIC videos and audio, organised by edition.' },
   { id: 'ramadan', name: 'Ramadan Tafseer', detail: 'Tafseer recordings by series and year.' },
   { id: 'shorts', name: 'Short Videos', detail: 'Short reminders, clips and excerpts.' },
   { id: 'other', name: 'Other Programmes', detail: 'Youth outreach and special programmes.' },
@@ -86,6 +85,11 @@ export default function Media() {
   const [editorialPage, setEditorialPage] = useState(1)
   const publicCollections = [...COLLECTIONS, ...editorial.collections.map(c => ({id: c.slug, name: c.title, detail: c.description || (c.kind === 'podcast' ? 'Podcast show' : 'Lecture collection')}))]
   const selected = publicCollections.some(row => row.id === params.get('collection')) ? params.get('collection') : 'videos'
+  const dicSelected = selected === 'dic'
+  const formats = dicSelected ? ['all','presentations','videos','audio'] : ['ramadan','other'].includes(selected) ? ['all','videos','audio'] : ['all']
+  const format = formats.includes(params.get('format')) ? params.get('format') : 'all'
+  const presentationOnly = dicSelected && format === 'presentations'
+  const showPresentations = selected === 'publications' || dicSelected && ['all','presentations'].includes(format)
   useEffect(() => {
     const controller = new AbortController()
     const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
@@ -99,7 +103,6 @@ export default function Media() {
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [status, setStatus] = useState('loading')
-  const [format, setFormat] = useState('all')
   useEffect(() => {
     const controller = new AbortController()
     setStatus('loading')
@@ -122,12 +125,18 @@ export default function Media() {
   function choose(id) {
     const next = new URLSearchParams(params)
     next.set('collection', id)
+    next.delete('format')
     setParams(next)
-    setFormat('all')
   }
-  const selectedCollection = publicCollections.find(row => row.id === selected) || COLLECTIONS[0]
+  function setFormat(value) {
+    const next = new URLSearchParams(params)
+    if (value === 'all') next.delete('format'); else next.set('format', value)
+    setParams(next)
+  }
+  const selectedCollection = publicCollections.find(row => row.id === selected) || COLLECTIONS.find(row => row.id === 'videos')
   const collectionById = new Map(editorial.collections.map(row => [row.id,row.slug]))
   const newItems = editorial.items.filter(item => {
+    if (presentationOnly) return false
     if (selected === 'videos') return ['video','podcast'].includes(item.kind)
     if (selected === 'podcasts') return item.kind === 'podcast'
     if (selected === 'live') return item.kind === 'live'
@@ -135,36 +144,35 @@ export default function Media() {
     if (selected === 'events') return item.kind === 'event'
     if (selected === 'other') return !item.collection_id
     return collectionById.get(item.collection_id) === selected
-  })
+  }).filter(item => format === 'all' || format === 'videos' && item.kind === 'video' || format === 'audio' && item.kind === 'podcast')
   const collectionItems = items.filter(row => matches(row, selected))
     .filter(row => format === 'all' || format === 'videos' && isVideo(row) || format === 'audio' && isAudio(row))
-  const visualItems = items.filter(row => ['photos', 'flyers', 'activities', 'appearances'].includes(row.source_kind))
+  const visualItems = items.filter(row => ['photos', 'flyers', 'activities', 'appearances'].includes(row.source_kind) && (!dicSelected || format === 'all' && row.programme === 'dic'))
   return <div className="public-page media-page media-clean-page">
-    <PageHero eyebrow="Foundation Media" title="Media Library" description="Lectures, reminders and programme recordings — organised in one simple archive."/>
-    <PublishedCarousels destination="foundation_archive" />
     <section className="media-clean-section"><Container>
-      <MediaSubscribe />
-      <div className="media-clean-intro"><h2>Explore the media library</h2></div>
+      <header className="media-library-heading"><span className="eyebrow">Foundation Media</span><h1>Media Library</h1></header>
       <nav className="media-clean-collections" aria-label="Media library collections">
         {publicCollections.map(row => <button type="button" key={row.id} aria-current={selected === row.id ? 'page' : undefined}
-          onClick={() => choose(row.id)}><strong>{row.name}</strong><small>{row.detail}</small></button>)}
+          className={row.id === 'dic' ? 'media-dic-tab' : undefined}
+          onClick={() => choose(row.id)}>{row.id === 'dic' && <span className="media-dic-badge" aria-hidden="true">DIC</span>}<strong>{row.name}</strong></button>)}
       </nav>
       <div className="media-clean-results" id="media-archive">
-        <div className="media-clean-results-header"><div><h2>{selectedCollection.name}</h2><p>{selectedCollection.detail}</p></div>
-          {['dic','ramadan','other'].includes(selected) && <div className="media-clean-format" role="group" aria-label="Filter collection format">
-            {['all','videos','audio'].map(value => <button key={value} type="button" aria-pressed={format === value}
-              onClick={() => setFormat(value)}>{value === 'all' ? 'All formats' : value === 'audio' ? 'Audio' : 'Videos'}</button>)}
+        <div className={dicSelected ? 'media-clean-results-header media-dic-heading' : 'media-clean-results-header'}><div>{dicSelected&&<span className="media-dic-label">DIC MEDIA</span>}<h2>{dicSelected ? 'Daarul Islam Camp' : selectedCollection.name}</h2></div>
+          {formats.length > 1 && <div className="media-clean-format" role="group" aria-label="Filter collection format">
+            {formats.map(value => <button key={value} type="button" aria-pressed={format === value}
+              onClick={() => setFormat(value)}>{{all:'All',presentations:'Presentations',audio:'Audio',videos:'Videos'}[value]}</button>)}
           </div>}
         </div>
-        {selected === 'publications' && <PresentationLibrary scope="public" embedded />}
+        {showPresentations && <PresentationLibrary scope="public" embedded />}
+        {!presentationOnly && <>{dicSelected && format === 'all' && <h3 className="media-recordings-heading">Camp recordings</h3>}
         {(collectionItems.length > 0 || newItems.length > 0) ? <div className="media-clean-grid">{collectionItems.map((item,i) => <MediaEntry key={item.url + i} item={item}/>)}{newItems.map(item => <EditorialMediaEntry key={'editorial-' + item.id} item={item}/>)}</div>
           : selected === 'publications' ? (editorial.status === 'loading' ? <p className="media-clean-empty" role="status">Loading articles…</p> : editorial.status === 'error' ? <p className="media-clean-empty" role="alert">Articles unavailable. Please refresh to try again.</p> : null)
           : status === 'loading' ? <p className="media-clean-empty" role="status">Loading approved publications…</p>
           : status === 'error' ? <p className="media-clean-empty" role="alert">The media archive is temporarily unavailable. Please refresh to try again.</p>
-          : <p className="media-clean-empty">No published {selectedCollection.name.toLowerCase()} yet. Approved recordings will appear here when available.</p>}
+          : <p className="media-clean-empty">{dicSelected ? 'No camp recordings yet.' : 'No published '+selectedCollection.name.toLowerCase()+' yet.'}</p>}
         {selected !== 'publications' && status === 'error' && items.length > 0 && <p role="alert">Could not load more media. Please retry.</p>}
         {editorial.hasMore && <button className="media-clean-more" type="button" onClick={() => setEditorialPage(v => v + 1)}>Load more publications</button>}
-        {selected !== 'publications' && hasMore && <button className="media-clean-more" type="button" disabled={status === 'loading'} onClick={() => setPage(value => value + 1)}>{status === 'loading' ? 'Loading…' : 'Load more media'}</button>}
+        {selected !== 'publications' && hasMore && <button className="media-clean-more" type="button" disabled={status === 'loading'} onClick={() => setPage(value => value + 1)}>{status === 'loading' ? 'Loading…' : 'Load more media'}</button>}</>}
       </div>
       {visualItems.length > 0 && <section className="media-clean-visuals" aria-label="Published photographs and visuals">
         <div className="media-clean-results-header"><div><span className="eyebrow">Photography</span><h2>Photo gallery</h2></div></div>
@@ -172,6 +180,8 @@ export default function Media() {
           <img src={backendUrl(item.url)} loading="lazy" alt={item.title}/><span>{item.title}</span>
         </a>)}</MediaGlide>
       </section>}
+      <MediaSubscribe />
     </Container></section>
+    {(!dicSelected || format === 'all') && <PublishedCarousels destination={dicSelected ? 'dic_memories' : 'foundation_archive'} />}
   </div>
 }
