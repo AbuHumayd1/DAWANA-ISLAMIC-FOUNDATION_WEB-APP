@@ -37,3 +37,34 @@
 .cm-record-list > li > div { overflow-wrap:anywhere; }
 
 .cm-class-directory td:last-child .cm-actions{justify-content:flex-end;gap:8px;flex-wrap:nowrap}.cm-class-directory th:last-child{text-align:right}.cm-class-directory .cm-actions button{min-height:38px;white-space:nowrap;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--heading)}.cm-class-directory td{vertical-align:middle}
+
+/* Announcement workspace: one action surface, compact list and optional details. */
+.cm-announcements { display:grid; gap:14px; min-width:0; }
+.cm-announcements .cm-heading h2 { margin:0; }
+.cm-announcements .cm-announcement-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-block:16px 6px; }
+.cm-announcements .cm-status-tabs { display:flex; gap:6px; flex-wrap:wrap; }
+.cm-announcements .cm-status-tabs button[aria-pressed="true"] { background:var(--ops-ex-accent,#103e30); color:var(--ops-ex-on-accent,#fff); outline:none; }
+.cm-announcements .cm-announcement-search { display:flex; gap:6px; flex:1 1 240px; max-width:440px; min-width:0; }
+.cm-announcements .cm-announcement-search input { flex:1; min-width:0; }
+.cm-announcements .cm-announcement-records { margin:0; }
+.cm-announcements .cm-announcement-records > li { padding:.85rem 0; gap:12px; }
+.cm-announcements .cm-announcement-record-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.cm-announcements .cm-announcement-record-title h3 { margin:0; overflow-wrap:anywhere; font-size:1rem; }
+.cm-announcements .cm-announcement-state { text-transform:capitalize; font-size:.75rem; border:1px solid var(--line); border-radius:99px; padding:.25rem .55rem; color:var(--heading); }
+.cm-announcements .cm-announcement-state[data-state="visible"] { background:var(--ops-ex-accent,#103e30); color:var(--ops-ex-on-accent,#fff); border-color:transparent; }
+.cm-announcements .cm-announcement-options { margin-block:.25rem; }
+.cm-announcements .cm-announcement-options summary { cursor:pointer; min-height:44px; padding-block:10px; font-weight:600; font-size:.85rem; }
+.cm-announcements .cm-announcement-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .5rem; }
+.cm-announcements .cm-announcement-modal .cm-form { border:0; padding:0; margin:0; background:transparent; box-shadow:none; }
+.cm-announcements .cm-announcement-modal .cm-form h2 { margin:0; }
+.cm-page .cm-announcements .cm-announcement-modal button.cm-announcement-secondary { background:var(--ops-ex-surface,var(--panel)); color:var(--ops-ex-text,var(--heading)); }
+.cm-page .cm-announcements .cm-actions button,.cm-page .cm-announcements .cm-announcement-search button,.cm-page .cm-announcements .cm-status-tabs button { min-height:44px; }
+.cm-page .cm-announcements .cm-announcement-modal :is(input:not([type=checkbox]), textarea) { font-size:16px; }
+@media (max-width:640px) {
+  .cm-announcements .cm-heading { align-items:flex-start; }
+  .cm-announcements .cm-heading > .cm-actions,.cm-announcements .cm-announcement-search { width:100%; max-width:none; }
+  .cm-announcements .cm-announcement-toolbar { display:grid; grid-template-columns:minmax(0,1fr); }
+  .cm-announcements .cm-status-tabs button { flex:1; }
+  .cm-announcements .cm-record-list > li > div { flex-basis:100%; }
+  .cm-announcements .cm-announcement-modal .cm-actions { display:grid; grid-template-columns:1fr; }
+}

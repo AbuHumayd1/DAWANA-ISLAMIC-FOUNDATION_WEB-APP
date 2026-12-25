@@ -27,14 +27,14 @@ function useMutation(onSaved) {
     const controller = new AbortController(); transport.current = controller
     return () => controller.abort()
   }, [])
-  async function save(path, payload) {
+  async function save(path, payload, afterSaved) {
     if (pending.current) return false
     pending.current = true; setBusy(true); setMessage(''); setError('')
     try {
       const result = await postOperationsData(path, payload, { signal: transport.current?.signal })
       if (transport.current?.signal.aborted) return false
       const count = result?.assigned_count
-      setMessage(Number.isInteger(count) ? `${count} camper${count === 1 ? '' : 's'} allocated.` : 'Change saved successfully.'); onSaved(); return true
+      setMessage(Number.isInteger(count) ? `${count} camper${count === 1 ? '' : 's'} allocated.` : 'Change saved successfully.'); onSaved(); afterSaved?.(result); return true
     } catch (failure) {
       if (!transport.current?.signal.aborted) setError(failure.message || 'The change could not be saved.')
       return false
@@ -203,22 +203,24 @@ export function ReconciliationDialog({ edition, onClose, onSaved }) {
   </OperationsDialog>
 }
 
-export function AnnouncementPreview({ title, body }) {
-  return <section className="cm-preview" aria-label="Announcement content preview"><h3>{title || 'Untitled announcement'}</h3><p>{body || 'No content yet.'}</p><small>Preview only. Saving a draft does not publish it.</small></section>
+export function AnnouncementPreview({ title, body, draftOnly = true }) {
+  return <section className="cm-preview" aria-label="Announcement content preview"><h3>{title || 'Untitled announcement'}</h3><p>{body || 'No content yet.'}</p>{draftOnly && <small>Preview only. Saving a draft does not publish it.</small>}</section>
 }
 
-export function AnnouncementEditor({ row, busy, onSave, onCancel }) {
+export function AnnouncementEditor({ row, busy, onSave, onCancel, canPublish = false }) {
   const [values, setValues] = useState({ title: row?.title || '', body: row?.body || '', starts_at: localDateTime(row?.starts_at), ends_at: localDateTime(row?.ends_at) }), [error, setError] = useState('')
   const update = key => event => setValues(current => ({ ...current, [key]: event.target.value }))
   return <form className="ops-panel cm-form" onSubmit={event => {
     event.preventDefault(); setError('')
-    try { onSave(draftPayload(values, row)) } catch (failure) { setError(failure.message) }
-  }}><h2>{row ? 'Edit announcement draft' : 'Create announcement draft'}</h2><fieldset disabled={busy}>
+    try { onSave(draftPayload(values, row), canPublish && event.nativeEvent.submitter?.value === 'review') } catch (failure) { setError(failure.message) }
+  }}><h2>{row ? 'Edit announcement draft' : 'New announcement'}</h2><fieldset disabled={busy}>
     <label className="cm-field">Title<input required maxLength={160} value={values.title} onChange={update('title')} /></label>
     <label className="cm-field">Content<textarea required rows={6} maxLength={5000} value={values.body} onChange={update('body')} /></label>
-    <p>Visibility times use your device’s local timezone and are sent with an explicit UTC offset. Leave blank for no time limit. Publication permission is still required.</p>
-    <div className="cm-filters"><label>Visible from<input type="datetime-local" step="1" value={values.starts_at} onChange={update('starts_at')} /></label><label>Visible until<input type="datetime-local" step="1" value={values.ends_at} onChange={update('ends_at')} /></label></div>
-    <AnnouncementPreview title={values.title} body={values.body} /><div className="cm-actions"><button type="submit">{busy ? 'Saving…' : 'Save draft'}</button><button type="button" onClick={onCancel}>Cancel</button></div></fieldset>{error && <p role="alert">{error}</p>}
+    <details className="cm-announcement-options" ><summary>{values.starts_at || values.ends_at ? 'Scheduled visibility' : 'Schedule (optional)'}</summary>
+      <div className="cm-filters"><label>Visible from<input type="datetime-local" step="1" value={values.starts_at} onChange={update('starts_at')} /></label><label>Visible until<input type="datetime-local" step="1" value={values.ends_at} onChange={update('ends_at')} /></label></div>
+      <small>Device local time. Blank means no limit.</small></details>
+    <details className="cm-announcement-options"><summary>Preview</summary><AnnouncementPreview title={values.title} body={values.body} /></details>
+    <div className="cm-actions"><button type="submit" value="draft" className={canPublish ? 'cm-announcement-secondary' : 'ops-button ops-button-primary'}>{busy ? 'Saving…' : 'Save draft'}</button>{canPublish && <button className="ops-button ops-button-primary" type="submit" value="review">Review &amp; publish</button>}<button type="button" onClick={onCancel}>Cancel</button></div></fieldset>{error && <p role="alert">{error}</p>}
   </form>
 }
 
@@ -226,10 +228,10 @@ export function PublicationEditor({ row, busy, onSave, onCancel }) {
   const [reason, setReason] = useState('')
   const action = row.status === 'draft' ? 'publish' : 'withdraw'
   return <form className="ops-panel cm-form" onSubmit={event => { event.preventDefault(); onSave({ action, version: row.version, reason: reason.trim() }) }}>
-    <h2>{action === 'publish' ? 'Review publication' : 'Review withdrawal'}</h2><AnnouncementPreview title={row.title} body={row.body} />
-    <p>Visible from: {row.starts_at ? new Date(row.starts_at).toLocaleString() : 'No start limit'} · Visible until: {row.ends_at ? new Date(row.ends_at).toLocaleString() : 'No end limit'}</p>
-    <p>{action === 'publish' ? 'Publishing exposes this announcement to authorized campers and guardians in this edition during its visibility window.' : 'Withdrawal returns this announcement to draft and removes it from camper updates. It does not delete the content or audit history.'}</p>
-    <fieldset disabled={busy}><label className="cm-field">Reason<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label><label className="cm-check"><input type="checkbox" required />I confirm this {action === 'publish' ? 'publication' : 'withdrawal'} and the selected edition.</label><div className="cm-actions"><button type="submit">{busy ? 'Saving…' : action === 'publish' ? 'Confirm publication' : 'Confirm withdrawal'}</button><button type="button" onClick={onCancel}>Cancel</button></div></fieldset>
+    <h2>{action === 'publish' ? 'Review publication' : 'Review withdrawal'}</h2><AnnouncementPreview title={row.title} body={row.body} draftOnly={false} />
+    {(row.starts_at || row.ends_at) && <small>From {row.starts_at ? new Date(row.starts_at).toLocaleString() : 'now'} · Until {row.ends_at ? new Date(row.ends_at).toLocaleString() : 'withdrawn'}</small>}
+    <p>{action === 'publish' ? 'Audience: this camp’s campers and guardians.' : 'Return to draft; keep history.'}</p>
+    <fieldset disabled={busy}><label className="cm-field">Reason<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label><label className="cm-check"><input type="checkbox" required />I confirm this {action === 'publish' ? 'publication' : 'withdrawal'} and the selected edition.</label><div className="cm-actions"><button className="ops-button ops-button-primary" type="submit">{busy ? 'Saving…' : action === 'publish' ? 'Confirm publication' : 'Confirm withdrawal'}</button><button type="button" onClick={onCancel}>Cancel</button></div></fieldset>
   </form>
 }
 
@@ -238,24 +240,38 @@ export function AnnouncementsOperations({ user }) {
 }
 
 function AnnouncementWorkspace({ edition, user }) {
-  const [filters, setFilters] = useState({ q: '', status: '', audience: '', page: 1 }), [editor, setEditor] = useState(null), [publication, setPublication] = useState(null), [preview, setPreview] = useState(null)
+  const [filters, setFilters] = useState({ q: '', status: '', page: 1 }), [editor, setEditor] = useState(null), [publication, setPublication] = useState(null)
   const resource = useResource(managementPath('/announcements/', edition, filters))
-  const mutation = useMutation(() => { resource.reload(); setEditor(null); setPublication(null); setPreview(null) })
-  function reload() { setEditor(null); setPublication(null); setPreview(null); resource.reload() }
-  return <>
-    <section className="ops-panel"><p>Audience: authorized campers and guardians in the selected edition. Custom audiences, approval-submission stages and content-version restoration are not modeled. Drafts remain private to authorized announcement staff.</p><button type="button" onClick={reload} disabled={mutation.busy}>Reload records / close editors</button></section>
-    <div aria-live="polite">{mutation.message && <p role="status">{mutation.message}</p>}{mutation.error && <p role="alert">{mutation.error} Close the editor and reload if the record changed.</p>}</div>
-    <section className="ops-panel"><div className="cm-heading"><h2>Edition announcements</h2>{user.permissions.edit_announcements && <button type="button" disabled={mutation.busy} onClick={() => setEditor({ create: true })}>Create draft</button>}</div>
-      <form className="cm-filters" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setFilters({ q: values.get('q'), status: values.get('status'), audience: values.get('audience'), page: 1 }) }}>
-        <label>Search announcements<input name="q" type="search" maxLength={160} /></label><label>Publication status<select name="status"><option value="">All states</option><option value="draft">Draft</option><option value="published">Published</option></select></label><label>Audience<select name="audience"><option value="">All supported audiences</option><option value="edition">Selected edition campers and guardians</option></select></label><button type="submit">Apply filters</button>
-      </form><Status resource={resource} />
-      {resource.data && <><ul className="cm-record-list">{resource.data.results.map(row => <li key={row.id}><div><h3>{row.title}</h3><p>{row.status} · {row.visibility} · edition audience</p><p>From: {row.starts_at ? new Date(row.starts_at).toLocaleString() : 'No start limit'} · Until: {row.ends_at ? new Date(row.ends_at).toLocaleString() : 'No end limit'}</p></div><div className="cm-actions"><button type="button" onClick={() => setPreview(row)}>Preview</button>{row.status === 'draft' && user.permissions.edit_announcements && <button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit draft</button>}{user.permissions.publish_announcements && <button type="button" disabled={mutation.busy} onClick={() => setPublication(row)}>{row.status === 'draft' ? 'Review publication' : 'Review withdrawal'}</button>}</div></li>)}</ul>{!resource.data.results.length && <p>No announcements match this edition and these filters.</p>}<ManagementPager data={resource.data} onPage={page => setFilters(value => ({ ...value, page }))} /></>}
+  const mutation = useMutation(() => { resource.reload(); setEditor(null); setPublication(null) })
+  const canEdit = user.permissions.edit_announcements, canPublish = user.permissions.publish_announcements
+  const dismiss = () => { setEditor(null); setPublication(null) }
+  const saveDraft = (data, review) => mutation.save(managementPath(editor.id ? `/announcements/${editor.id}/` : '/announcements/', edition), data, saved => {
+    // Use the newly persisted version returned by the existing draft endpoint.
+    // Never publish automatically; the next modal requires explicit confirmation.
+    if (review && canPublish && saved?.id && saved?.version && saved.status === 'draft') setPublication(saved)
+  })
+  const feedback = <div aria-live="polite">{mutation.message && <p role="status">{mutation.message}</p>}{mutation.error && <p role="alert">{mutation.error} Close and refresh if the record has changed.</p>}</div>
+  return <div className="cm-announcements">
+    <section className="ops-panel cm-announcement-list">
+      <div className="cm-heading"><div><h2>Camp announcements</h2><small>Campers &amp; guardians</small></div><div className="cm-actions">{canEdit && <button className="ops-button ops-button-primary" type="button" disabled={mutation.busy} onClick={() => setEditor({ create: true })}>＋ New announcement</button>}<button type="button" disabled={mutation.busy} onClick={resource.reload}>Refresh</button></div></div>
+      {!editor && !publication && feedback}
+      <div className="cm-announcement-toolbar">
+        <div className="cm-status-tabs" aria-label="Publication status">{[['', 'All'], ['draft','Drafts'], ['published','Published']].map(([status,label]) => <button key={label} type="button" aria-pressed={filters.status === status} onClick={() => setFilters(value => ({ ...value, status, page: 1 }))}>{label}</button>)}</div>
+        <form className="cm-announcement-search" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); setFilters(value => ({ ...value, q: values.get('q'), page: 1 })) }}><input aria-label="Search announcements" placeholder="Search announcements" name="q" type="search" maxLength={160} defaultValue={filters.q}/><button type="submit">Search</button></form>
+      </div>
+      <Status resource={resource} />
+      {resource.data && <><ul className="cm-record-list cm-announcement-records">{resource.data.results.map(row => <li key={row.id}>
+        <div><div className="cm-announcement-record-title"><h3>{row.title}</h3><span className="cm-announcement-state" data-state={row.visibility}>{row.visibility === 'visible' ? 'Published' : row.visibility}</span></div>
+        <details className="cm-announcement-options"><summary>Read announcement</summary><p className="cm-announcement-body">{row.body}</p>{(row.starts_at || row.ends_at) && <small>{row.starts_at ? new Date(row.starts_at).toLocaleString() : 'No start limit'} · {row.ends_at ? new Date(row.ends_at).toLocaleString() : 'No end limit'}</small>}</details></div>
+        <div className="cm-actions">{row.status === 'draft' && canEdit && <button type="button" disabled={mutation.busy} onClick={() => setEditor(row)}>Edit</button>}{canPublish && <button className={row.status === 'draft' ? 'ops-button ops-button-primary' : undefined} type="button" disabled={mutation.busy} onClick={() => setPublication(row)}>{row.status === 'draft' ? 'Publish' : 'Withdraw'}</button>}</div></li>)}</ul>{!resource.data.results.length && <p>No announcements yet.</p>}<ManagementPager data={resource.data} onPage={page => setFilters(value => ({ ...value, page }))} /></>}
     </section>
-    {preview && <section className="ops-panel"><AnnouncementPreview title={preview.title} body={preview.body} /><button type="button" onClick={() => setPreview(null)}>Close preview</button></section>}
-    {editor && <AnnouncementEditor key={editor.id ? `${editor.id}:${editor.version}` : 'create'} row={editor.create ? null : editor} busy={mutation.busy} onCancel={() => setEditor(null)} onSave={data => mutation.save(managementPath(editor.id ? `/announcements/${editor.id}/` : '/announcements/', edition), data)} />}
-    {publication && <PublicationEditor key={`${publication.id}:${publication.version}`} row={publication} busy={mutation.busy} onCancel={() => setPublication(null)} onSave={data => mutation.save(managementPath(`/announcements/${publication.id}/publication/`, edition), data)} />}
+    {(editor || publication) && <OperationsDialog key={publication ? 'review' : 'write'} label={publication ? 'Review announcement' : 'Write announcement'} busy={mutation.busy} onDismiss={dismiss}><div className="cm-announcement-modal">
+      {feedback}
+      {editor && <AnnouncementEditor key={editor.id ? `${editor.id}:${editor.version}` : 'create'} row={editor.create ? null : editor} busy={mutation.busy} canPublish={canPublish} onCancel={dismiss} onSave={saveDraft} />}
+      {publication && <PublicationEditor key={`${publication.id}:${publication.version}`} row={publication} busy={mutation.busy} onCancel={dismiss} onSave={data => mutation.save(managementPath(`/announcements/${publication.id}/publication/`, edition), data)} />}
+    </div></OperationsDialog>}
     <ManagementHistory key={`announcements:${edition}`} domain="announcements" edition={edition} />
-  </>
+  </div>
 }
 
 function ManagementHistory({ domain, edition }) {
