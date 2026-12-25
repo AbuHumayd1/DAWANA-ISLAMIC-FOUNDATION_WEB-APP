@@ -13,6 +13,7 @@ async function run() {
       await context.addInitScript(theme => localStorage.setItem('dic-camper-appearance', theme), theme)
       const page = await context.newPage(), errors = []
       page.on('pageerror', e => errors.push(e.message))
+      page.on('console', message => { if (message.type() === 'error' && message.text().includes('Encountered two children with the same key')) errors.push(message.text()) })
       await page.route('**/*', route => {
         const url = new URL(route.request().url())
         if (url.origin !== base) return route.abort()
