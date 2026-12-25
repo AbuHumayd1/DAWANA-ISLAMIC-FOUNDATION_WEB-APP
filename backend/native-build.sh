@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 cd backend
 # Deliberately failed, owner-gated one-time schema application. This NEVER
 # promotes the candidate; it preserves the currently live web service.
+if [[ "${DAWANA_CAMP_LIBRARIES_APPROVAL:-}" == 'APPROVE-DAWANA-DIC-CAMP-LIBRARIES' ]]; then
+  if ! python -B -m config.dic_camp_libraries_migrations; then
+    echo '[dic-camp-libraries] STOP: migrations unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[dic-camp-libraries] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
 if [[ "${DAWANA_CAMPER_RECOVERY_APPROVAL:-}" == 'APPROVE-DAWANA-DIC2026-CAMPER-RECOVERY-PERMISSION' ]]; then
   if ! python -B -m config.dic2026_camper_recovery_permission; then
     echo '[camper-recovery-permission] STOP: permission unverified; old runtime retained.' >&2

@@ -166,7 +166,10 @@ class PopulatedRecovery(TransactionTestCase):
         previous = {'dic': ('dic', '0051_additionalcampattendee'),
                     'dic_competitions': ('dic_competitions', '0001_initial')}
         def historical_leaves(app=None):
-            return sorted({previous.get(node[0], node) for node in leaf_nodes(app)})
+            # These apps did not exist in the historical approved graph.
+            # Keep the current unmodified executor for explicit rejection tests below.
+            return sorted({previous.get(node[0], node) for node in leaf_nodes(app)
+                           if node[0] not in ('dic_gratitude','dic_presentations')})
         executor.loader.graph.leaf_nodes = historical_leaves
         return executor
 
@@ -299,7 +302,9 @@ class PopulatedRecovery(TransactionTestCase):
         executor = self.factory(self.connection)
         pending = [((m.app_label,m.name),reverse) for m,reverse in
                    executor.migration_plan(executor.loader.graph.leaf_nodes())]
-        self.assertEqual(pending,[(('dic','0052_camper_recovery_permission'),False)])
+        from config.dic_camp_libraries_migrations import BLOBS
+        expected = [(('dic','0052_camper_recovery_permission'),False)] + [(key,False) for key in BLOBS]
+        self.assertEqual(pending,expected)
         before = set(executor.loader.applied_migrations)
         for mode in ('inspect','apply','verify'):
             with self.subTest(mode=mode),self.assertRaisesRegex(recovery.Stop,'UNRELATED_OR_MISSING_PENDING_PLAN'):
@@ -313,6 +318,25 @@ class PopulatedRecovery(TransactionTestCase):
         self.restore_current()
         self.assertEqual(readiness(self.connection,transaction,self.factory,self.expected,self.commit)['status'],
                          'DEPLOYMENT_SCHEMA_READY_READ_ONLY')
+
+    def test_current_camp_library_migrations_are_rejected_by_historical_recovery_and_readiness(self):
+        from django.db import transaction
+        from config.dic_camp_libraries_migrations import BLOBS
+        executor=self.factory(self.connection)
+        executor.migrate([('dic','0052_camper_recovery_permission'),('dic_competitions','0001_initial')])
+        executor=self.factory(self.connection)
+        plan=[((m.app_label,m.name),reverse) for m,reverse in executor.migration_plan(executor.loader.graph.leaf_nodes())]
+        self.assertEqual(plan,[(key,False) for key in BLOBS])
+        before=set(executor.loader.applied_migrations)
+        for mode in ('inspect','apply','verify'):
+            with self.subTest(mode=mode),self.assertRaisesRegex(recovery.Stop,'UNRELATED_OR_MISSING_PENDING_PLAN'):
+                recovery.execute(self.connection,transaction,self.factory,mode,self.expected,self.commit)
+        with self.assertRaises(recovery.Stop):
+            readiness(self.connection,transaction,self.factory,self.expected,self.commit)
+        self.assertEqual(set(self.factory(self.connection).loader.applied_migrations),before)
+        self.assertFalse(set(BLOBS).intersection(before))
+        self.restore_current()
+        self.assertEqual(readiness(self.connection,transaction,self.factory,self.expected,self.commit)['status'],'DEPLOYMENT_SCHEMA_READY_READ_ONLY')
 
     def test_inspection_enforces_read_only_at_the_database(self):
         from django.db import transaction,DatabaseError

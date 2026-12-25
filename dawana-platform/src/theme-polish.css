@@ -67,7 +67,7 @@ button:disabled, [aria-disabled="true"] { opacity: .75; cursor: not-allowed; }
 :is(.footer, .watchword-bar) .appearance-controls { color: var(--on-brand); }
 /* Keep the desktop row measurable when hidden so actual content determines fit. */
 .navbar .desktop-nav { display: flex; position: relative; width: max-content; flex-shrink: 0; }
-.navbar[data-compact="true"] .desktop-nav { position: absolute; visibility: hidden; pointer-events: none; }
+.navbar[data-compact="true"] .desktop-nav { position: absolute; right: 0; visibility: hidden; pointer-events: none; }
 .navbar .nav-donate { display: inline-flex; white-space: nowrap; }
 .navbar[data-compact="true"] .nav-donate { position: absolute; visibility: hidden; pointer-events: none; }
 .navbar .menu-button { display: flex; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); }

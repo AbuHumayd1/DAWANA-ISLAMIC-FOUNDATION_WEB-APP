@@ -1,6 +1,7 @@
 export const navigation = [
   { label: 'Camp Headcount', to: '/dic/operations/headcount', icon: 'users', campsite: true, permission: 'check_in' },
   { label: 'Timetables', to: '/dic/operations/timetables', icon: 'clipboard', permission: 'timetables' },
+  { label: 'Night of Gratitude', to: '/dic/operations/gratitude', icon: 'file', permission: 'gratitude' },
   { label: 'Competition Centre', to: '/dic/operations/competitions', icon: 'activity', permission: 'competitions' },
   { label: 'Camp Classes', to: '/dic/operations/classes', icon: 'users', permission: 'classes', campsite: true },
   { label: 'Announcements', to: '/dic/operations/announcements', icon: 'clipboard', permission: 'announcements', campsite: true },
@@ -33,7 +34,7 @@ export function visibleOperationsNavigation(user) {
 export const operationsNavigationGroups = [
   { label: 'Camp Overview', paths: ['', 'registration-overview'] },
   { label: 'Participants & Registration', paths: ['check-in', 'headcount', 'registrations', 'participants', 'camper-account-recovery', 'participant-ids', 'houses'] },
-  { label: 'Camp Activities', paths: ['competitions', 'classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','welfare'] },
+  { label: 'Camp Activities', paths: ['competitions', 'gratitude', 'classes', 'timetables', 'announcements', 'individual-scoring', 'scoring', 'scoring-history', 'feedback','welfare'] },
   { label: 'Finance & Reports', paths: ['payments', 'finance', 'reports', 'reporting-hub'] },
   { label: 'Administration', paths: ['activity'] },
 ]

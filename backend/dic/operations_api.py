@@ -632,6 +632,7 @@ def _user_data(user):
             "timetables": any(user.has_perm('dic.' + p) for p in ('view_timetableentry', 'manage_dic_timetables', 'publish_dic_timetables')),
             "operations": _can(user, "can_view_dic_operations"),
             "camper_account_recovery": can_recover_camper_accounts(user),
+            "gratitude": __import__("dic_gratitude.access", fromlist=["is_owner"]).is_owner(user),
             "check_in": _can(user, "can_check_in_dic_participants"),
             "movement_view": user.has_perm('dic_movement.can_view_movements'),
             "movement_record": user.has_perm('dic_movement.can_record_movements'),
