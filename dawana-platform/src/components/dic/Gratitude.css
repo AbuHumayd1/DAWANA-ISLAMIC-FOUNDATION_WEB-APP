@@ -32,8 +32,9 @@
 .gratitude-settings{border:1px solid var(--gt-line);border-radius:10px;background:var(--gt-soft)}
 .gratitude details > summary{list-style:none;display:flex;align-items:center;gap:8px;width:fit-content;min-height:44px;color:inherit;font-weight:650;font-size:.875rem;cursor:pointer;padding:6px 10px}
 .gratitude details > summary::-webkit-details-marker{display:none}
-.gratitude details > summary::before{content:"";width:7px;height:7px;border-inline-end:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
-.gratitude details[open] > summary::before{transform:rotate(45deg)}
+.gratitude summary .gratitude-chevron{width:16px;height:16px;flex-shrink:0;margin-inline-start:4px}
+.gratitude details[open] > summary .gratitude-chevron{transform:rotate(90deg)}
+.gratitude-settings > summary{width:100%!important;justify-content:space-between}
 .gratitude-settings-body{display:grid;gap:12px;padding:12px;border-top:1px solid var(--gt-line)}
 .gratitude-settings-grid,.gratitude-secondary-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:start;gap:12px;min-width:0}
 .gratitude-span{grid-column:1/-1}
