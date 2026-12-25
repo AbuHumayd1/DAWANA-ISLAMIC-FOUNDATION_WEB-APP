@@ -14,3 +14,13 @@
 .camper-select :is(button,ul):focus-visible { outline:3px solid #b38c3e; outline-offset:3px; }
 @keyframes camper-select-enter { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
 @media(prefers-reduced-motion:reduce) { .camper-select-list { animation:none; }.camper-select .camper-select-trigger svg { transition:none; } }
+
+/* The list is portalled to the body, so it needs its own appearance tokens. */
+.camper-select[data-theme=dark] .camper-select-trigger,
+.camper-select-list[data-theme=dark] { background:#162c23; color:#e4f3e9; border-color:#526a5c; }
+.camper-select[data-theme=dark] .camper-select-trigger:hover { background:#203b2e; }
+.camper-select[data-theme=dark] .camper-select-label { color:#b9d2c1; }
+.camper-select-list[data-theme=dark] li[data-active=true] { background:#244333; }
+.camper-select-list[data-theme=dark] li[aria-selected=true] { background:#315642; color:#f0faf3; }
+.camper-select-list li > span:first-child { min-width:0; overflow-wrap:break-word; }
+.camper-select-list li > span:last-child { flex:none; }

@@ -179,5 +179,5 @@
 @media(max-width:480px){ .cp-route .cp-header{gap:.6rem;padding:.8rem} .cp-route .cw-header-switch{min-width:0;flex:1} .cp-route .cp-single-camper{font-size:.85rem} .cp-route .cp-navigation span{font-size:.7rem} .cp-route .cp-card{border-radius:1rem} .cp-route .cp-main{padding-inline:.85rem} .cp-route .cp-section-heading p{font-size:.95rem}}
 
 .cp-route .cp-experience .camper-select-trigger { font-size:.85rem; min-width:0; min-height:44px; padding:.6rem; }
-.cp-route .cp-experience .camper-select-trigger span { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+.cp-route .cp-experience .camper-select-trigger span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cp-route .cp-experience .cw-header-switch { min-width:0; }
