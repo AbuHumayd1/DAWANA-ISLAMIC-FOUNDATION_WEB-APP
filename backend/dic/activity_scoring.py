@@ -12,7 +12,7 @@ from dic_scoring.models import ActivityAward
 from .models import (CampEdition, Participant, CampEnrollment, RegistrationOrder,
     RegistrationOrderItem, HouseAllocation, CampCheckIn, HouseScoreTransaction, LAGOS_TIME_ZONE)
 from .participant_services import eligibility
-from .scoring_catalogue import PRAYERS, RAWATIB, activity_for
+from .scoring_catalogue import PRAYERS, RAWATIB, active_activity_for
 from .scoring_services import require_scoring_staff, append_score, scoring_houses
 
 
@@ -125,7 +125,7 @@ def eligible_members(edition, day=None, participant_id=None, house_id=None, lock
         and row.house.edition_id == edition.pk and row.house.purpose == 'participants'
         and row.house.status == 'active' and (house_id is None or row.house_id == house_id)]
     ids = [row.participant_id for row in allocations]
-    from .registration_scope import active_orders, operational_eligibility
+    from .registration_scope import active_orders, operational_eligibility, batch_operational_eligibility
     sources = RegistrationOrderItem.objects.filter(participant_id__in=ids, order__in=active_orders().filter(edition=edition))
     source_ids = set(sources.values_list('pk', flat=True))
     if lock:
@@ -142,10 +142,14 @@ def eligible_members(edition, day=None, participant_id=None, house_id=None, lock
     for item in sources.select_related('order', 'category').order_by('pk'):
         items.setdefault(item.participant_id, item)
     result = []
+    tutor_ids = set(RegistrationOrderItem.objects.filter(participant_id__in=ids,
+        order__edition=edition, order__registration_basis='tutor').values_list('participant_id', flat=True))
+    # Preserve locked point-of-write eligibility; the read-only selector uses
+    # the existing batched operational projection rather than one query per camper.
+    evaluate = operational_eligibility if lock else batch_operational_eligibility(edition)
     for allocation in allocations:
         pid = allocation.participant_id
-        from .tutor_registration import is_tutor
-        if is_tutor(pid, edition.pk):
+        if pid in tutor_ids:
             continue
         if pid not in arrivals or pid not in items:
             continue
@@ -153,7 +157,7 @@ def eligible_members(edition, day=None, participant_id=None, house_id=None, lock
             continue
         candidate = enrollments.get(pid) or SimpleNamespace(source_item_id=items[pid].pk,
             participant_id=pid, edition_id=edition.pk, source_review_fingerprint='', restriction_reason='')
-        if operational_eligibility(candidate)['eligible']:
+        if evaluate(candidate)['eligible']:
             result.append(allocation)
     return result
 
@@ -176,7 +180,7 @@ def record_activity(edition, actor, data):
         if not award or award.submission_fingerprint != signature:
             raise ValidationError('This submission reference was already used for different details.')
         return award, False
-    rule = activity_for(data['activity'])
+    rule = active_activity_for(data['activity'])
     if edition.year != 2026:
         raise ValidationError('This fixed activity policy is approved for DIC 2026 only.')
     day, slot = data['date'], data.get('slot', '')
@@ -184,6 +188,8 @@ def record_activity(edition, actor, data):
         raise ValidationError('Choose a camp date that is not in the future.')
     if not data['verified']:
         raise ValidationError('An authorised officer must verify completion before awarding points.')
+    if rule.mode == 'daily_award':
+        return _record_daily_award(edition, actor, data, rule, signature)
     key, exclusion = award_keys(rule, day, slot)
     evidence = dict(note=data.get('note', ''))
     participant_id, allocation = None, None
@@ -267,6 +273,79 @@ def record_activity(edition, actor, data):
         entitlement_key=key, exclusion_key=exclusion, cap_bucket=rule.cap_bucket,
         evidence=json.loads(json.dumps(evidence, default=str)), submission_fingerprint=signature)
     return award, True
+
+
+def _record_daily_award(edition, actor, data, rule, signature):
+    """Under the edition write mutex, reserve one *active* daily award.
+
+    All historical claims and reversal rows remain immutable. A reversal makes
+    the daily entitlement available again; a retry of its original request
+    still returns the original award, never a replacement.
+    """
+    day = data['date']
+    if any(data.get(field) for field in ('slot', 'attendees', 'exemptions', 'results', 'reading_target')):
+        raise ValidationError('Daily awards need only the selected recipient and optional remark.')
+    claims = ActivityAward.objects.filter(edition=edition, kind=rule.kind,
+        activity_code=rule.code, activity_date=day, ledger_entry__reversal__isnull=True)
+    allocation = None
+    if rule.kind == 'individual':
+        if not data.get('participant') or data.get('house'):
+            raise ValidationError('Choose an eligible camper.')
+        if claims.filter(participant_id=data['participant']).exists():
+            raise ValidationError('This camper has already received this activity award for the selected day.')
+        members = eligible_members(edition, day, participant_id=data['participant'], lock=True)
+        if len(members) != 1:
+            raise ValidationError('The camper must be verified-paid, checked in and have one valid house assignment.')
+        allocation = members[0]
+        participant_id, house_id = allocation.participant_id, allocation.house_id
+        label = allocation.participant.full_name
+    else:
+        if data.get('participant') or not data.get('house'):
+            raise ValidationError('Choose one house.')
+        if claims.exists():
+            raise ValidationError('This house activity has already been awarded for the selected day.')
+        house = scoring_houses(edition).filter(pk=data['house'], status='active').first()
+        if not house:
+            raise ValidationError('Choose an active participant house in this edition.')
+        participant_id, house_id, label = None, house.pk, 'Collective house award'
+    note = data.get('note', '')
+    ledger_note = f'{label} · {day.isoformat()}' + ('\n' + note if note else '')
+    ledger, created = append_score(edition, actor, data['request_id'], dict(house_id=house_id,
+        entry_type='award', points=rule.points, activity=rule.name, note=ledger_note, reverses_id=None))
+    if not created:
+        raise ValidationError('Submission conflict. Refresh and try again.')
+    award = ActivityAward.objects.create(edition=edition, house_id=house_id,
+        participant_id=participant_id, allocation=allocation, ledger_entry=ledger,
+        kind=rule.kind, activity_code=rule.code, activity_date=day, slot='',
+        entitlement_key=f"{rule.code}:{day.isoformat()}:{data['request_id']}",
+        exclusion_key='', cap_bucket='', evidence={'note': note, 'policy': 'dic26-daily-v1'},
+        submission_fingerprint=signature)
+    return award, True
+
+
+@transaction.atomic
+def record_daily_batch(edition, actor, data):
+    """All-or-nothing multi-camper award, with a batch-bound retry reference."""
+    from uuid import uuid5
+    require_scoring_staff(actor, 'can_record_dic_scores')
+    require_activity_storage()
+    edition = CampEdition.objects.select_for_update().get(pk=edition.pk)
+    recipients = sorted(data['participants'], key=str)
+    if not 2 <= len(recipients) <= 50 or len(set(recipients)) != len(recipients):
+        raise ValidationError('Choose two to fifty distinct campers.')
+    if data.get('participant') or data.get('house') or active_activity_for(data['activity']).kind != 'individual':
+        raise ValidationError('Multiple recipients are supported only for individual activities.')
+    base = data['request_id']
+    # First recipient consumes the original batch reference. Every fingerprint
+    # binds the entire recipient set, including the anchor (even on a disjoint retry).
+    payload = {key: value for key, value in data.items() if key != 'participants'}
+    awards = []
+    for index, pid in enumerate(recipients):
+        row, created = record_activity(edition, actor, {**payload,
+            'participant': pid, 'batch_recipients': [str(value) for value in recipients],
+            'request_id': base if index == 0 else uuid5(base, str(pid))})
+        awards.append((row, created))
+    return awards
 
 
 def check_reversal_dependencies(original):

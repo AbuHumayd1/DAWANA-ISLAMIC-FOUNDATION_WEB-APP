@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.test import APIRequestFactory, force_authenticate
 from dic_scoring.models import ActivityAward
-from .scoring_catalogue import catalogue, policy_ready, activity_for, RAWATIB, PRAYERS
+from .scoring_catalogue import catalogue, policy_ready, activity_for, RAWATIB, PRAYERS, daily_catalogue, active_activity_for, daily_policy_ready
 from .activity_scoring import (award_keys, cap_check, collective_points, milestone_sources,
     verified_winner, record_activity, fingerprint, check_reversal_dependencies)
 from .activity_scoring_api import ActivityInput, ActivityScoringView, CamperScoringView, ranked_people
@@ -32,6 +32,15 @@ class ActivityPolicyTests(SimpleTestCase):
         self.assertFalse(any('Reading' in row.name for row in rows if row.kind == 'collective'))
         self.assertEqual(activity_for('CHR06').cap_bucket, 'character')
         self.assertTrue(all(not activity_for(f'MIL{i:02}').cap_bucket for i in range(1, 7)))
+
+    def test_current_catalogue_only_eight_distinct_daily_codes(self):
+        self.assertTrue(daily_policy_ready())
+        self.assertEqual([(row.code, row.points) for row in daily_catalogue()],
+            [(f'D26I{i:02}', 5) for i in range(1, 5)] + [(f'D26H{i:02}', 10) for i in range(1, 5)])
+        for retired in catalogue():
+            with self.assertRaises(ValidationError):
+                active_activity_for(retired.code)
+        self.assertEqual(activity_for('MIL03').points, 10)
 
     def test_recurrence_prayers_rawatib_unique_targets_and_cross_code_exclusions(self):
         day = date(2026, 12, 20)
@@ -158,14 +167,14 @@ class ActivityPolicyTests(SimpleTestCase):
         edition = NS(pk=5, year=2026, camp_start_date=day, camp_end_date=day)
         pid = uuid4()
         member = NS(participant_id=pid, house_id=2, participant=NS(full_name='Camper'))
-        data = dict(request_id=uuid4(), activity='SAL01', date=day, slot='fajr', participant=pid, verified=True)
+        data = dict(request_id=uuid4(), activity='D26I01', date=day, participant=pid, verified=True)
         with patch('dic.activity_scoring.require_scoring_staff'), patch('dic.activity_scoring.require_activity_storage'), patch('dic.activity_scoring.CampEdition.objects') as editions, patch('dic.activity_scoring.HouseScoreTransaction.objects') as ledger, patch('dic.activity_scoring.ActivityAward.objects') as awards, patch('dic.activity_scoring.eligible_members', return_value=[member]), patch('dic.activity_scoring.timezone.localdate', return_value=day), patch('dic.activity_scoring.append_score', return_value=(NS(pk=7), True)) as append:
             editions.select_for_update.return_value.get.return_value = edition
             ledger.filter.return_value.first.return_value = None
             awards.filter.return_value.filter.return_value.exists.return_value = False
             record_activity.__wrapped__(edition, actor, data)
             append.assert_called_once()
-            self.assertEqual(append.call_args.args[3]['points'], 3)
+            self.assertEqual(append.call_args.args[3]['points'], 5)
             self.assertEqual(append.call_args.args[3]['house_id'], 2)
             awards.create.assert_called_once()
             self.assertEqual(awards.create.call_args.kwargs['participant_id'], pid)

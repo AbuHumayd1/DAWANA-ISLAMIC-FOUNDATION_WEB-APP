@@ -31,8 +31,8 @@ export function ScoreHistory({ rows, canCorrect, busy, onReverse }) {
   </article>)}{!rows.length && <p>No scoring entries yet. Every configured house starts at zero.</p>}</div>
 }
 
-function ScoreEntryForm({ houses, busy, onSave }) {
-  const [values, setValues] = useState({ house: '', entry_type: 'award', points: '', activity: '', note: '' })
+function ScoreEntryForm({ houses, busy, onSave, allowAward }) {
+  const [values, setValues] = useState({ house: '', entry_type: allowAward ? 'award' : 'deduction', points: '', activity: '', note: '' })
   const [error, setError] = useState('')
   const reference = useRef(null)
   const change = event => setValues(current => ({ ...current, [event.target.name]: event.target.value }))
@@ -47,10 +47,10 @@ function ScoreEntryForm({ houses, busy, onSave }) {
       }
     } catch (failure) { setError(failure.message) }
   }
-  return <section className="ops-panel"><h2>Award / Deduct Points</h2><p>Direct house awards and deductions for agreed reasons. These do not add personal points. Use Individual Scoring for camper achievements and the collective form for approved house activities.</p>
+  return <section className="ops-panel"><h2>{allowAward ? "Adjust / Deduct Points" : "Disciplinary deductions"}</h2><p>{allowAward ? "For authorised non-routine adjustments and deductions only." : "Record an authorised disciplinary deduction."}</p>
     <form className="score-form" onSubmit={submit}><fieldset disabled={busy || !houses.length}>
       <label>House<select name="house" required value={values.house} onChange={change}><option value="">Choose a house</option>{houses.map(row => <option key={row.house_id} value={row.house_id}>{row.name}</option>)}</select></label>
-      <label>Transaction type<select name="entry_type" value={values.entry_type} onChange={change}><option value="award">Award</option><option value="deduction">Deduction</option></select></label>
+      <label>Transaction type<select name="entry_type" value={values.entry_type} onChange={change}>{allowAward && <option value="award">Adjustment award</option>}<option value="deduction">Deduction</option></select></label>
       <label>Points<input name="points" type="number" min="1" max="2147483647" step="1" required value={values.points} onChange={change} /></label>
       <label>Activity or reason<input name="activity" required maxLength={200} value={values.activity} onChange={change} /></label>
       <label className="score-wide">Note (optional)<textarea name="note" rows={2} maxLength={1000} value={values.note} onChange={change} /></label>
@@ -142,8 +142,8 @@ export default function HouseScoring({ user, mode = 'house' }) {
           {data.leaderboard.length !== 8 && <p className="ops-callout" role="status">This edition has {data.leaderboard.length} participant houses configured; eight are expected. All configured participant houses are shown. Ask an administrator to review house setup.</p>}
           {mode === 'house' && <><HouseCup rows={data.leaderboard} /><section className="ops-panel"><div className="house-cup-heading"><h2>Combined leaderboard</h2><button className="ops-button ops-button-secondary" type="button" onClick={()=>{setDisplayError('');setDisplay(true)}}>Presentation view</button></div><CombinedLeaderboard rows={data.leaderboard} /><p className="ops-small-note">Scores include all recorded awards, deductions and opposing reversals.</p></section></>}
           {mode === 'individual' && <details className="ops-help"><summary>Scoring guide</summary><p>Only eligible checked-in campers with one active house allocation can receive awards. Scoring opens on the camp start date.</p></details>}
-          {user.permissions.record_scores && mode !== 'history' && <ActivityAwardForm key={`activity-${mode}-${data.edition.id}`} edition={data.edition.id} mode={mode} busy={busy} canCorrect={user.permissions.correct_scores} onSave={payload => save(payload, null, true)} />}
-          {mode === 'house' && (user.permissions.record_scores ? <ScoreEntryForm key={data.edition.id} houses={data.leaderboard} busy={busy} onSave={payload => save(payload)} /> : <p className="ops-small-note">You have read-only access to point entry.</p>)}
+          {user.permissions.record_scores && mode !== 'history' && <ActivityAwardForm key={`activity-${mode}-${data.edition.id}`} edition={data.edition.id} mode={mode} busy={busy} revision={refresh} onSave={payload => save(payload, null, true)} />}
+          {mode === 'house' && (user.permissions.record_scores ? <ScoreEntryForm key={data.edition.id} houses={data.leaderboard} busy={busy} allowAward={user.permissions.correct_scores || data.editions.some(row => row.id === data.edition.id && row.year !== 2026)} onSave={payload => save(payload)} /> : <p className="ops-small-note">You have read-only access to point entry.</p>)}
           {mode === 'individual' && !user.permissions.record_scores && <p className="ops-small-note">Your account has viewing access only; an authorized scoring officer must record awards.</p>}
           {correction?.edition === data.edition.id && user.permissions.correct_scores && mode === 'history' && <ReversalForm key={correction.entry.id} entry={correction.entry} busy={busy} onCancel={() => setCorrection(null)} onSave={(id, payload) => save(payload, id)} />}
           {mode === 'history' && <section className="ops-panel"><h2>Scoring ledger and corrections</h2><ScoreHistory rows={data.history} canCorrect={user.permissions.correct_scores} busy={busy} onReverse={entry => setCorrection({ edition: data.edition.id, entry })} />

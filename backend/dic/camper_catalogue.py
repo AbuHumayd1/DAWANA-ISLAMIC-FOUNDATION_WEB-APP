@@ -3,7 +3,7 @@
 This is a catalogue, not scheduled/published tasks or a participation workflow.
 Calling this function never determines completion or awards any points.
 """
-from .scoring_catalogue import catalogue_options
+from .scoring_catalogue import daily_catalogue_options as catalogue_options
 
 
 def camper_catalogue(edition_year, storage_ready):
@@ -17,4 +17,4 @@ def camper_catalogue(edition_year, storage_ready):
     # invented availability/completion/deadline/publication states.
     return dict(ready=True, activities=[{key: row[key] for key in fields}
         for kind in ('individual', 'collective') for row in policy[kind]],
-        message='Fixed approved DIC 2026 scoring activities. An authorized officer verifies and records awards.')
+        message='Four individual and four house activities. An authorised officer records daily awards.')

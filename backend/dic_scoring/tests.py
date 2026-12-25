@@ -14,10 +14,11 @@ from django.test import TestCase, TransactionTestCase
 from rest_framework.exceptions import ValidationError
 from dic.test_participant_portal import PortalFixtures
 from dic.models import CampCheckIn, CampEdition, House, HouseAllocation, HouseScoreTransaction, DICAdminAuditEvent
-from dic.activity_scoring import record_activity
-from dic.activity_scoring_api import camper_scores
-from dic.scoring_services import reverse_score
+from dic.activity_scoring import record_activity, record_daily_batch
+from dic.activity_scoring_api import camper_scores, daily_summary
+from dic.scoring_services import reverse_score, combined_leaderboard, scoring_houses, record_score
 from .models import ActivityAward
+from dic.scoring_catalogue import activity_for
 
 
 class AwardFixtures(PortalFixtures):
@@ -48,7 +49,17 @@ class AwardFixtures(PortalFixtures):
         return record_activity(self.edition, self.actor, data)
 
 
-class ActivityAwardIntegrationTests(AwardFixtures, TestCase):
+class LegacyPolicyFixtures(AwardFixtures):
+    # Generate pre-policy-change synthetic history using the preserved legacy
+    # evaluator. Only this test fixture substitutes the retired catalogue.
+    def setUp(self):
+        super().setUp()
+        legacy = patch('dic.activity_scoring.active_activity_for', side_effect=activity_for)
+        legacy.start()
+        self.addCleanup(legacy.stop)
+
+
+class ActivityAwardIntegrationTests(LegacyPolicyFixtures, TestCase):
     def test_one_contribution_idempotency_prayer_exclusion_and_reversal(self):
         request_id = uuid4()
         award, created = self.award(request_id=request_id)
@@ -132,7 +143,7 @@ class ActivityAwardIntegrationTests(AwardFixtures, TestCase):
         reverse_score(self.edition, self.actor, sources[0].ledger_entry_id, dict(reason='Synthetic source correction', request_id=uuid4()))
 
 
-class ActivityAwardConcurrencyTests(AwardFixtures, TransactionTestCase):
+class ActivityAwardConcurrencyTests(LegacyPolicyFixtures, TransactionTestCase):
     def test_competing_requests_cannot_exceed_service_cap(self):
         self.award('SRV01', slot='first-task')
         edition_id, actor_id, pid, day = self.edition.pk, self.actor.pk, self.item.participant_id, self.day
@@ -151,3 +162,176 @@ class ActivityAwardConcurrencyTests(AwardFixtures, TransactionTestCase):
             outcomes = list(executor.map(submit, ['second-task', 'third-task']))
         self.assertCountEqual(outcomes, ['recorded', 'rejected'])
         self.assertEqual(sum(ActivityAward.objects.values_list('ledger_entry__points', flat=True)), 10)
+
+
+class DailyAwardIntegrationTests(AwardFixtures, TestCase):
+    def daily(self, code='D26I01', **extra):
+        return self.award(code, **extra)
+
+    def test_active_limits_reversal_and_replay_preserve_ledger(self):
+        ref = uuid4()
+        original, created = self.daily(request_id=ref)
+        self.assertTrue(created)
+        self.assertEqual(self.daily(request_id=ref), (original, False))
+        with self.assertRaises(ValidationError):
+            self.daily()
+        self.assertEqual(camper_scores(self.item, 1)['total'], 5)
+        reverse_score(self.edition, self.actor, original.ledger_entry_id,
+            dict(reason='Synthetic correction', request_id=uuid4()))
+        self.assertEqual(self.daily(request_id=ref), (original, False))
+        self.assertEqual(camper_scores(self.item, 1)['total'], 0)
+        replacement, created = self.daily()
+        self.assertTrue(created)
+        self.assertNotEqual(replacement.pk, original.pk)
+        day_summary = daily_summary(self.edition, self.day)
+        self.assertEqual([row['id'] for row in day_summary['awards']], [replacement.pk])
+        self.assertTrue(daily_summary(self.edition, self.day, day_summary['version'])['unchanged'])
+        self.assertEqual(ActivityAward.objects.count(), 2)
+        self.assertEqual(HouseScoreTransaction.objects.count(), 3)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 5)
+        rows = combined_leaderboard(scoring_houses(self.edition), HouseScoreTransaction.objects.filter(edition=self.edition))
+        self.assertEqual(next(row['net'] for row in rows if row['house_id'] == self.house.pk), 5)
+
+    def test_house_daily_global_limit_and_replacement(self):
+        def award(house, **kwargs):
+            return self.daily('D26H01', participant=None, house=house.pk, note='', **kwargs)
+        original, _ = award(self.house)
+        old = daily_summary(self.edition, self.day)
+        with self.assertRaises(ValidationError):
+            award(self.other_house)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 0)
+        reverse_score(self.edition, self.actor, original.ledger_entry_id,
+            dict(reason='Wrong house', request_id=uuid4()))
+        self.assertEqual(daily_summary(self.edition, self.day, old['version'])['awards'], [])
+        replacement, _ = award(self.other_house)
+        self.assertEqual(replacement.ledger_entry.points, 10)
+        self.assertEqual(daily_summary(self.edition, self.day)['awards'][0]['house'], self.other_house.name)
+        self.assertEqual(award(self.house, date=self.day - timedelta(days=1))[0].ledger_entry.points, 10)
+
+    def test_retired_codes_and_legacy_history(self):
+        # A historically awarded milestone stays at its original value.
+        with patch('dic.activity_scoring.active_activity_for', side_effect=activity_for):
+            for i in range(3):
+                self.award('QUR01', date=self.day - timedelta(days=i))
+            milestone, _ = self.award('MIL03')
+        for code in ('MIL03', 'SAL01', 'HCL01', 'HKN01'):
+            with self.assertRaises(ValidationError):
+                self.award(code)
+        self.assertEqual(milestone.ledger_entry.points, 10)
+        current, _ = self.daily()
+        self.assertEqual(current.ledger_entry.points, 5)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 24)
+        for spelling in ('Qur’an Consistency', "Qur'an consistency", 'Cleanest House', 'HCL01'):
+            with self.assertRaises(ValidationError):
+                record_score(self.edition, self.actor, dict(house=self.house.pk, entry_type='award',
+                    activity=spelling, points=99, request_id=uuid4()))
+
+    def test_atomic_multi_camper_award_and_reference_binding(self):
+        other = self.paid_order.items.exclude(pk=self.item.pk).get()
+        HouseAllocation.objects.create(edition=self.edition, participant=other.participant,
+            house=self.other_house, source='admin', status='allocated')
+        ref = uuid4()
+        payload = dict(activity='D26I02', date=self.day, verified=True, request_id=ref,
+            participants=[self.item.participant_id, other.participant_id])
+        with self.assertRaises(ValidationError):
+            record_daily_batch(self.edition, self.actor, payload)
+        self.assertFalse(ActivityAward.objects.exists())
+        self.assertFalse(HouseScoreTransaction.objects.exists())
+        CampCheckIn.objects.create(edition=self.edition, participant=other.participant,
+            checked_in_by=self.actor, checked_in_at=datetime.combine(self.edition.camp_start_date, datetime.min.time(), tzinfo=dt_timezone.utc))
+        rows = record_daily_batch(self.edition, self.actor, payload)
+        self.assertEqual([created for _, created in rows], [True, True])
+        replay = record_daily_batch(self.edition, self.actor, {**payload, 'participants': list(reversed(payload['participants']))})
+        self.assertEqual([created for _, created in replay], [False, False])
+        with self.assertRaises(ValidationError):
+            record_daily_batch(self.edition, self.actor, {**payload, 'note': 'Changed details'})
+        self.assertEqual(ActivityAward.objects.count(), 2)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 5)
+        self.assertEqual(camper_scores(other, 1)['total'], 5)
+
+    def test_two_authorised_accounts_see_same_summary_without_private_fields(self):
+        from django.contrib.auth.models import Permission
+        from rest_framework.test import APIClient
+        from django.urls import reverse
+        url = reverse('dic:operations-activity-scoring') + f'?edition={self.edition.pk}'
+        clients = []
+        for index in range(2):
+            user = get_user_model().objects.create_user(username=f'summary-official-{index}', is_staff=True)
+            user.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic',
+                codename__in=('can_view_dic_operations', 'can_view_dic_scores', 'can_record_dic_scores')))
+            client = APIClient()
+            client.force_login(user)
+            clients.append(client)
+        denied = APIClient().get(url + '&summary=1')
+        self.assertEqual(denied.status_code, 403)
+        options = clients[0].get(url)
+        self.assertEqual(options.status_code, 200, options.data)
+        self.assertEqual(len(options.data['individual']), 4)
+        self.assertEqual(len(options.data['collective']), 4)
+        self.assertEqual(len(options.data['members']), 1)
+        before = clients[1].get(url + '&summary=1&date=' + str(self.day)).json()
+        self.assertEqual(before['awards'], [])
+        body = dict(activity='D26I03', date=str(self.day), participant=str(self.item.participant_id),
+            verified=True, request_id=str(uuid4()))
+        saved = clients[0].post(url, body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        after = clients[1].get(url + '&summary=1&date=' + str(self.day) + '&version=' + before['version'])
+        self.assertEqual(after.status_code, 200)
+        self.assertIn('no-store', after['Cache-Control'])
+        self.assertEqual(after.json()['awards'][0]['points'], 5)
+        self.assertEqual(set(after.json()['awards'][0]), {'id','activity','kind','participant','name','house','points','staff','time'})
+        unchanged = clients[1].get(url + '&summary=1&date=' + str(self.day) + '&version=' + after.json()['version']).json()
+        self.assertTrue(unchanged['unchanged'])
+        self.assertNotIn('awards', unchanged)
+        self.assertEqual(clients[1].post(url, {**body, 'request_id': str(uuid4())}, format='json').status_code, 400)
+        self.assertEqual(clients[1].post(url, {**body, 'activity': 'MIL03', 'request_id': str(uuid4())}, format='json').status_code, 400)
+        self.assertEqual(ActivityAward.objects.count(), 1)
+
+    def test_lagos_boundary_and_other_edition_rejected(self):
+        self.clock.stop()
+        from django.utils import timezone
+        # 23:00 UTC is midnight in Lagos; future dates cannot be credited.
+        for instant, allowed in ((datetime.combine(self.day, datetime.min.time(), tzinfo=dt_timezone.utc) - timedelta(hours=1, seconds=1), False),
+                                 (datetime.combine(self.day, datetime.min.time(), tzinfo=dt_timezone.utc) - timedelta(hours=1), True)):
+            with patch('django.utils.timezone.now', return_value=instant):
+                if allowed:
+                    self.assertTrue(self.daily()[1])
+                else:
+                    with self.assertRaises(ValidationError):
+                        self.daily()
+        self.clock.start()
+        self.edition.year = 2097
+        self.edition.save(update_fields=['year'])
+        with self.assertRaises(ValidationError):
+            self.daily('D26I03')
+
+
+class DailyAwardConcurrencyTests(AwardFixtures, TransactionTestCase):
+    def test_different_officials_different_houses_same_category(self):
+        from threading import Barrier
+        from django.contrib.auth.models import Permission
+        users = []
+        for index in range(2):
+            user = get_user_model().objects.create_user(username=f'synthetic-daily-scorer-{index}', is_staff=True)
+            user.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic',
+                codename__in=('can_view_dic_operations', 'can_view_dic_scores', 'can_record_dic_scores')))
+            users.append(user.pk)
+        barrier = Barrier(2)
+        edition_id, day = self.edition.pk, self.day
+        def submit(pair):
+            house_id, user_id = pair
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                record_activity(CampEdition.objects.get(pk=edition_id), get_user_model().objects.get(pk=user_id),
+                    dict(activity='D26H01', date=day, house=house_id, verified=True, request_id=uuid4()))
+                return 'recorded'
+            except ValidationError:
+                return 'rejected'
+            finally:
+                close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(submit, zip((self.house.pk, self.other_house.pk), users)))
+        self.assertCountEqual(outcomes, ['recorded', 'rejected'])
+        self.assertEqual(ActivityAward.objects.count(), 1)
+        self.assertEqual(sum(HouseScoreTransaction.objects.values_list('points', flat=True)), 10)
