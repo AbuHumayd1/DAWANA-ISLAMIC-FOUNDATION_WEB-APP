@@ -31,7 +31,7 @@ async function run() {
         if (path.endsWith('/check-in/') && method === 'POST') {
           const { participant_id } = request.postDataJSON()
           assert.equal(url.searchParams.get('edition'), '41'); posts.push(participant_id)
-          if (!baseline && posts.length === 1) await firstGate
+          if (!baseline && posts.length === 1) await Promise.all([firstGate, delay(450)])
           else await delay(450)
           replies.push({ participantId: participant_id, at: performance.now() })
           if (failureMode === 'validation') { failureMode = ''; return response({ detail: 'Payment evidence needs review' }, 400) }
@@ -76,7 +76,7 @@ async function run() {
         assert.ok(end-firstAck < 650, 'confirmed arrival should not wait for the full GET')
         assert.equal(await page.locator('.checkin-person').count(), 25)
         assert.equal(await page.getByText('Page 2 of 2 · 50 participants').count(), 1)
-        assert.equal(await page.locator('input[type=search]').inputValue(), 'Synthetic')
+        assert.equal(await page.locator('.checkin-controls input[type=search]').inputValue(), 'Synthetic')
         assert.ok(Math.abs(await page.evaluate(() => window.scrollY) - scrollBefore) < 80, 'scroll kept near the selected camper')
         await button(21).click()
         await checked(21).waitFor()
@@ -88,7 +88,8 @@ async function run() {
         assert.ok((await row(21).innerText()).includes('16:02') || (await row(21).innerText()).includes('4:02'))
         failureMode = 'validation'
         await button(22).click()
-        await row(22).getByRole('alert').getByText('Payment evidence needs review').waitFor()
+        await row(22).getByRole('alert').waitFor()
+        assert.match(await row(22).getByRole('alert').innerText(), /Payment evidence needs review/)
         assert.equal(await checked(22).count(), 0)
         assert.equal(await page.locator('.checkin-person').count(), 25)
         await button(22).click()
