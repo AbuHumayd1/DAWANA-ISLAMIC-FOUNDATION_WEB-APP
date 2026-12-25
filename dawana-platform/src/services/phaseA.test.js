@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { normalizeParticipantUsername, participantPassword, registrationFieldErrors } from './participantCredentials.js'
+import { normalizeParticipantUsername, participantPassword, registrationFieldErrors, registrationCredentialErrorSummary, registrationSaveError } from './participantCredentials.js'
 import { registrationCredentialsPayload } from './bookingContact.js'
 import { registrationExpired, resumablePaymentReference } from './orderLifecycle.js'
 
@@ -64,5 +64,32 @@ test('registration offers separate create/reuse modes with appropriate password-
     assert.equal((existing.match(/type="password"/g) || []).length, 1)
     assert.match(existing, /autoComplete="current-password"/)
     assert.doesNotMatch(create, /minLength=/)
+  } finally { await vite.close() }
+})
+
+test('registration save feedback preserves specific field errors and explains a rate limit', () => {
+  const duplicate = 'This username is already registered. Sign in using its password or choose a different username for a new account.'
+  const errors = registrationFieldErrors({ body: { portal_account: { username: [duplicate], password_confirmation: ['Passwords must match.'] } } })
+  assert.deepEqual(registrationCredentialErrorSummary(errors), ['Username: ' + duplicate, 'Confirm password: Passwords must match.'])
+  assert.deepEqual(registrationCredentialErrorSummary({ unrelated: 'Not a credential field' }), [])
+  assert.match(registrationSaveError({ statusCode: 429, message: 'Please wait before requesting another recovery code.' }), /Too many attempts.*ask a camp official.*details are still here/)
+  assert.equal(registrationSaveError({ statusCode: 0, message: 'Check your connection.' }), 'Check your connection.')
+  assert.equal(registrationSaveError({}, 'Try again.'), 'Try again.')
+})
+
+test('saving registration disables but retains the account fields and field errors', async () => {
+  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+  try {
+    const { default: Fields } = await vite.ssrLoadModule('/src/components/dic/PrimaryRegistrantFields.jsx')
+    const html = renderToStaticMarkup(createElement(Fields, {
+      readOnly: true, contact: {}, credentials: { mode: 'create', username: 'synthetic test', password: 'x', password_confirmation: 'x' },
+      onCredentials() {}, credentialsLocked: true, credentialErrors: { username: 'Choose a different username.' },
+    }))
+    assert.match(html, /<fieldset disabled=""><legend>Participant account<\/legend>/)
+    assert.match(html, /name="accountUsername"/)
+    assert.match(html, /value="synthetic test"/)
+    assert.match(html, /aria-describedby="accountUsername-error"/)
+    assert.match(html, /Choose a different username./)
+    assert.equal((html.match(/type="password"/g) || []).length, 2)
   } finally { await vite.close() }
 })
