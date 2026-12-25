@@ -9,9 +9,11 @@ function SlideIcon({small=false}) {
   return <svg width={small?22:42} height={small?22:42} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="7" y="8" width="34" height="26" rx="4"/><path d="M18 40h12m-6-6v6M13 15h22m-22 7h11m-11 6h18"/></svg>
 }
 
-export default function PresentationLibrary({scope='public'}) {
+export default function PresentationLibrary({scope='public',embedded=false}) {
+  const LibraryHeading=embedded?'h3':'h1'
+  const ItemHeading=embedded?'h4':'h2'
   const manage=scope==='manage'
-  const [shared,setShared]=useState(()=>scope==='public'?(new URLSearchParams(window.location.search).get('presentation')||''):'')
+  const [shared,setShared]=useState(()=>scope==='public'&&!embedded?(new URLSearchParams(window.location.search).get('presentation')||''):'')
   const root=base+(scope==='camper'?'/participant/presentations/':'/presentations/'+scope+'/')
   const [response,setResponse]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true)
   const [q,setQ]=useState(''),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[edition,setEdition]=useState(''),[date,setDate]=useState(''),[sort,setSort]=useState('newest'),[page,setPage]=useState(1),[revision,refresh]=useState(0),[filtersOpen,setFiltersOpen]=useState(false)
@@ -66,8 +68,8 @@ export default function PresentationLibrary({scope='public'}) {
   const filter=(setter,value)=>{setter(value);setPage(1)}
   const clearFilters=()=>{setQ('');setQuery('');setCategory('');setEdition('');setDate('');setSort('newest');setPage(1)}
   const editable=manage&&data?.permissions?.edit
-  return <section className="presentation-library" data-scope={scope}>
-    <header className="pl-heading"><div><span className="pl-kicker">DIC ’26</span><h1>Camp Presentations</h1></div>
+  return <section className={embedded?"presentation-library pl-embedded":"presentation-library"} data-scope={scope} aria-label="Camp Presentations">
+    <header className="pl-heading"><div>{!embedded&&<span className="pl-kicker">DIC ’26</span>}<LibraryHeading>Camp Presentations</LibraryHeading></div>
       {editable&&!editing&&!emptyLibrary&&<button className="pl-primary" type="button" onClick={()=>start(null)}>＋ Upload presentation</button>}
     </header>
     {error&&<p className="pl-error" role="alert">{error}</p>}
@@ -92,14 +94,14 @@ export default function PresentationLibrary({scope='public'}) {
     {loading&&!editing&&<p className="pl-loading" role="status">Loading presentations…</p>}
     {data&&!editing&&!loading&&<>
       {!data.results.length&&<div className="pl-empty">
-        {emptyLibrary&&editable?<><div className="pl-empty-mark"><SlideIcon/></div><div><span className="pl-kicker">First upload</span><h2>Opening Session Slides</h2><p>Add your slides to the library.</p><div className="pl-actions"><button className="pl-primary" type="button" onClick={()=>start(null,true)}>Upload opening session slides</button><button className="pl-secondary" type="button" onClick={()=>start(null)}>Upload another presentation</button></div></div></>:<><div className="pl-empty-mark"><SlideIcon/></div><div><h2>{filtered?'No matching presentations':'No presentations yet'}</h2>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div></>}
+        {emptyLibrary&&editable?<><div className="pl-empty-mark"><SlideIcon/></div><div><span className="pl-kicker">First upload</span><h2>Opening Session Slides</h2><p>Add your slides to the library.</p><div className="pl-actions"><button className="pl-primary" type="button" onClick={()=>start(null,true)}>Upload opening session slides</button><button className="pl-secondary" type="button" onClick={()=>start(null)}>Upload another presentation</button></div></div></>:<><div className="pl-empty-mark"><SlideIcon/></div><div><ItemHeading>{filtered?'No matching presentations':'No presentations yet'}</ItemHeading>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div></>}
       </div>}
       {data.results.length>0&&<div className="pl-grid">{data.results.map(row=><article key={row.id}>
         <div className="pl-card-art">{row.has_cover?<img loading="lazy" src={link(row,'cover')} alt=""/>:<SlideIcon/>}<span>{row.format}</span></div>
-        <div className="pl-card-body"><div className="pl-card-meta"><small>{row.category} · {row.date}</small>{manage&&<span className="pl-status" data-status={row.status}>{row.status} · {row.visibility}</span>}</div><h2>{row.title}</h2><p>{row.speaker}{row.session&&' · '+row.session}</p>{row.description&&<p className="pl-description">{row.description}</p>}
+        <div className="pl-card-body"><div className="pl-card-meta"><small>{row.category} · {row.date}</small>{manage&&<span className="pl-status" data-status={row.status}>{row.status} · {row.visibility}</span>}</div><ItemHeading>{row.title}</ItemHeading><p>{row.speaker}{row.session&&' · '+row.session}</p>{row.description&&<p className="pl-description">{row.description}</p>}
         <div className="pl-actions">{row.has_pdf&&<button className="pl-secondary" type="button" onClick={()=>setPreview(row)}>View PDF</button>}<a className="pl-secondary" href={link(row,'original')} download>Download {row.format}</a>{scope==='public'&&<a className="pl-secondary" href={'/dic/presentations?presentation='+row.id}>Shareable page</a>}{manage&&row.status==='draft'&&data.permissions.edit&&<button className="pl-secondary" onClick={()=>start(row)}>Edit / replace</button>}{manage&&data.permissions.publish&&row.status==='draft'&&row.distribution_authorised&&row.visibility!=='private'&&<button className="pl-primary" disabled={busy} onClick={()=>send(row,'publish')}>Publish</button>}{manage&&data.permissions.publish&&row.status==='published'&&<button className="pl-secondary" disabled={busy} onClick={()=>send(row,'unpublish')}>Unpublish</button>}{manage&&data.permissions.archive&&row.status==='draft'&&<button className="pl-secondary" disabled={busy} onClick={()=>send(row,'archive')}>Archive</button>}</div></div></article>)}</div>}
       {paginated&&<nav className="pl-pagination" aria-label="Presentation pages"><button className="pl-secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous</button><span>Page {page}</span><button className="pl-secondary" disabled={!data.next} onClick={()=>setPage(n=>n+1)}>Next</button></nav>}
     </>}
-    {data&&preview&&<section className="pl-preview"><h2>{preview.title}</h2><div className="pl-actions"><button className="pl-secondary" onClick={()=>setPreview(null)}>Close preview</button><a className="pl-secondary" href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a></div>{previewUrl?<iframe title="Presentation PDF" sandbox="" src={previewUrl}/>:<p role="status">Preparing PDF…</p>}</section>}
+    {data&&preview&&<section className="pl-preview"><ItemHeading>{preview.title}</ItemHeading><div className="pl-actions"><button className="pl-secondary" onClick={()=>setPreview(null)}>Close preview</button><a className="pl-secondary" href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a></div>{previewUrl?<iframe title="Presentation PDF" sandbox="" src={previewUrl}/>:<p role="status">Preparing PDF…</p>}</section>}
   </section>
 }
