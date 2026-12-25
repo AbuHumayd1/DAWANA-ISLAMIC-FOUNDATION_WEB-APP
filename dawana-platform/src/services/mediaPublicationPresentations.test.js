@@ -19,3 +19,14 @@ test('embedded public presentations retain canonical share links and direct DIC 
   assert.match(library,/scope==='public'\|\|scope==='camper'&&row.public/)
   assert.match(app,/path="\/dic\/presentations" element=\{<PresentationLibrary \/>\}/)
 })
+
+test('presentation documents do not require a cover banner or fetch a missing cover',()=>{
+  const library=read('../components/dic/PresentationLibrary.jsx')
+  const css=read('../components/dic/PresentationLibrary.css')
+  assert.doesNotMatch(library,/pl-card-art/)
+  assert.match(library,/className="pl-document-icon"[^>]*><SlideIcon small\/>\{row.has_cover&&<img loading="lazy"/)
+  assert.match(library,/Optional thumbnail<input type="file" name="cover" accept="\.jpg,\.jpeg,\.png,\.webp"\/>/)
+  assert.match(library,/row.has_pdf\?'pl-secondary':'pl-primary'/)
+  assert.match(css,/\.pl-document-icon[^}]*width:48px; height:48px/)
+  assert.doesNotMatch(css,/article:only-child|\.pl-card-art/)
+})

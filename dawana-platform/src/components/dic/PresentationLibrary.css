@@ -26,7 +26,7 @@
 .presentation-library button:disabled { opacity:.55; cursor:not-allowed }
 .presentation-library :is(button,input,select,textarea,a,summary):focus-visible { outline:3px solid #b79b58; outline-offset:2px }
 .pl-controls,.pl-actions,.pl-pagination { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
-.pl-controls { margin:12px 0 16px }
+.pl-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; margin:12px 0 16px }
 .pl-search { display:flex; align-items:center; flex:1 1 13rem; min-width:0; gap:10px; background:var(--pl-surface); border:1px solid var(--pl-border); border-radius:10px; padding:0 11px;color:var(--pl-muted) }
 .pl-search input { width:100%; min-width:0; min-height:44px; padding:7px 0; background:transparent; border:0; color:var(--pl-ink); font-size:16px }
 .pl-search svg { flex-shrink:0 }
@@ -44,16 +44,33 @@
 .pl-empty h2 { margin:5px 0 }
 .pl-empty p,.pl-card-body p { margin:6px 0;color:var(--pl-muted);font-size:.86rem }
 .pl-empty .pl-actions { margin-top:16px }
-.pl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); gap:16px }
-.pl-grid article { min-width:0; overflow:hidden; border:1px solid var(--pl-border); border-radius:14px; background:var(--pl-surface); display:flex; flex-direction:column }
-.pl-card-art { position:relative; display:grid; place-items:center; height:120px; color:var(--pl-gold); background:var(--pl-soft); border-bottom:1px solid var(--pl-border); overflow:hidden }
-.pl-card-art img { width:100%; height:100%; position:absolute; inset:0; object-fit:cover }
-.pl-card-art span { position:absolute; right:10px; bottom:10px; background:#103e30; color:#fff; padding:4px 8px; border-radius:5px; font-size:.72rem; font-weight:650 }
-.pl-card-body { display:flex; flex-direction:column; flex:1; padding:15px; min-width:0 }
-.pl-card-meta { display:flex; flex-wrap:wrap; gap:6px; color:var(--pl-muted); font-size:.75rem; margin-bottom:7px; align-items:start }
+.pl-list { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.pl-document { min-width:0; display:grid; grid-template-columns:48px minmax(0,1fr) auto; align-items:start; gap:14px; padding:16px;
+  border:1px solid var(--pl-border); border-radius:12px; background:var(--pl-surface) }
+.pl-document-icon { display:grid; place-items:center; position:relative; width:48px; height:48px; border-radius:10px;
+  background:var(--pl-soft); color:var(--pl-gold); overflow:hidden }
+.pl-document-icon img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.pl-document-icon img[hidden] { display:none }
+.pl-card-body { min-width:0; overflow-wrap:anywhere }
+.pl-card-body p { margin:4px 0; font-size:.86rem; line-height:1.35 }
+.pl-card-meta { display:flex; flex-wrap:wrap; gap:6px 9px; align-items:center; color:var(--pl-muted); font-size:.75rem; line-height:1.3; margin-top:7px }
+.pl-document-type { display:grid; justify-items:center; gap:4px; min-width:0 }
+.pl-file-type { line-height:1.2; color:var(--pl-accent); background:var(--pl-soft); border:1px solid var(--pl-border); padding:2px 6px; border-radius:5px; font-size:.7rem; font-weight:700 }
+[data-theme="dark"] .presentation-library .pl-document-type { display:grid; justify-items:center; gap:4px; min-width:0 }
+.pl-file-type { line-height:1.2; color:var(--pl-ink) }
 .pl-status { color:var(--pl-ink); background:var(--pl-soft); padding:3px 8px; border-radius:99px; font-size:.72rem; text-transform:capitalize }
 .pl-status[data-status="published"] { color:#fff; background:var(--pl-accent) }
-.pl-card-body .pl-actions { margin-top:auto; padding-top:12px }
+.pl-document .pl-actions { align-self:center; justify-content:flex-end; gap:7px; max-width:360px }
+.presentation-library .pl-share { background:transparent; color:var(--pl-muted) }
+.presentation-library[data-scope="manage"] .pl-document { grid-template-columns:48px minmax(0,1fr) }
+.presentation-library[data-scope="manage"] .pl-document .pl-actions { grid-column:2; justify-content:flex-start; max-width:none }
+@media(max-width:760px) {
+  .pl-document { grid-template-columns:42px minmax(0,1fr); gap:10px; padding:12px }
+  .pl-document-icon { width:42px; height:42px }
+  .pl-document .pl-actions,.presentation-library[data-scope="manage"] .pl-document .pl-actions { grid-column:1/-1; justify-content:flex-start; max-width:none }
+  .pl-document .pl-actions > .pl-primary { flex:1 1 auto }
+  .pl-document .pl-actions > :is(button,a) { padding-inline:11px }
+}
 .pl-description { overflow-wrap:anywhere }
 .pl-form { max-width:760px; padding:clamp(14px,2vw,24px); border:1px solid var(--pl-border); border-radius:15px; background:var(--pl-surface) }
 .pl-form-heading { margin-bottom:14px!important }
@@ -89,10 +106,5 @@
 /* The public media collection embeds the same presentation library, without a second page-sized heading. */
 .presentation-library.pl-embedded { max-width:none; margin:0 0 24px; padding:0 }
 .presentation-library.pl-embedded .pl-heading { margin-bottom:12px }
-.presentation-library.pl-embedded h3,.presentation-library.pl-embedded h4 { font:650 1.2rem/1.3 Outfit,Inter,system-ui,sans-serif; margin:0; color:var(--pl-ink); overflow-wrap:anywhere }
-.presentation-library.pl-embedded .pl-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)) }
-@media(min-width:601px) {
-  .presentation-library.pl-embedded .pl-grid > article:only-child { grid-column:1/-1; width:min(100%,760px); justify-self:center; display:grid; grid-template-columns:minmax(160px,220px) minmax(0,1fr) }
-  .presentation-library.pl-embedded .pl-grid > article:only-child .pl-card-art { height:100%; min-height:145px; border-bottom:0; border-right:1px solid var(--pl-border) }
-}
-@media(max-width:600px) { .presentation-library.pl-embedded .pl-grid { grid-template-columns:minmax(0,1fr) } }
+.presentation-library.pl-embedded h3 { font:650 1.2rem/1.3 Outfit,Inter,system-ui,sans-serif; margin:0; color:var(--pl-ink); overflow-wrap:anywhere }
+.presentation-library .pl-document :is(h2,h4) { font:650 1.05rem/1.3 Outfit,Inter,system-ui,sans-serif; margin:0; color:var(--pl-ink); overflow-wrap:anywhere }
