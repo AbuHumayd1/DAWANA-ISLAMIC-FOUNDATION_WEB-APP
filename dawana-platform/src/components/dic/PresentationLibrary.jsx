@@ -1,22 +1,36 @@
 import { useEffect, useState } from 'react'
 import { readApiResponse, readCsrfToken } from '../../services/apiResponse'
+import { emptyPresentation, presentationFields, presentationListState } from '../../services/presentationLibrary'
 import './PresentationLibrary.css'
 
 const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '') + '/dic'
-const empty = {title:'',speaker:'',session:'',description:'',date:'',edition:'',category:'',programme:'',visibility:'private',distribution_authorised:false}
+
+function SlideIcon({small=false}) {
+  return <svg width={small?22:42} height={small?22:42} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="7" y="8" width="34" height="26" rx="4"/><path d="M18 40h12m-6-6v6M13 15h22m-22 7h11m-11 6h18"/></svg>
+}
 
 export default function PresentationLibrary({scope='public'}) {
   const manage=scope==='manage'
-  const [shared,setShared]=useState(()=>scope==='public'?new URLSearchParams(window.location.search).get('presentation'):'')
+  const [shared,setShared]=useState(()=>scope==='public'?(new URLSearchParams(window.location.search).get('presentation')||''):'')
   const root=base+(scope==='camper'?'/participant/presentations/':'/presentations/'+scope+'/')
-  const [data,setData]=useState(null),[error,setError]=useState(''),[q,setQ]=useState(''),[category,setCategory]=useState(''),[edition,setEdition]=useState(''),[date,setDate]=useState(''),[sort,setSort]=useState('newest'),[page,setPage]=useState(1),[revision,refresh]=useState(0)
-  const [editing,setEditing]=useState(null),[fields,setFields]=useState(empty),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[preview,setPreview]=useState(null),[previewUrl,setPreviewUrl]=useState('')
+  const [response,setResponse]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true)
+  const [q,setQ]=useState(''),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[edition,setEdition]=useState(''),[date,setDate]=useState(''),[sort,setSort]=useState('newest'),[page,setPage]=useState(1),[revision,refresh]=useState(0),[filtersOpen,setFiltersOpen]=useState(false)
+  const [editing,setEditing]=useState(null),[fields,setFields]=useState(emptyPresentation),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[preview,setPreview]=useState(null),[previewUrl,setPreviewUrl]=useState('')
+  const data=response?.scope===scope?response.data:null
+  const {filtered,emptyLibrary,paginated}=presentationListState({data,q,category,edition,date,sort,page,shared})
+  const filterCount=Number(Boolean(category))+Number(Boolean(edition))+Number(Boolean(date))+Number(sort!=='newest')
+  useEffect(()=>{
+    const id=setTimeout(()=>setQuery(q),200)
+    return ()=>clearTimeout(id)
+  },[q])
   useEffect(()=>{
     const controller=new AbortController()
-    setData(null);setError('');setPreview(null)
-    fetch(shared?root+encodeURIComponent(shared)+'/':root+'?'+new URLSearchParams({q,category,edition,date,sort,page}),{credentials:'include',cache:'no-store',signal:controller.signal}).then(readApiResponse).then(value=>setData(shared?{results:[value],categories:[],editions:[],page:1,next:false}:value)).catch(e=>{if(e.name!=='AbortError'){setData(null);setError(e.message)}})
+    setLoading(true);setError('');setPreview(null)
+    fetch(shared?root+encodeURIComponent(shared)+'/':root+'?'+new URLSearchParams({q:query,category,edition,date,sort,page}),{credentials:'include',cache:'no-store',signal:controller.signal}).then(readApiResponse).then(value=>{
+      if(!controller.signal.aborted){setResponse({scope,data:shared?{results:[value],categories:[],editions:[],page:1,next:false}:value});setLoading(false)}
+    }).catch(e=>{if(!controller.signal.aborted){setResponse(null);setError(e.message);setLoading(false)}})
     return ()=>controller.abort()
-  },[scope,q,category,edition,date,sort,page,revision,shared])
+  },[root,scope,query,category,edition,date,sort,page,revision,shared])
   const link=(row,kind)=>(scope==='public'||scope==='camper'&&row.public)&&import.meta.env.PROD?'/presentation-files/'+row.id+'/'+kind:root+row.id+'/files/'+kind+'/'
   useEffect(()=>{
     if(!preview)return
@@ -26,18 +40,18 @@ export default function PresentationLibrary({scope='public'}) {
     return()=>{active=false;controller.abort();if(url)URL.revokeObjectURL(url);setPreviewUrl('')}
   },[preview,root])
   const change=(name,value)=>setFields(old=>({...old,[name]:value}))
-  const start=(row)=>{setFields(row?{...empty,...row,category:row.category_id,programme:row.programme||''}:empty);setEditing(row||{});setError('')}
+  const start=(row,opening=false)=>{setFields(presentationFields(row,data,opening));setEditing(row||{});setError('')}
   const send=async (row,action,event)=>{
     event?.preventDefault()
     if(busy)return
+    const form=action?null:new FormData(event.target)
     setBusy(true);setError('');setProgress(0)
     try {
       const csrf=await readCsrfToken(await fetch(base+'/studio/auth/csrf/',{credentials:'include',cache:'no-store'}))
       const url=base+'/presentations/manage/'+(row?.id?row.id+'/':'')
       if(action)await readApiResponse(await fetch(url,{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify({action})}))
       else {
-        const form=new FormData(event.target)
-        for(const [key,value] of Object.entries(fields))if(Object.keys(empty).includes(key))form.set(key,typeof value==='boolean'?String(value):value)
+        for(const [key,value] of Object.entries(fields))if(Object.keys(emptyPresentation).includes(key))form.set(key,typeof value==='boolean'?String(value):value)
         await new Promise((resolve,reject)=>{
           const xhr=new XMLHttpRequest();xhr.open(row?.id?'PATCH':'POST',url);xhr.withCredentials=true;xhr.setRequestHeader('X-CSRFToken',csrf)
           xhr.upload.onprogress=e=>{if(e.lengthComputable)setProgress(Math.round(e.loaded/e.total*100))}
@@ -47,20 +61,45 @@ export default function PresentationLibrary({scope='public'}) {
         })
       }
       setEditing(null);refresh(n=>n+1)
-    }catch(e){setError(e.message);if(e.status===403){setData(null);setEditing(null);setPreview(null)}}finally{setBusy(false)}
+    }catch(e){setError(e.message);if(e.status===403){setResponse(null);setEditing(null);setPreview(null)}}finally{setBusy(false)}
   }
   const filter=(setter,value)=>{setter(value);setPage(1)}
-  return <section className="presentation-library"><header><span className="pl-kicker">DAARUL ISLAM CAMP</span><h1>{manage?'Camp Presentations':'DIC ’26 — Camp Presentations'}</h1><p>{manage?'Upload, review and publish authorised learning materials.':'Revisit the knowledge, insights and lessons shared during Daarul Islam Camp.'}</p></header>
-    {error&&<p role="alert">{error}</p>}
-    {shared&&<button type="button" onClick={()=>setShared('')}>Browse all presentations</button>}{data&&<><div className="pl-controls"><input aria-label="Search titles or speakers" placeholder="Search presentations" value={q} onChange={e=>filter(setQ,e.target.value)}/><select aria-label="Category" value={category} onChange={e=>filter(setCategory,e.target.value)}><option value="">All categories</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="Camp edition" value={edition} onChange={e=>filter(setEdition,e.target.value)}><option value="">All camp editions</option>{data.editions.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><input aria-label="Presentation date" type="date" value={date} onChange={e=>filter(setDate,e.target.value)}/><select aria-label="Sort presentations" value={sort} onChange={e=>filter(setSort,e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
-      {manage&&data.permissions.edit&&!editing&&<button className="button" onClick={()=>start(null)}>＋ Upload presentation</button>}
-      {editing&&<form className="pl-form" onSubmit={e=>send(editing,null,e)}><h2>{editing.id?'Edit draft':'New presentation'}</h2><label>Camp edition<select required value={fields.edition} onChange={e=>{change('edition',e.target.value);change('programme','')}}><option value="">Choose edition</option>{data.editions.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Programme (optional)<select value={fields.programme} onChange={e=>{const p=data.programmes.find(x=>String(x.id)===e.target.value);setFields(old=>({...old,programme:e.target.value,...(p?{session:p.title||p.description,speaker:p.lecturer,date:p.date}:{})}))}}><option value="">Enter details manually</option>{data.programmes.filter(p=>String(p.edition_id)===String(fields.edition)).map(p=><option key={p.id} value={p.id}>{p.title||p.description}</option>)}</select></label>
-      {['title','speaker','session','description','date'].map(k=><label key={k}>{k[0].toUpperCase()+k.slice(1)}<input required={['title','speaker','date'].includes(k)} type={k==='date'?'date':'text'} value={fields[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Category<select required value={fields.category} onChange={e=>change('category',e.target.value)}><option value="">Choose category</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label>Original PowerPoint or PDF<input type="file" name="original" accept=".ppt,.pptx,.pdf" required={!editing.id}/></label><label>Optional PDF version<input type="file" name="pdf" accept=".pdf"/></label><label>Optional cover image<input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp"/></label><label>Visibility<select value={fields.visibility} onChange={e=>change('visibility',e.target.value)}><option value="private">Private draft</option><option value="public">Public</option><option value="campers">Campers only</option></select></label><label><input type="checkbox" checked={fields.distribution_authorised} onChange={e=>change('distribution_authorised',e.target.checked)}/> Speaker has authorised distribution</label><small>Files up to 20 MiB each. PowerPoint files download in their original format.</small>{busy&&<progress value={progress} max="100"/>}<div><button className="button" disabled={busy}>Save draft</button> <button type="button" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button></div></form>}
-      {!data.results.length&&<p>No presentations match your search.</p>}
-      <div className="pl-grid">{data.results.map(row=><article key={row.id}>{row.has_cover&&<img loading="lazy" src={link(row,'cover')} alt=""/>}<small>{row.category} · {row.date}</small><h2>{row.title}</h2><p>{row.speaker}{row.session&&' · '+row.session}</p><p>{row.description}</p>{manage&&<small>{row.status} · {row.visibility}</small>}<div className="pl-actions">{row.has_pdf&&<button onClick={()=>setPreview(row)}>View PDF</button>}<a href={link(row,'original')} download>Download {row.format}</a>{scope==='public'&&<a href={'/dic/presentations?presentation='+row.id}>Shareable page</a>}{manage&&row.status==='draft'&&data.permissions.edit&&<button onClick={()=>start(row)}>Edit / replace</button>}{manage&&data.permissions.publish&&row.status==='draft'&&row.distribution_authorised&&row.visibility!=='private'&&<button disabled={busy} onClick={()=>send(row,'publish')}>Publish</button>}{manage&&data.permissions.publish&&row.status==='published'&&<button disabled={busy} onClick={()=>send(row,'unpublish')}>Unpublish</button>}{manage&&data.permissions.archive&&row.status==='draft'&&<button disabled={busy} onClick={()=>send(row,'archive')}>Archive</button>}</div></article>)}</div>
-      <div className="pl-actions"><button disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous</button><span>Page {page}</span><button disabled={!data.next} onClick={()=>setPage(n=>n+1)}>Next</button></div>
+  const clearFilters=()=>{setQ('');setQuery('');setCategory('');setEdition('');setDate('');setSort('newest');setPage(1)}
+  const editable=manage&&data?.permissions?.edit
+  return <section className="presentation-library" data-scope={scope}>
+    <header className="pl-heading"><div><span className="pl-kicker">DIC ’26</span><h1>Camp Presentations</h1></div>
+      {editable&&!editing&&!emptyLibrary&&<button className="pl-primary" type="button" onClick={()=>start(null)}>＋ Upload presentation</button>}
+    </header>
+    {error&&<p className="pl-error" role="alert">{error}</p>}
+    {shared&&<button className="pl-secondary" type="button" onClick={()=>setShared('')}>← Browse all presentations</button>}
+    {data&&!editing&&!shared&&!emptyLibrary&&<><div className="pl-controls">
+      <div className="pl-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input aria-label="Search titles or speakers" placeholder="Search presentations" value={q} onChange={e=>filter(setQ,e.target.value)}/>{q&&<button type="button" aria-label="Clear search" onClick={()=>{filter(setQ,'');setQuery('')}}>×</button>}</div>
+      <button className="pl-secondary" type="button" aria-expanded={filtersOpen} aria-controls="pl-filters" onClick={()=>setFiltersOpen(open=>!open)}>Filters{filterCount>0&&' · '+filterCount}<span aria-hidden="true">{filtersOpen?'−':'+'}</span></button>
+    </div>
+      <div id="pl-filters" className="pl-filters" hidden={!filtersOpen}><label>Category<select value={category} onChange={e=>filter(setCategory,e.target.value)}><option value="">All categories</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Camp edition<select value={edition} onChange={e=>filter(setEdition,e.target.value)}><option value="">All editions</option>{data.editions.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Presentation date<input type="date" value={date} onChange={e=>filter(setDate,e.target.value)}/></label><label>Sort presentations<select value={sort} onChange={e=>filter(setSort,e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>
     </>}
-    {preview&&<section className="pl-preview"><h2>{preview.title}</h2><button onClick={()=>setPreview(null)}>Close preview</button><a href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a>{previewUrl?<iframe title="Presentation PDF" sandbox="" src={previewUrl}/>:<p role="status">Preparing PDF…</p>}</section>}
+    {data&&editing&&<form className="pl-form" onSubmit={e=>send(editing,null,e)}>
+      <header className="pl-form-heading"><h2>{editing.id?'Edit draft':'New presentation'}</h2><button className="pl-secondary" type="button" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button></header>
+      <fieldset disabled={busy}><label className="pl-upload"><span className="pl-upload-icon"><SlideIcon small/></span><strong>Original PowerPoint or PDF</strong><input type="file" name="original" accept=".ppt,.pptx,.pdf" required={!editing.id}/><small>Up to 20 MiB per file</small></label>
+      <div className="pl-field-grid"><label className="pl-wide">Title<input required value={fields.title} onChange={e=>change('title',e.target.value)}/></label><label>Camp edition<select required value={fields.edition} onChange={e=>{change('edition',e.target.value);change('programme','')}}><option value="">Choose edition</option>{data.editions.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label>Programme (optional)<select value={fields.programme} onChange={e=>{const p=data.programmes.find(x=>String(x.id)===e.target.value);setFields(old=>({...old,programme:e.target.value,...(p?{session:p.title||p.description,speaker:p.lecturer,date:p.date}:{})}))}}><option value="">Enter details manually</option>{data.programmes.filter(p=>String(p.edition_id)===String(fields.edition)).map(p=><option key={p.id} value={p.id}>{p.title||p.description}</option>)}</select></label>
+      <label>Speaker<input required value={fields.speaker} onChange={e=>change('speaker',e.target.value)}/></label><label>Date<input required type="date" value={fields.date} onChange={e=>change('date',e.target.value)}/></label><label>Category<select required value={fields.category} onChange={e=>change('category',e.target.value)}><option value="">Choose category</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Visibility<select value={fields.visibility} onChange={e=>change('visibility',e.target.value)}><option value="private">Private draft</option><option value="public">Public</option><option value="campers">Campers only</option></select></label></div>
+      <details className="pl-optional"><summary>More details & files</summary><div className="pl-field-grid"><label>Session<input value={fields.session} onChange={e=>change('session',e.target.value)}/></label><label>Optional PDF version<input type="file" name="pdf" accept=".pdf"/></label><label>Optional cover image<input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp"/></label><label className="pl-wide">Description<textarea rows="2" value={fields.description} onChange={e=>change('description',e.target.value)}/></label></div></details>
+      <label className="pl-consent"><input type="checkbox" checked={fields.distribution_authorised} onChange={e=>change('distribution_authorised',e.target.checked)}/> Speaker has authorised distribution</label></fieldset>
+      {busy&&<div className="pl-progress"><progress aria-label="Upload progress" value={progress} max="100"/><span>{progress}%</span></div>}
+      <button className="pl-primary" type="submit" disabled={busy}>{busy?'Saving…':'Save draft'}</button>
+    </form>}
+    {loading&&!editing&&<p className="pl-loading" role="status">Loading presentations…</p>}
+    {data&&!editing&&!loading&&<>
+      {!data.results.length&&<div className="pl-empty">
+        {emptyLibrary&&editable?<><div className="pl-empty-mark"><SlideIcon/></div><div><span className="pl-kicker">First upload</span><h2>Opening Session Slides</h2><p>Add your slides to the library.</p><div className="pl-actions"><button className="pl-primary" type="button" onClick={()=>start(null,true)}>Upload opening session slides</button><button className="pl-secondary" type="button" onClick={()=>start(null)}>Upload another presentation</button></div></div></>:<><div className="pl-empty-mark"><SlideIcon/></div><div><h2>{filtered?'No matching presentations':'No presentations yet'}</h2>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div></>}
+      </div>}
+      {data.results.length>0&&<div className="pl-grid">{data.results.map(row=><article key={row.id}>
+        <div className="pl-card-art">{row.has_cover?<img loading="lazy" src={link(row,'cover')} alt=""/>:<SlideIcon/>}<span>{row.format}</span></div>
+        <div className="pl-card-body"><div className="pl-card-meta"><small>{row.category} · {row.date}</small>{manage&&<span className="pl-status" data-status={row.status}>{row.status} · {row.visibility}</span>}</div><h2>{row.title}</h2><p>{row.speaker}{row.session&&' · '+row.session}</p>{row.description&&<p className="pl-description">{row.description}</p>}
+        <div className="pl-actions">{row.has_pdf&&<button className="pl-secondary" type="button" onClick={()=>setPreview(row)}>View PDF</button>}<a className="pl-secondary" href={link(row,'original')} download>Download {row.format}</a>{scope==='public'&&<a className="pl-secondary" href={'/dic/presentations?presentation='+row.id}>Shareable page</a>}{manage&&row.status==='draft'&&data.permissions.edit&&<button className="pl-secondary" onClick={()=>start(row)}>Edit / replace</button>}{manage&&data.permissions.publish&&row.status==='draft'&&row.distribution_authorised&&row.visibility!=='private'&&<button className="pl-primary" disabled={busy} onClick={()=>send(row,'publish')}>Publish</button>}{manage&&data.permissions.publish&&row.status==='published'&&<button className="pl-secondary" disabled={busy} onClick={()=>send(row,'unpublish')}>Unpublish</button>}{manage&&data.permissions.archive&&row.status==='draft'&&<button className="pl-secondary" disabled={busy} onClick={()=>send(row,'archive')}>Archive</button>}</div></div></article>)}</div>}
+      {paginated&&<nav className="pl-pagination" aria-label="Presentation pages"><button className="pl-secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous</button><span>Page {page}</span><button className="pl-secondary" disabled={!data.next} onClick={()=>setPage(n=>n+1)}>Next</button></nav>}
+    </>}
+    {data&&preview&&<section className="pl-preview"><h2>{preview.title}</h2><div className="pl-actions"><button className="pl-secondary" onClick={()=>setPreview(null)}>Close preview</button><a className="pl-secondary" href={link(preview,'pdf')} target="_blank" rel="noopener noreferrer">Open PDF</a></div>{previewUrl?<iframe title="Presentation PDF" sandbox="" src={previewUrl}/>:<p role="status">Preparing PDF…</p>}</section>}
   </section>
 }
