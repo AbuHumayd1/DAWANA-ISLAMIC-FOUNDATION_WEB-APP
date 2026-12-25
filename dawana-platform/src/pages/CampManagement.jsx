@@ -215,12 +215,12 @@ export function AnnouncementEditor({ row, busy, onSave, onCancel, canPublish = f
     try { onSave(draftPayload(values, row), canPublish && event.nativeEvent.submitter?.value === 'review') } catch (failure) { setError(failure.message) }
   }}><h2>{row ? 'Edit announcement draft' : 'New announcement'}</h2><fieldset disabled={busy}>
     <label className="cm-field">Title<input required maxLength={160} value={values.title} onChange={update('title')} /></label>
-    <label className="cm-field">Content<textarea required rows={6} maxLength={5000} value={values.body} onChange={update('body')} /></label>
+    <label className="cm-field">Content<textarea required rows={4} maxLength={5000} value={values.body} onChange={update('body')} /></label>
     <details className="cm-announcement-options" ><summary>{values.starts_at || values.ends_at ? 'Scheduled visibility' : 'Schedule (optional)'}</summary>
       <div className="cm-filters"><label>Visible from<input type="datetime-local" step="1" value={values.starts_at} onChange={update('starts_at')} /></label><label>Visible until<input type="datetime-local" step="1" value={values.ends_at} onChange={update('ends_at')} /></label></div>
       <small>Device local time. Blank means no limit.</small></details>
     <details className="cm-announcement-options"><summary>Preview</summary><AnnouncementPreview title={values.title} body={values.body} /></details>
-    <div className="cm-actions"><button type="submit" value="draft" className={canPublish ? 'cm-announcement-secondary' : 'ops-button ops-button-primary'}>{busy ? 'Saving…' : 'Save draft'}</button>{canPublish && <button className="ops-button ops-button-primary" type="submit" value="review">Review &amp; publish</button>}<button type="button" onClick={onCancel}>Cancel</button></div></fieldset>{error && <p role="alert">{error}</p>}
+    <div className="cm-actions">{canPublish && <button className="ops-button ops-button-primary" type="submit" value="review">{busy ? 'Saving…' : 'Review & publish'}</button>}<button type="submit" value="draft" className={canPublish ? 'cm-announcement-secondary' : 'ops-button ops-button-primary'}>{busy ? 'Saving…' : 'Save draft'}</button><button type="button" onClick={onCancel}>Cancel</button></div></fieldset>{error && <p role="alert">{error}</p>}
   </form>
 }
 

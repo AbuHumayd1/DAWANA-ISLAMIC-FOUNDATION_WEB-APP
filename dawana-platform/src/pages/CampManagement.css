@@ -53,7 +53,10 @@
 .cm-announcements .cm-announcement-state { text-transform:capitalize; font-size:.75rem; border:1px solid var(--line); border-radius:99px; padding:.25rem .55rem; color:var(--heading); }
 .cm-announcements .cm-announcement-state[data-state="visible"] { background:var(--ops-ex-accent,#103e30); color:var(--ops-ex-on-accent,#fff); border-color:transparent; }
 .cm-announcements .cm-announcement-options { margin-block:.25rem; }
-.cm-announcements .cm-announcement-options summary { cursor:pointer; min-height:44px; padding-block:10px; font-weight:600; font-size:.85rem; }
+.cm-announcements .cm-announcement-options summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; min-height:44px; padding-block:8px; font-weight:600; font-size:.85rem; }
+.cm-announcements .cm-announcement-options summary::-webkit-details-marker { display:none; }
+.cm-announcements .cm-announcement-options summary::after { content:"+"; font-size:1.1rem; }
+.cm-announcements .cm-announcement-options[open] summary::after { content:"−"; }
 .cm-announcements .cm-announcement-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .5rem; }
 .cm-announcements .cm-announcement-modal .cm-form { border:0; padding:0; margin:0; background:transparent; box-shadow:none; }
 .cm-announcements .cm-announcement-modal .cm-form h2 { margin:0; }
@@ -66,5 +69,6 @@
   .cm-announcements .cm-announcement-toolbar { display:grid; grid-template-columns:minmax(0,1fr); }
   .cm-announcements .cm-status-tabs button { flex:1; }
   .cm-announcements .cm-record-list > li > div { flex-basis:100%; }
-  .cm-announcements .cm-announcement-modal .cm-actions { display:grid; grid-template-columns:1fr; }
+  .cm-announcements .cm-announcement-modal .cm-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .cm-announcements .cm-announcement-modal .cm-actions > button:first-child:nth-last-child(3) { grid-column:1/-1; }
 }
