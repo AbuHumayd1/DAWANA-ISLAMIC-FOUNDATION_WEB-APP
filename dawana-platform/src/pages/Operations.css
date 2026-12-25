@@ -610,7 +610,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-app .ops-button-primary:hover:not(:disabled), .ops-app .cm-form button[type="submit"]:hover:not(:disabled) {
   color:#fff; background:var(--ops-action-hover);
 }
-.ops-app .ops-button-secondary:hover:not(:disabled), .ops-app .cm-page button[type="button"]:hover:not(:disabled) {
+.ops-app .ops-button-secondary:hover:not(:disabled), .ops-app .cm-page button[type="button"]:not(.ops-button-primary):hover:not(:disabled) {
   color:var(--heading); background:var(--panel-green); border-color:var(--ops-green);
 }
 .ops-app button:disabled { cursor:not-allowed; opacity:.58; }
@@ -667,7 +667,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-app.ops-executive {
   --ops-ex-canvas:#f7f8f5; --ops-ex-surface:#fff; --ops-ex-text:#172420;
   --ops-ex-muted:#52665c; --ops-ex-border:#dce4df; --ops-ex-accent:#103e30;
-  --ops-ex-on-accent:#fff; --ops-ex-soft:#e9f2ed; --ops-ex-gold:#b79b58;
+  --ops-ex-on-accent:#fff; --ops-ex-accent-hover:#0b3025; --ops-ex-soft:#e9f2ed; --ops-ex-gold:#b79b58;
   --panel:var(--ops-ex-surface); --page:var(--ops-ex-canvas); --heading:var(--ops-ex-text);
   --text-muted:var(--ops-ex-muted); --line:var(--ops-ex-border); --ops-line:var(--ops-ex-border);
   --panel-green:var(--ops-ex-soft); --panel-soft:var(--ops-ex-canvas);
@@ -679,7 +679,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 [data-theme="dark"] .ops-app.ops-executive,.ops-app.ops-executive[data-theme="dark"] {
   --ops-ex-canvas:#0d1512; --ops-ex-surface:#15211c; --ops-ex-text:#e8ede9;
   --ops-ex-muted:#a9bcb1; --ops-ex-border:#32483c; --ops-ex-accent:#6bc5a0;
-  --ops-ex-on-accent:#10251b; --ops-ex-soft:#20372b;
+  --ops-ex-on-accent:#10251b; --ops-ex-accent-hover:#87d7b6; --ops-ex-soft:#20372b;
 }
 .ops-executive .ops-topbar{min-height:64px;padding:8px 22px;gap:12px;background:var(--ops-ex-surface);border-color:var(--ops-ex-border);flex-wrap:nowrap}
 .ops-executive .ops-top-brand{flex:0 1 auto;min-width:0}
@@ -735,6 +735,17 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-executive .ops-table th{font-size:11px;font-weight:650;letter-spacing:.035em;background:var(--ops-ex-canvas)}
 .ops-executive .ops-button{font-size:13px;font-weight:600;min-height:36px;padding:7px 12px;border-radius:8px}
 .ops-executive .ops-button-primary{background:var(--ops-ex-accent);color:var(--ops-ex-on-accent)!important}
+/* The generic Camp Management button rule is more specific than the
+   shared primary style. Explicitly retain the semantic theme pair in
+   the resting and hover states, including native dialog actions. */
+.ops-app.ops-executive .cm-page .ops-button-primary {
+  background:var(--ops-ex-accent); color:var(--ops-ex-on-accent)!important;
+  border-color:var(--ops-ex-accent);
+}
+.ops-app.ops-executive .cm-page .ops-button-primary:hover:not(:disabled) {
+  background:var(--ops-ex-accent-hover); color:var(--ops-ex-on-accent)!important;
+  border-color:var(--ops-ex-accent-hover);
+}
 .ops-executive .ops-pill{font-size:11px;font-weight:600;padding:4px 8px}
 .ops-executive :is(button,a,input,select,summary):focus-visible{outline:2px solid #b79b58;outline-offset:3px}
 .ops-executive .cm-page{gap:14px}
