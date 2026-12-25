@@ -43,7 +43,7 @@
 .cm-announcements .cm-heading h2 { margin:0; }
 .cm-announcements .cm-announcement-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-block:16px 6px; }
 .cm-announcements .cm-status-tabs { display:flex; gap:6px; flex-wrap:wrap; }
-.cm-announcements .cm-status-tabs button[aria-pressed="true"] { background:var(--ops-ex-accent,#103e30); color:var(--ops-ex-on-accent,#fff); outline:none; }
+.cm-announcements .cm-status-tabs button[aria-pressed="true"] { background:var(--ops-ex-accent,#103e30); color:var(--ops-ex-on-accent,#fff); }
 .cm-announcements .cm-announcement-search { display:flex; gap:6px; flex:1 1 240px; max-width:440px; min-width:0; }
 .cm-announcements .cm-announcement-search input { flex:1; min-width:0; }
 .cm-announcements .cm-announcement-records { margin:0; }
