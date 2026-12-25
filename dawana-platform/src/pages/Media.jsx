@@ -153,11 +153,11 @@ export default function Media() {
       <header className="media-library-heading"><span className="eyebrow">Foundation Media</span><h1>Media Library</h1></header>
       <nav className="media-clean-collections" aria-label="Media library collections">
         {publicCollections.map(row => <button type="button" key={row.id} aria-current={selected === row.id ? 'page' : undefined}
-          className={row.id === 'dic' ? 'media-dic-tab' : undefined}
-          onClick={() => choose(row.id)}>{row.id === 'dic' && <span className="media-dic-badge" aria-hidden="true">DIC</span>}<strong>{row.name}</strong></button>)}
+          className={row.id === 'dic' ? 'media-dic-tab' : undefined} aria-label={row.name}
+          onClick={() => choose(row.id)}><strong>{{dic:'DIC',videos:'Videos',audio:'Audio',ramadan:'Ramadan Tafseer',shorts:'Shorts',other:'Programmes',live:'Live'}[row.id] || row.name}</strong></button>)}
       </nav>
       <div className="media-clean-results" id="media-archive">
-        <div className={dicSelected ? 'media-clean-results-header media-dic-heading' : 'media-clean-results-header'}><div>{dicSelected&&<span className="media-dic-label">DIC MEDIA</span>}<h2>{dicSelected ? 'Daarul Islam Camp' : selectedCollection.name}</h2></div>
+        <div className={dicSelected ? 'media-clean-results-header media-dic-heading' : 'media-clean-results-header'}><div><h2>{dicSelected ? 'Daarul Islam Camp' : selectedCollection.name}</h2></div>
           {formats.length > 1 && <div className="media-clean-format" role="group" aria-label="Filter collection format">
             {formats.map(value => <button key={value} type="button" aria-pressed={format === value}
               onClick={() => setFormat(value)}>{{all:'All',presentations:'Presentations',audio:'Audio',videos:'Videos'}[value]}</button>)}

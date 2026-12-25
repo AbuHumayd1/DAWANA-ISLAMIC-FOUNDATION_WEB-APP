@@ -9,13 +9,12 @@
 .media-clean-collections button strong{font-size:14px;line-height:1.2;font-weight:650;overflow-wrap:anywhere}
 .media-clean-collections button[aria-current=page]{background:#103e30;border-color:#103e30;color:#fff}
 .media-clean-collections .media-dic-tab:not([aria-current=page]){border-color:#b79b58;background:#fcfaf3}
-.media-dic-badge{flex:none;border-radius:5px;background:#ede4cd;color:#70551f;font-size:10px;font-weight:800;padding:3px 5px;line-height:1.2}
+.media-clean-collections .media-dic-tab{min-width:58px;justify-content:center}
 .media-clean-collections button:focus-visible,.media-clean-format button:focus-visible,.media-clean-entry button:focus-visible{outline:3px solid #bb9651;outline-offset:3px}
 .media-clean-results{margin-top:22px}
 .media-clean-results-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:17px}
 .media-clean-results-header h2{font:normal clamp(23px,3vw,31px)/1.2 Georgia,serif;color:#164a35;margin:0}
 .media-dic-heading{padding:14px 16px;background:#e5eee6;border:1px solid #c8dbcc;border-radius:12px}
-.media-dic-label{display:block;color:#806528;font-size:10px;letter-spacing:.12em;font-weight:800;margin-bottom:4px}
 .media-recordings-heading{font:650 1.15rem/1.3 Outfit,Inter,system-ui,sans-serif;color:#164a35;margin:20px 0 10px}
 .media-clean-format{display:flex;gap:6px;flex-wrap:wrap}
 .media-clean-format button{cursor:pointer;min-height:44px;padding:8px 13px;border-radius:8px;border:1px solid #bfcfc0;background:#fff;color:#1c5237;font:inherit;font-size:13px;font-weight:700}
@@ -44,7 +43,7 @@
 :root[data-theme=dark] .media-clean-collections button[aria-current=page]{background:#397652;border-color:#7dac86;color:#fff}
 :root[data-theme=dark] .media-clean-collections .media-dic-tab:not([aria-current=page]){background:#26392e;border-color:#b79b58}
 :root[data-theme=dark] .media-dic-heading{background:#23372b;border-color:#48604f}
-:root[data-theme=dark] :is(.media-dic-label,.media-library-heading .eyebrow){color:#e3bd77}
+:root[data-theme=dark] .media-library-heading .eyebrow{color:#e3bd77}
 :root[data-theme=dark] .media-collection-entry-copy a{color:#b1e1bc}
 :root[data-theme=dark] .media-collection-audio{background:#294837}
 
