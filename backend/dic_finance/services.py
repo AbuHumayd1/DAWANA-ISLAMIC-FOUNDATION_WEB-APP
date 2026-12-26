@@ -400,6 +400,10 @@ def _text(value, label, limit, *, required=False):
         value = ''
     if not isinstance(value,str) or len(value.strip())>limit or (required and not value.strip()):
         raise ValidationError(f'Enter {label} (up to {limit} characters).')
+    # PostgreSQL text cannot contain a NUL, and unpaired UTF-16 surrogates
+    # cannot be encoded into its UTF-8 text storage. Reject before saving.
+    if '\x00' in value or any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ValidationError(f'Enter valid text for {label}.')
     return value.strip()
 
 
