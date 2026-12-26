@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
+import { createRefreshLoop, openQuestWakeup, questPollDelay } from './questSync'
 import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, sharedJudgeLink, hifzReportUrl, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
@@ -602,6 +603,9 @@ export default function CompetitionCentre({user}){
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const projectorMutation=useRef(0)
+  const questSignal=useRef(null)
+  const latestVersion=useRef(-1)
+  const questActionPending=useRef(false)
   const host=user.permissions.competition_host
   const canBank=user.permissions.competition_bank||user.permissions.competition_review
   const judge=user.permissions.competition_judge
@@ -619,41 +623,46 @@ export default function CompetitionCentre({user}){
   useEffect(()=>{
     setGame(null); setLinks([]);setEditingSetup(false)
     if(!id)return
-    let stopped=false,timer
+    let stopped=false
+    latestVersion.current=-1
     const controller=new AbortController()
     const fetchState=createStatePoll(path=>getOfficial(path,{signal:controller.signal}))
     async function poll(){
-      timer=null
       let delay=1500
       const projectorEpoch=projectorMutation.current
       try {
         const result=await fetchState(eventPath(id))
+        delay=questPollDelay(result,delay)
         if(result.question_scoring)delay=650
         delay=competitionPollDelay(delay,result)
-        if(!stopped)setGame(g=>{
-          if(g && result.version<g.version)return g
-          // Keep the locally completed issuance or revocation when an older GET returns.
-          const projector_access_id=g?.id===result.id && projectorEpoch!==projectorMutation.current
-            ? g.projector_access_id : result.projector_access_id
-          return {...result,projector_access_id,receivedAt:Date.now()}
-        })
-      }
-      catch(e){
-        if(stopped)return
-        setError(e.message)
-        if(e.status===404 && tab==='quest'){
-          setGame(null)
-          return
+        if(!stopped){
+          latestVersion.current=Math.max(latestVersion.current,result.version)
+          setGame(g=>{
+            if(g && result.version<g.version)return g
+            // Keep the locally completed issuance or revocation when an older GET returns.
+            const projector_access_id=g?.id===result.id && projectorEpoch!==projectorMutation.current
+              ? g.projector_access_id : result.projector_access_id
+            return {...result,projector_access_id,receivedAt:Date.now()}
+          })
         }
       }
-      if(!stopped)timer=setTimeout(poll,delay)
+      catch(e){
+        if(stopped)return null
+        setError(e.message)
+        if((e.status===404 && tab==='quest') || e.status===401 || e.status===403){
+          setGame(null)
+          return null
+        }
+      }
+      return stopped ? null : delay
     }
-    function visible() {
-      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
-    }
+    const loop=createRefreshLoop(poll)
+    const signal=tab==='quest'?openQuestWakeup(id,version=>{if(version>latestVersion.current)loop.wake()}):null
+    questSignal.current=signal
+    function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
-    poll()
-    return()=>{document.removeEventListener('visibilitychange',visible);stopped=true;clearTimeout(timer);controller.abort()}
+    loop.start()
+    return()=>{document.removeEventListener('visibilitychange',visible);stopped=true;loop.stop();controller.abort();signal?.close();if(questSignal.current===signal)questSignal.current=null}
   },[id,tab])
   const [projector,setProjector] = useState(null)
   const projectorUrl = projector?.id === id && projector?.accessId === game?.projector_access_id ? projector?.url : null
@@ -665,7 +674,33 @@ export default function CompetitionCentre({user}){
     } catch { /* The link remains available until the host leaves this page. */ }
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
-  function action(action,extra={}){return run(async()=>{const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra});if(next.id)setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g);if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'));if(action==='reset_open_play'||action==='switch_fixture')setLinks([]);if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}));if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action))await load()})}
+  async function action(action,extra={}){
+    const quest=game.kind==='quest'
+    const signal=questSignal.current
+    if(quest && questActionPending.current)return false
+    if(quest)questActionPending.current=true
+    try{return await run(async()=>{
+      const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra},quest?{reuseCsrf:true}:undefined)
+      if(next.id){
+        latestVersion.current=Math.max(latestVersion.current,next.version)
+        setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)
+        // Only a successful server response wakes other windows. They fetch
+        // their own role-specific state and never receive host answer keys.
+        if(quest && next.id===id && questSignal.current===signal)signal?.publish(next.version)
+      }
+      if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'))
+      if(action==='reset_open_play'||action==='switch_fixture')setLinks([])
+      if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}))
+      if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action)){
+        // Pause/resume already returns the authoritative match state; refreshing
+        // the tournament list/roster must not block the next host interaction.
+        if(quest && ['pause','resume'].includes(action)){
+          if(next.id===id)setEvents(list=>list.map(event=>event.id===id?{...event,phase:next.phase,paused:next.paused}:event))
+        }
+        else await load()
+      }
+    })}finally{if(quest)questActionPending.current=false}
+  }
   function issue(role,seat){
     const view=role==='participant'?window.open('', 'dic-hifz-participant-'+id, 'popup,width=580,height=760'):null
     run(async()=>{
