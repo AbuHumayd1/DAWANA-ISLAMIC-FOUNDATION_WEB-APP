@@ -19,13 +19,30 @@ const slides = {results:[publicSlide,privateSlide],categories:[{id:1,name:'Theme
 const recording = item=>({id:Number(item),kind:'audio',title:'Synthetic recording '+item,lecturer:'Example lecturer',
   session:'Camp lecture',description:'',url:'/api/v1/dic/participant/recordings/audio/'+item+'/?item_id='+item})
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms))
+// A valid, empty single-page PDF avoids PDF-viewer fallback to an HTML error.
+function fixturePdf() {
+  let text='%PDF-1.4\n',offsets=[0]
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Contents 4 0 R >>','<< /Length 0 >>\nstream\nendstream']
+  objects.forEach((object,i)=>{offsets.push(Buffer.byteLength(text));text+=(i+1)+' 0 obj\n'+object+'\nendobj\n'})
+  const xref=Buffer.byteLength(text)
+  text+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(value=>String(value).padStart(10,'0')+' 00000 n \n').join('')
+  return text+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
+}
 async function scenario(browser,width,theme) {
   const context=await browser.newContext({viewport:{width,height:844},hasTouch:width<700,isMobile:width<700,
-    serviceWorkers:'block',reducedMotion:'reduce',acceptDownloads:true})
+    reducedMotion:'reduce',acceptDownloads:true})
   const page=await context.newPage(),errors=[],requests=[]
   let denySlides=false,emptySlides=false,denyRecordings=false,signedIn=true,slowFirst=false
-  page.on('pageerror',e=>errors.push(e.message))
-  await context.addInitScript(theme=>localStorage.setItem('dic-camper-appearance',theme),theme)
+  page.on('pageerror',e=>{errors.push(e.message);console.error('Page error',e.stack)})
+  await context.addInitScript(theme=>{
+    if(window.top!==window)return
+    localStorage.setItem('dic-camper-appearance',theme)
+    // Playwright's generic serviceWorkers:'block' init accesses the API in
+    // sandboxed PDF frames and throws SecurityError. Limit our test-only
+    // registration stub to the top-level document instead.
+    if(navigator.serviceWorker)navigator.serviceWorker.register=async()=>({})
+  },theme)
   await page.route('**/*',async route=>{
     const req=route.request(),u=new URL(req.url())
     if(u.origin!==base)return route.abort()
@@ -42,8 +59,8 @@ async function scenario(browser,width,theme) {
     }
     if(u.pathname.includes('/files/')||u.pathname.startsWith('/presentation-files/')){
       requests.push({type:'file',url:u.pathname})
-      return route.fulfill({status:200,contentType:'application/pdf',body:'%PDF-1.4\n%%EOF',
-        headers:{'Content-Disposition':'attachment; filename="sample.pdf"'}}).catch(()=>{})
+      return route.fulfill({status:200,contentType:'application/pdf',body:fixturePdf(),
+        headers:{'Content-Disposition':(u.pathname.includes('/original')?'attachment':'inline')+'; filename="sample.pdf"'}}).catch(()=>{})
     }
     if(u.pathname.endsWith('/participant/resources/')){
       const item=u.searchParams.get('item_id');requests.push({type:'recordings',item})

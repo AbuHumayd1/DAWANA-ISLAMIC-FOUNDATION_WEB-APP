@@ -42,3 +42,5 @@
 }
 .cp-learning-empty { padding:18px; margin:0; border:1px solid var(--lr-line); border-radius:12px; background:var(--lr-surface); color:var(--lr-muted); }
 .cp-learning .pl-error p { margin:0 0 8px; }
+
+.cp-learning .pl-file-type { white-space:nowrap; padding-inline:4px; }
