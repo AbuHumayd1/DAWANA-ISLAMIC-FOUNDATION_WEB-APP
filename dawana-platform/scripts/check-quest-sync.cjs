@@ -6,6 +6,8 @@ const path=require('node:path')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
 const base = process.env.QUEST_TEST_URL || 'http://127.0.0.1:5196'
 const baseline = process.env.QUEST_BASELINE === '1'
+const getJitter = process.env.QUEST_GET_JITTER === '1'
+const getDelays = [60,150,280,115,390,180,95,220]
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const teams=[{id:1,name:'Synthetic A',colour:'#103E30'},{id:2,name:'Synthetic B',colour:'#B79B58'}]
 const quantile=(xs,q)=>[...xs].sort((a,b)=>a-b)[Math.ceil(xs.length*q)-1]
@@ -17,7 +19,7 @@ async function scenario(browser, separate, width) {
     selected:0,question:{prompt:'Synthetic question',options:['Wrong answer','Right answer','Third','Fourth'],correct:1},
     deadline:Date.now()/1000+120,answer_generation:0,matches:[],available_fixtures:[],pairings:[teams],projector_access_id:1}
   const errors=[],metrics=[],posts=[],gets=[],publicPayloads=[],csrfRequests=[]
-  let displayRequests=0,hostRequests=0, maxParallel=0,parallel=0,deny=false
+  let displayRequests=0,hostRequests=0, maxParallel=0,parallel=0,deny=false,requests=0
   async function handler(route) {
     const request=route.request(),url=new URL(request.url()),method=request.method()
     if(url.origin!==base)return route.abort()
@@ -72,11 +74,12 @@ async function scenario(browser, separate, width) {
       const data=projection()
       const revision='v'+data.version+'-'+data.role
       const compact=url.searchParams.get('sync')===revision
-      if(isDisplay){displayRequests++;parallel++;maxParallel=Math.max(maxParallel,parallel);gets.push({version:data.version,compact});publicPayloads.push(compact?{unchanged:true}:data)}
+      const reply=compact?{unchanged:true,sync_revision:revision,version:data.version,server_time:data.server_time}:{...data,sync_revision:revision}
+      if(isDisplay){displayRequests++;parallel++;maxParallel=Math.max(maxParallel,parallel);gets.push({version:data.version,compact,bytes:Buffer.byteLength(JSON.stringify(reply)),at:Date.now()});publicPayloads.push(compact?{unchanged:true}:data)}
       else hostRequests++
-      await delay(150)
+      await delay(getJitter?getDelays[requests++ % getDelays.length]:150)
       if(isDisplay)parallel--
-      return json(compact?{unchanged:true,sync_revision:revision,version:data.version,server_time:data.server_time}:{...data,sync_revision:revision})
+      return json(reply)
     }
     return json({})
   }
@@ -91,6 +94,15 @@ async function scenario(browser, separate, width) {
     await host.goto(base+'/dic/operations/competitions/quest/synthetic-quest')
     await waitPhase(host,'question');await waitPhase(display,'question')
     assert.equal(await display.getByText('Correct answer:',{exact:false}).count(),0)
+    let steady
+    if(process.env.QUEST_IDLE_PROBE==='1'){
+      // Fixed-duration idle question observation; all subsequent test actions
+      // have identical state transitions, but different elapsed wall times.
+      const start=Date.now();await delay(4000)
+      const sample=gets.filter(row=>row.at>=start&&row.at<start+4000)
+      steady={seconds:4,projectorGets:sample.length,jsonBytes:sample.reduce((sum,row)=>sum+row.bytes,0),
+        pollsPerSecond:sample.length/4,jsonBytesPerSecond:sample.reduce((sum,row)=>sum+row.bytes,0)/4}
+    }
     // Timestamp the actual DOM state change rather than Playwright's
     // locator-poll sampling interval. Both browser contexts share this test host clock.
     for(const page of [host,display])await page.evaluate(()=>{
@@ -156,13 +168,13 @@ async function scenario(browser, separate, width) {
     assert.deepEqual(errors,[])
     const elapsed=metrics.map(m=>Math.round(m.projector-m.click))
     const afterAck=metrics.map(m=>Math.round(m.projector-m.ack))
-    console.log(JSON.stringify({baseline,separate,width,steps:metrics.map((m,i)=>({action:m.label,clickToProjector:elapsed[i],ackToProjector:afterAck[i]})),p95:quantile(elapsed,.95),ackP95:quantile(afterAck,.95),median:quantile(elapsed,.5),hostP95:quantile(metrics.map(m=>m.host-m.click),.95),csrfRequests:csrfRequests.length,displayRequests,hostRequests,compact:gets.filter(x=>x.compact).length,maxParallel}))
+    console.log(JSON.stringify({baseline,getJitter,steady,separate,width,steps:metrics.map((m,i)=>({action:m.label,clickToProjector:elapsed[i],ackToProjector:afterAck[i]})),p95:quantile(elapsed,.95),ackP95:quantile(afterAck,.95),median:quantile(elapsed,.5),hostP95:quantile(metrics.map(m=>m.host-m.click),.95),csrfRequests:csrfRequests.length,displayRequests,hostRequests,compact:gets.filter(x=>x.compact).length,maxParallel}))
   }finally{await hostContext.close();if(separate)await displayContext.close()}
 }
 async function main(){
   const bundled=process.env.CHROMIUM_BUNDLE? (await import(process.env.CHROMIUM_BUNDLE)).default:null
   const browser=await chromium.launch({headless:true,...(bundled?{executablePath:await bundled.executablePath(),args:bundled.args.filter(x=>x!=='--single-process')}:
     process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{} )})
-  try{await scenario(browser,false,1440);await scenario(browser,true,390)}finally{await browser.close()}
+  try{if(process.env.QUEST_ONLY_SEPARATE!=='1')await scenario(browser,false,1440);await scenario(browser,true,390)}finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exit(1)})

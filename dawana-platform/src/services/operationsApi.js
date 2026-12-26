@@ -6,6 +6,9 @@ import { reportingPath } from './reporting.js'
 const apiBase = import.meta.env?.VITE_API_BASE_URL || '/api/v1'
 const operationsBase = `${apiBase.replace(/\/$/, '')}/dic/operations`
 let csrfToken
+let competitionCsrfPrime = null
+let csrfEpoch = 0
+function clearCsrfToken() { csrfToken = undefined; competitionCsrfPrime = null; csrfEpoch++ }
 
 // Memory only: emptied on sign-in, sign-out, any change and any refused request.
 const pages = new Map()
@@ -57,7 +60,10 @@ async function request(path, options = {}) {
   }
   if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method)) {
     forgetPages()
-    if (!csrfToken) await getCsrfToken()
+    if (!csrfToken) {
+      if (competitionCsrfPrime) await competitionCsrfPrime.catch(() => {})
+      if (!csrfToken) await getCsrfToken()
+    }
     headers.set('X-CSRFToken', csrfToken)
   }
 
@@ -68,6 +74,7 @@ async function request(path, options = {}) {
     credentials: 'include',
   })
   if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) || response.status === 401 || response.status === 403) forgetPages()
+  if (response.status === 401 || response.status === 403) clearCsrfToken()
   options.signal?.throwIfAborted()
   if (!response.ok) {
     let error
@@ -82,7 +89,28 @@ async function request(path, options = {}) {
   return response
 }
 
+// Warm the current session's CSRF token in parallel with the initial host
+// state read, not in the first click's critical path. If a click comes during
+// warming, request() waits for the same GET; failure falls back to the normal
+// fetch. Explicit refresh/sign-out invalidates any late warm-up response.
+export function primeCompetitionCsrf(signal) {
+  if (csrfToken) return Promise.resolve()
+  if (competitionCsrfPrime) return competitionCsrfPrime
+  const epoch = csrfEpoch
+  const pending = fetch(`${operationsBase}/auth/csrf/`, {
+    credentials: 'include', cache: 'no-store', signal,
+  }).then(readCsrfToken).then(token => {
+    if (epoch === csrfEpoch && !signal?.aborted && !csrfToken) csrfToken = token
+  }).finally(() => {
+    if (competitionCsrfPrime === pending) competitionCsrfPrime = null
+  })
+  competitionCsrfPrime = pending
+  return pending
+}
+
 export async function getCsrfToken() {
+  competitionCsrfPrime = null
+  csrfEpoch++
   const response = await fetch(`${operationsBase}/auth/csrf/`, {
     credentials: 'include',
     cache: 'no-store',
@@ -121,7 +149,7 @@ export async function signIn(username, password) {
 
 export async function signOut() {
   await request('/auth/logout/', { method: 'POST' })
-  csrfToken = undefined
+  clearCsrfToken()
 }
 
 export async function getOperationsData(path, options = {}) {
@@ -130,7 +158,7 @@ export async function getOperationsData(path, options = {}) {
 }
 
 export async function postOperationsData(path, body, options = {}) {
-  // High-frequency Quest commands can reuse the current authenticated session's
+  // High-frequency competition commands can reuse the current authenticated session's
   // CSRF token. A missing token is still fetched by request(), and a rejected
   // token is discarded. Never replay a potentially committed mutation.
   const { reuseCsrf = false, ...requestOptions } = options
@@ -139,7 +167,7 @@ export async function postOperationsData(path, body, options = {}) {
     const response = await request(path, { ...requestOptions, method: 'POST', body: JSON.stringify(body) })
     return readApiResponse(response)
   } catch (error) {
-    if (error.status === 401 || error.status === 403) csrfToken = undefined
+    if (error.status === 401 || error.status === 403) clearCsrfToken()
     throw error
   }
 }

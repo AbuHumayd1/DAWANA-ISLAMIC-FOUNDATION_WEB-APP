@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import CompetitionStage from './CompetitionStage'
 import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
-import { createRefreshLoop, openQuestWakeup, questPollDelay } from './questSync'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
 
 function retrieve(key) { try { return localStorage.getItem(key) } catch { return null } }
 function store(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } }
@@ -58,23 +58,24 @@ export function CompetitionPlay({ projector = false }) {
   useEffect(()=>{
     closed.current=false
     if(!token){setError('Open your contestant, projector or audience join link.');return}
-    let stopped=false, isQuest=false
+    let stopped=false, dedicated=false
     latestVersion.current=-1
     const controller=new AbortController()
     const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
     async function poll(){
       let interval = 1200
+      const started = performance.now()
       try {
         const next=await fetchState('/play/'+id+'/')
         if (next.role === 'participant') throw new Error('Open this link in the dedicated participant window.')
         if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
-        isQuest=next.kind==='quest'
-        interval=questPollDelay(next,interval)
+        // Mass audience players keep existing load and do not subscribe to wake hints.
+        dedicated = next.role !== 'player'
         if (next.kind==='quran') interval = 650
-        if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
+        if (next.role === 'player' && next.phase === 'question' && next.format === 'sprint' && next.deadline) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
-        interval=competitionPollDelay(interval,next)
+        interval=competitionPollDelay(competitionRefreshDelay(next,next.role,interval,performance.now()-started),next)
         if(!stopped){
           if(next.version<latestVersion.current)return interval
           latestVersion.current=Math.max(latestVersion.current,next.version)
@@ -104,7 +105,7 @@ export function CompetitionPlay({ projector = false }) {
       return stopped ? null : interval
     }
     const loop=createRefreshLoop(poll)
-    const signal=openQuestWakeup(id, version=>{if(isQuest && version>latestVersion.current)loop.wake()})
+    const signal=openCompetitionWakeup(id, version=>{if(dedicated && version>latestVersion.current)loop.wake()})
     questSignal.current=signal
     function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
@@ -120,13 +121,13 @@ export function CompetitionPlay({ projector = false }) {
     store(pendingKey,JSON.stringify(body))
     try {
       const next=await publicGame('/play/'+id+'/',token,body)
-      if(closed.current)return
+      if(closed.current||questSignal.current!==signal)return
       latestVersion.current=Math.max(latestVersion.current,next.version)
-      if(next.kind==='quest' && questSignal.current===signal)signal?.publish(next.version)
+      if(next.role !== 'player' && questSignal.current===signal)signal?.publish(next.version)
       setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g)
       pending.current=null
       store(pendingKey,'null')
-    }catch(e){if(!closed.current)setError(e.message+' — check the saved state before retrying.')}
+    }catch(e){if(!closed.current&&questSignal.current===signal)setError(e.message+' — check the saved state before retrying.')}
     finally{inFlight.current=false;setBusy(false)}
   }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'

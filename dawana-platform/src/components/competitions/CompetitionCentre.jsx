@@ -2,7 +2,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
-import { createRefreshLoop, openQuestWakeup, questPollDelay } from './questSync'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
+import { primeCompetitionCsrf } from '../../services/operationsApi'
 import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, sharedJudgeLink, hifzReportUrl, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import './competition.css'
@@ -603,9 +604,9 @@ export default function CompetitionCentre({user}){
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const projectorMutation=useRef(0)
-  const questSignal=useRef(null)
+  const competitionSignal=useRef(null)
   const latestVersion=useRef(-1)
-  const questActionPending=useRef(false)
+  const competitionActionPending=useRef(false)
   const host=user.permissions.competition_host
   const canBank=user.permissions.competition_bank||user.permissions.competition_review
   const judge=user.permissions.competition_judge
@@ -626,15 +627,16 @@ export default function CompetitionCentre({user}){
     let stopped=false
     latestVersion.current=-1
     const controller=new AbortController()
+    if(host)primeCompetitionCsrf(controller.signal).catch(()=>{})
     const fetchState=createStatePoll(path=>getOfficial(path,{signal:controller.signal}))
     async function poll(){
       let delay=1500
       const projectorEpoch=projectorMutation.current
+      const started=performance.now()
       try {
         const result=await fetchState(eventPath(id))
-        delay=questPollDelay(result,delay)
         if(result.question_scoring)delay=650
-        delay=competitionPollDelay(delay,result)
+        delay=competitionPollDelay(competitionRefreshDelay(result,"host",delay,performance.now()-started),result)
         if(!stopped){
           latestVersion.current=Math.max(latestVersion.current,result.version)
           setGame(g=>{
@@ -657,13 +659,13 @@ export default function CompetitionCentre({user}){
       return stopped ? null : delay
     }
     const loop=createRefreshLoop(poll)
-    const signal=tab==='quest'?openQuestWakeup(id,version=>{if(version>latestVersion.current)loop.wake()}):null
-    questSignal.current=signal
+    const signal=openCompetitionWakeup(id,version=>{if(version>latestVersion.current)loop.wake()})
+    competitionSignal.current=signal
     function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
     loop.start()
-    return()=>{document.removeEventListener('visibilitychange',visible);stopped=true;loop.stop();controller.abort();signal?.close();if(questSignal.current===signal)questSignal.current=null}
-  },[id,tab])
+    return()=>{document.removeEventListener('visibilitychange',visible);stopped=true;loop.stop();controller.abort();signal?.close();if(competitionSignal.current===signal)competitionSignal.current=null}
+  },[id,tab,host])
   const [projector,setProjector] = useState(null)
   const projectorUrl = projector?.id === id && projector?.accessId === game?.projector_access_id ? projector?.url : null
   useEffect(()=>{
@@ -675,31 +677,31 @@ export default function CompetitionCentre({user}){
   },[id])
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
   async function action(action,extra={}){
-    const quest=game.kind==='quest'
-    const signal=questSignal.current
-    if(quest && questActionPending.current)return false
-    if(quest)questActionPending.current=true
+    const signal=competitionSignal.current
+    if(competitionActionPending.current)return false
+    competitionActionPending.current=true
     try{return await run(async()=>{
-      const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra},quest?{reuseCsrf:true}:undefined)
+      const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra},{reuseCsrf:true})
+      if(competitionSignal.current!==signal)return
       if(next.id){
         latestVersion.current=Math.max(latestVersion.current,next.version)
         setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)
         // Only a successful server response wakes other windows. They fetch
         // their own role-specific state and never receive host answer keys.
-        if(quest && next.id===id && questSignal.current===signal)signal?.publish(next.version)
+        if(next.id===id && competitionSignal.current===signal)signal?.publish(next.version)
       }
       if(action==='call')setLinks(list=>list.filter(link=>link.label!=='Participant'))
       if(action==='reset_open_play'||action==='switch_fixture')setLinks([])
       if(action==='judge')setGame(g=>!g||g.id!==id?g:({...g,version:Math.max(g.version,next.version??g.version),my_marks:{...g.my_marks,[extra.entry]:extra.marks}}))
       if(['publish','pause','resume','start_tournament','save_reps','end','reset'].includes(action)){
-        // Pause/resume already returns the authoritative match state; refreshing
-        // the tournament list/roster must not block the next host interaction.
-        if(quest && ['pause','resume'].includes(action)){
-          if(next.id===id)setEvents(list=>list.map(event=>event.id===id?{...event,phase:next.phase,paused:next.paused}:event))
+        // Pause/resume already returns the authoritative event state for each game.
+        // Do not block the next host interaction on a roster reload.
+        if(next.id===id && ['pause','resume'].includes(action)){
+          setEvents(list=>list.map(event=>event.id===id?{...event,phase:next.phase,paused:next.paused}:event))
         }
         else await load()
       }
-    })}finally{if(quest)questActionPending.current=false}
+    })}finally{competitionActionPending.current=false}
   }
   function issue(role,seat){
     const view=role==='participant'?window.open('', 'dic-hifz-participant-'+id, 'popup,width=580,height=760'):null

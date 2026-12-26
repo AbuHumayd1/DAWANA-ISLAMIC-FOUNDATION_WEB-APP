@@ -1,8 +1,9 @@
 // Same-origin windows can wake their own authenticated poll immediately after a
-// committed Quest action. Never send state, answer keys, scores or bearer tokens.
+// committed competition action. Never send state, answers, marks or bearer tokens.
 // Devices in other browser contexts continue using server-authoritative polling.
-export function openQuestWakeup(id, wake, Channel = globalThis.BroadcastChannel) {
+export function openCompetitionWakeup(id, wake, Channel = globalThis.BroadcastChannel) {
   let channel
+  // Preserve the established channel name for Quest windows from the previous build.
   try { if (Channel) channel = new Channel('dic-quest-changed:' + id) } catch { /* polling fallback */ }
   if (channel) channel.onmessage = ({data}) => {
     if (data && Number.isSafeInteger(data.version) && data.version >= 0) wake(data.version)
@@ -62,8 +63,19 @@ export function createRefreshLoop(read, { minWakeInterval = 150, now = Date.now,
   }
 }
 
-// Quest has only a few active screens, unlike large audience multiplayer games.
-// Keep compact sync responses and fast fallback during a match, including pauses.
-export function questPollDelay(game, normal) {
-  return game?.kind === 'quest' && !['draft', 'finished'].includes(game.phase) ? 450 : normal
+// Dedicated host / projector / house / judge screens carry few connections.
+// Aim for a *request-start* cadence rather than adding the entire network round
+// trip to the wait. Reserve at least 150ms of breathing room after each read,
+// including on slow links. Never overlap reads or keep a server worker open for
+// long-poll/SSE (the existing WSGI deployment has four threads).
+//
+// A Kahoot can have 300 players. Preserve their existing adaptive cadence so
+// accelerating the single host and projector does not multiply audience load.
+export function competitionRefreshDelay(game, role, normal, elapsed = 0) {
+  if (!game || ['draft', 'finished'].includes(game.phase)) return normal
+  let cadence
+  if (game.kind === 'quest' && ['host','display','seat'].includes(role)) cadence = 300
+  if (game.kind === 'live' && ['host','display'].includes(role)) cadence = game.phase === 'lobby' ? 400 : 300
+  if (game.kind === 'quran' && ['host','display','judge','participant'].includes(role)) cadence = game.phase === 'ready' ? 500 : 400
+  return cadence == null ? normal : Math.max(150, cadence - Math.max(0, Number.isFinite(elapsed) ? elapsed : 0))
 }
