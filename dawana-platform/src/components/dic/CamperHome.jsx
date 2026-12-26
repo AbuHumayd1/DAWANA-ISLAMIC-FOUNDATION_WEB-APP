@@ -44,6 +44,7 @@ const tiles = [
   { label: 'Meals', detail: 'Something good is coming', icon: 'meals', view: 'day', type: 'food', tone: 'amber' },
   { label: 'House Arena', detail: 'Together, every point matters', icon: 'arena', view: 'arena', tone: 'lavender' },
   { label: 'My Digital ID', detail: 'Your identity. Your camp.', icon: 'id', view: 'digital-id', tone: 'sky' },
+  { label: 'Learning Resources', detail: 'Slides & lecture recordings', icon: 'learning', view: 'learning', tone: 'mint' },
   { label: 'Discover', detail: 'Learn, connect & explore', icon: 'explore', view: 'explore', tone: 'coral' },
   { label: 'Feedback', detail: 'Your voice belongs here', icon: 'feedback', view: 'feedback', tone: 'yellow' },
 ]
