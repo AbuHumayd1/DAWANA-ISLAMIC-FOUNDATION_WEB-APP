@@ -85,6 +85,7 @@ class ManualLedgerTests(TestCase):
         bootstrap_response=self.client.get(reverse('dic:operations-finance')+'?bootstrap=1')
         full,bootstrap=full_response.json(),bootstrap_response.json()
         self.assertLess(len(bootstrap_response.content),len(full_response.content))
+        print(f'Finance compact bootstrap payload: {len(full_response.content)} → {len(bootstrap_response.content)} bytes (synthetic four-row ledger)')
         self.assertEqual(bootstrap['edition']['id'],self.edition.pk)
         self.assertEqual(bootstrap['summary'],full['summary'])
         self.assertEqual(bootstrap['transactions'],full['transactions'][:5])
@@ -340,6 +341,8 @@ class ManualLedgerTests(TestCase):
         self.assertEqual(finance_summary(self.edition)['registration_revenue_kobo'],8000)
         self.assertEqual(finance_summary(self.edition),snapshot(self.edition,{})['summary'])
         self.assertEqual(snapshot(self.edition,{'date_from':'2092-12-25'})['summary']['opening_balance_kobo'],8000)
+        self.assertEqual(self.client.get(self.url+'&report_summary=1&date_from=2092-12-25').json()['summary'],
+                         snapshot(self.edition,{'date_from':'2092-12-25'})['summary'])
 
 
 class ManualLedgerConcurrencyTests(TransactionTestCase):

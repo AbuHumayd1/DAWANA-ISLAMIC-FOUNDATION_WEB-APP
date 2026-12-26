@@ -378,7 +378,7 @@ export default function Finance() {
     return () => controller.abort()
   }, [metadataRevision])
   useEffect(() => {
-    if (!edition || tab === 'Reports') { setRefreshing(false); return }
+    if (!edition || JSON.parse(query).report_summary) { setRefreshing(false); return }
     if (bootstrapDone.current && query === JSON.stringify({ overview: '1' }) && revision === 0) {
       bootstrapDone.current = false
       return
@@ -408,7 +408,7 @@ export default function Finance() {
   }, [edition, query, revision])
   const canReport = !!(data?.permissions?.view_details && data?.permissions?.export)
   useEffect(() => {
-    if (!edition || tab !== 'Reports' || !validReport || !canReport) return
+    if (!edition || tab !== 'Reports' || !validReport || !canReport) { setReportLoading(false); return }
     const controller = new AbortController()
     reportRead.current = controller
     const epoch = accessEpoch.current
