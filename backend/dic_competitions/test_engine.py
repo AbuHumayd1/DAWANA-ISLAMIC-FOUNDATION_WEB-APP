@@ -15,6 +15,73 @@ def tournament():
 
 
 class CompetitionRulesTests(unittest.TestCase):
+    def test_projector_readiness_never_consumes_the_answer_interval(self):
+        from .engine import advance_arena, quest_start_pending_clock
+        for label, seconds in (("Ta'lim", 30), ('Tahdheeb Lower', 30),
+                               ('Tahdheeb Upper', 60), ('Da’wah', 60)):
+            with self.subTest(label=label):
+                state = tournament()
+                state.update(instant=True, class_label=label)
+                quest_action(state, 'select', {'tile': 0, 'await_projector': True}, 100)
+                pending = state['pending_clock']
+                self.assertEqual(pending['seconds'], seconds)
+                self.assertIsNone(state['deadline'])
+                self.assertFalse(advance_arena(state, 'quest', 180))
+                public = projection(state, 'quest', 'display', 180)
+                self.assertIn('prompt', public['question'])
+                self.assertNotIn('correct', public['question'])
+                self.assertEqual(public['pending_clock']['id'], pending['id'])
+                seat = projection(state, 'quest', 'seat', 180, SimpleNamespace(seat=0, match=0))
+                self.assertNotIn('id', seat['pending_clock'])
+                with self.assertRaises(RuleError):
+                    quest_submit(state, 1, 0, 180)
+                with self.assertRaises(RuleError):
+                    quest_action(state, 'resolve', {}, 180)
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, 'stale', 180)
+                quest_action(state, 'pause', {}, 181)
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, pending['id'], 182)
+                quest_action(state, 'resume', {}, 200)
+                self.assertTrue(quest_start_pending_clock(state, pending['id'], 203))
+                deadline = 203 + seconds
+                self.assertEqual(state['deadline'], deadline)
+                self.assertFalse(quest_start_pending_clock(state, pending['id'], 208))
+                self.assertEqual(state['deadline'], deadline)
+                quest_action(state, 'submit', {'option': 0}, 213)
+                quest_action(state, 'reopen_answer', {}, 300)
+                self.assertEqual(state['deadline'], 300 + seconds - 10)
+                quest_action(state, 'submit', {'option': 0}, 302)
+                quest_action(state, 'resolve', {}, 303)
+                self.assertEqual(state['phase'], 'steal')
+                steal = state['pending_clock']
+                self.assertEqual(steal['seconds'], 30)
+                self.assertNotEqual(steal['id'], pending['id'])
+                self.assertIsNone(state['deadline'])
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, pending['id'], 305)
+                self.assertTrue(quest_start_pending_clock(state, steal['id'], 306))
+                self.assertEqual(state['deadline'], 336)
+                quest_action(state, 'submit', {'option': 1}, 307)
+                quest_action(state, 'resolve', {}, 309)
+                self.assertEqual(state['scores'], [0, 5])
+                with self.assertRaises(RuleError):
+                    quest_action(state, 'resolve', {}, 311)
+
+    def test_active_legacy_deadline_is_not_replaced(self):
+        from .engine import advance_arena
+        state = tournament()
+        state.update(instant=True, class_label='Tahdheeb Upper', deadline=130)
+        quest_select(state, 0, 0)
+        quest_action(state, 'reveal_question', {}, 100)
+        # Old client does not opt into readiness; next question uses new policy.
+        self.assertEqual(state['deadline'], 160)
+        self.assertNotIn('pending_clock', state)
+        self.assertFalse(advance_arena(state, 'quest', 159))
+        state['deadline'] = 130  # Existing in-progress legacy round.
+        self.assertTrue(advance_arena(state, 'quest', 130))
+        self.assertEqual(state['deadline'], 160)  # Newly opened steal receives 30s.
+
     def test_steal_has_no_public_answer_and_scores_once(self):
         s = tournament()
         quest_select(s, 0, 0)

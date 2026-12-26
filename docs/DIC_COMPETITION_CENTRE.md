@@ -181,3 +181,28 @@ Isolated transfer measurement: `python manage.py test dic_competitions.test_aren
 The shared link and codes expire after 24 hours. Individual codes are stored only as event-scoped hashes. Judge bearer credentials confer no administrative/Operations access; existing judge permission and event-assignment checks remain enforced. In case a device is lost or a code redemption response is interrupted, use the optional individual invitation regeneration controls for that judge. Do not distribute private codes in the general group chat.
 
 No migration or production record update is required for this release. The dedicated participant link and manual tracking fallback are maintained. The experimental voice-following PR is separate.
+
+### Quest fair question timing (separate projector)
+
+Refresh the host and projector pages together before a game. Opening the number
+now shows its question before the authoritative answer deadline starts. The
+authenticated projector acknowledges the current question after its visible
+render; the server then grants the full interval. Ta'lim and Tahdheeb Lower
+receive 30 seconds, Tahdheeb Upper and Da'wah receive 60 seconds, and every
+class's steal opportunity receives 30 seconds. Previously running timers are
+never reset when upgrading. Pausing, reopening an answer, disconnection, and
+duplicate/stale projector acknowledgements cannot extend a started interval.
+
+If the projector is unavailable, the games master can see **Waiting for
+projector** and deliberately choose **Start timer manually** once the question
+is visible to competitors. Without a projector link, the host display starts
+the timer automatically after painting. A hidden projector cannot acknowledge
+a question until it becomes visible. The separate projector carries no scoring
+permission and cannot start another question or extend a timer; only this
+specific outstanding clock acknowledgement is accepted.
+
+On the projector, click **Enable timer sound** once to unlock the optional
+mechanical tick sound; browser autoplay rules require that gesture. The sound
+is generated locally (no music or downloaded sound). The correct option
+receives a brief, slow green emphasis pulse after a correct confirmed answer;
+reduced-motion preferences retain the static green confirmation.

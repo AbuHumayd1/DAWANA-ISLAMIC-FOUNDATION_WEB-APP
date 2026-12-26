@@ -129,9 +129,22 @@ export function CompetitionPlay({ projector = false }) {
     }catch(e){if(!closed.current)setError(e.message+' — check the saved state before retrying.')}
     finally{inFlight.current=false;setBusy(false)}
   }
+  const readyInFlight=useRef(false)
+  async function projectorReady(clockId) {
+    if (!projector || closed.current || readyInFlight.current) return
+    readyInFlight.current=true
+    try {
+      const next=await publicGame('/play/'+id+'/',token,{action:'projector_ready',clock_id:clockId})
+      if(closed.current)return
+      latestVersion.current=Math.max(latestVersion.current,next.version)
+      questSignal.current?.publish(next.version)
+      setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g)
+    } catch { /* Keep the full timer waiting; a new authenticated poll can retry. */ }
+    finally { readyInFlight.current=false }
+  }
   const role=game?.seat!==undefined?'seat':game?.me?'player':'display'
   return <div className="cc-public">
     {error&&<div role="alert" className="cc-alert">{error}{connected&&pending.current&&<button onClick={()=>action(pending.current)} disabled={busy}>Retry saved selection</button>}</div>}
-    {(game || !error) && <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action}/>}
+    {(game || !error) && <CompetitionStage game={game} role={role} connected={connected} submitting={busy} onAction={action} onProjectionReady={projector?projectorReady:undefined}/>}
   </div>
 }
