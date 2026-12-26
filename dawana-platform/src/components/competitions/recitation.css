@@ -179,10 +179,26 @@
 
 .qr-roster-head {display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
 .qr-roster-head h3 {font-size:1rem;margin:0}
-.qr-registration-form {border:1px solid #90ab9e66;border-radius:.8rem;padding:clamp(.65rem,2vw,1rem)}
-.qr-registration-results {display:grid;gap:.45rem}
-.qr-registration-results .qr-registration-candidate {display:grid;text-align:left;justify-items:start;gap:.15rem;white-space:normal;width:100%;overflow-wrap:anywhere}
-.qr-registration-selection {border-block:1px solid #90ab9e55;padding:.6rem 0}
+.qr-registration-form {border:1px solid var(--line,#90ab9e66);border-radius:.8rem;padding:clamp(.75rem,2vw,1rem);width:min(100%,44rem);box-sizing:border-box}
+.qr-registration-results {display:grid;gap:.4rem;min-width:0}
+.cc-centre .qr-registration-results .qr-registration-candidate {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;justify-content:stretch;text-align:left;gap:.75rem;width:100%;padding:.65rem .8rem}
+.qr-candidate-details {display:grid;justify-items:start;text-align:left;gap:.18rem;min-width:0;line-height:1.35;overflow-wrap:anywhere}
+.qr-candidate-details strong {font-size:.94rem;font-weight:650}
+.qr-candidate-details small,.qr-registration-selection small {font-size:.78rem;font-weight:400;color:var(--text-muted,#53665b)}
+.qr-candidate-arrow {font-size:1.4rem;font-weight:500;line-height:1;color:var(--text-muted,#53665b)}
+.qr-registration-selection {border-block:1px solid var(--line,#90ab9e55);padding:.65rem 0}
 .qr-registration-parts {border:0;min-width:0;display:grid;gap:.6rem;padding:0;margin:0}
 .qr-registration-parts legend {font-size:.9rem;font-weight:600;margin-block:.4rem}
+.qr-registration-categories {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}
+.qr-registration-juz {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:.3rem}
+.cc-centre .qr-registration-form .qr-registration-choice {padding:.45rem .2rem;min-width:0;line-height:1.2}
+.cc-centre .qr-registration-form .qr-registration-choice[aria-pressed="true"],
+.cc-centre .qr-registration-form .qr-registration-choice[aria-pressed="true"]:is(:hover,:focus-visible) {background:var(--brand-solid,#103e30);border-color:var(--brand-solid,#103e30);color:var(--on-brand,#fff)}
+.qr-juz-label {font-size:.85rem}
+.qr-juz-label small {color:var(--text-muted,#53665b)}
+.qr-registration-save {justify-self:start;min-width:10rem}
 .qr-registration-status {font-weight:600;margin:0}
+@media(max-width:540px){
+  .qr-registration-juz {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .qr-registration-save {justify-self:stretch;width:100%}
+}
