@@ -125,6 +125,40 @@ def match_count(config):
     return 11 if config.get('preliminaries') else 7
 
 
+def quest_durations(class_label, direct, steal):
+    # Approved class policy. Existing active deadlines remain authoritative;
+    # apply these durations only when a new question/steal opportunity opens.
+    label = re.sub(r"[^a-z]", "", (class_label or "").casefold())
+    if label in ("tahdheebupper", "dawah"):
+        return 60, 30
+    if label in ("tahdheeblower", "talim", "taleem"):
+        return 30, 30
+    return direct, steal
+
+
+def quest_new_clock(state, seconds, now):
+    if state.get('quest_ready_clock'):
+        # Question appears first. Only the current authenticated projector
+        # or the host can acknowledge this one opaque opportunity.
+        state['deadline'] = None
+        state['pending_clock'] = dict(id=secrets.token_urlsafe(16), seconds=seconds)
+    else:
+        start_clock(state, seconds, now)
+
+
+def quest_start_pending_clock(state, clock_id, now):
+    pending = state.get('pending_clock')
+    if not pending and state.get('last_clock_id') == clock_id and isinstance(clock_id, str):
+        return False  # Lost response or duplicate projector acknowledgement.
+    require(not state.get('paused') and state['phase'] in ('question', 'steal')
+            and pending and isinstance(clock_id, str) and pending['id'] == clock_id,
+            'The timer is not waiting for this display.')
+    state['last_clock_id'] = clock_id
+    state.pop('pending_clock', None)
+    start_clock(state, pending['seconds'], now)
+    return True
+
+
 def quest_state(teams, bank, ties, direct, steal, questions, direct_seconds, steal_seconds, preliminaries=False, *, fixed_pairings=False, single_match=False, usage=None, previous=()):
     rounds = 1 if single_match else match_count(dict(preliminaries=preliminaries))
     require(len(teams) == 8, 'Exactly eight houses are required.')
@@ -196,6 +230,7 @@ def quest_select(state, tile, seat):
 def quest_submit(state, option, seat, now):
     integer(option, 0, 3)
     require(not state['paused'] and state['phase'] in ('question', 'steal') and active_seat(state) == seat, 'No answer opportunity for this seat.')
+    require(state.get('deadline') is not None, 'Wait for the question timer to start.')
     require(now <= state['deadline'], 'Time has expired.')
     state['answer'] = option
     state['pending_remaining'] = max(0, state['deadline'] - now)
@@ -224,6 +259,8 @@ def load_fixture(state, fixture, phase):
                  selected=None, answer=None, question=None, deadline=None, attempt=[],
                  answer_generation=0, board=state['bank'][fixture*size:(fixture+1)*size])
     state.pop('pending_remaining', None)
+    state.pop('pending_clock', None)
+    state.pop('last_clock_id', None)
     state.pop('reveal_until', None)
 
 
@@ -234,6 +271,8 @@ def quest_action(state, action, data, now):
         return resume(state, now)
     require(not state['paused'], 'Resume the match first.')
     phase = state['phase']
+    if action == 'start_pending_clock':
+        return quest_start_pending_clock(state, data.get('clock_id'), now)
     if action == 'switch_fixture':
         fixture = integer(data.get('fixture'), 0, len(state['pairs'])-1)
         require(fixture in available_fixtures(state), 'Choose an unplayed, ready fixture before opening its first question.')
@@ -243,7 +282,7 @@ def quest_action(state, action, data, now):
     if action == 'select':
         quest_select(state, data.get('tile'), state['active'])
         if state.get('instant'):
-            quest_action(state, 'reveal_question', {}, now)
+            quest_action(state, 'reveal_question', data, now)
         return
     if action == 'reject_selection':
         require(phase == 'selection', 'No pending selection.')
@@ -255,7 +294,11 @@ def quest_action(state, action, data, now):
         state.setdefault('quest_presented_at', {})[str(state['question']['id'])] = now
         state.update(phase='question', answer=None, attempt=[], answer_generation=0)
         state.pop('pending_remaining', None)
-        start_clock(state, state['direct_seconds'], now)
+        state.pop('last_clock_id', None)
+        state['quest_ready_clock'] = data.get('await_projector') is True
+        state['direct_seconds'], state['steal_seconds'] = quest_durations(
+            state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
+        quest_new_clock(state, state['direct_seconds'], now)
     elif action == 'submit':
         quest_submit(state, data.get('option'), active_seat(state), now)
     elif action == 'reopen_answer':
@@ -270,7 +313,7 @@ def quest_action(state, action, data, now):
     elif action == 'resolve':
         require(phase in ('question', 'steal', 'answer', 'steal_answer'), 'No open answer opportunity.')
         submitted = phase in ('answer', 'steal_answer')
-        require(submitted or now >= state['deadline'], 'Wait for an answer or the timer to end.')
+        require(submitted or (state.get('deadline') is not None and now >= state['deadline']), 'Wait for an answer or the timer to end.')
         seat = active_seat(state)
         correct = submitted and state['answer'] == state['question']['correct']
         steal = phase in ('steal', 'steal_answer')
@@ -280,13 +323,16 @@ def quest_action(state, action, data, now):
             state['scores'][seat] += state['steal'] if steal else state['direct']
         if not correct and not steal:
             state.update(phase='steal', answer=None)
-            start_clock(state, state['steal_seconds'], now)
+            _, state['steal_seconds'] = quest_durations(
+                state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
+            quest_new_clock(state, state['steal_seconds'], now)
         else:
             state['history'].append(dict(question=state['question']['id'], attempts=deepcopy(state['attempt']), scores=list(state['scores'])))
             state.update(phase='reveal', deadline=None, reveal_until=None)
     elif action == 'next':
         require(phase == 'reveal', 'Resolve all answer opportunities first.')
         state.update(question=None, answer=None, selected=None, deadline=None)
+        state.pop('last_clock_id', None)
         state['active'] = 1 - state['active']
         if len(state['used']) < len(state['board']):
             state['phase'] = 'board'
@@ -419,6 +465,9 @@ def projection(state, kind, role, now, access=None):
                       tie_breaker=len(state['board']) > state['round_size'] and len(state['used']) >= state['round_size'],
                       matches=state['matches'], winner=state.get('winner'), submitted=state['phase'] in ('answer', 'steal_answer'),
                       answer_generation=state.get('answer_generation', 0))
+        if state.get('pending_clock'):
+            result['pending_clock'] = (state['pending_clock'] if role in ('host', 'display') else
+                                       {'seconds': state['pending_clock']['seconds']})
         if result['submitted']:
             result['pending_remaining'] = state.get('pending_remaining', max(0, (state.get('deadline') or now) - now))
             result['deadline'] = None
@@ -523,7 +572,7 @@ def advance_arena(state, kind, now):
     if state.get('paused'):
         return False
     if kind == 'quest' and state.get('instant'):
-        if state['phase'] in ('question', 'steal') and now >= state['deadline']:
+        if state['phase'] in ('question', 'steal') and state.get('deadline') is not None and now >= state['deadline']:
             quest_action(state, 'resolve', {}, now)
             return True
     if kind != 'live' or state.get('format') != 'sprint' or state['phase'] != 'question':

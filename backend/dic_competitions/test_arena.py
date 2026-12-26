@@ -47,6 +47,38 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(result.status_code, 201, result.data)
         return result.json()['token']
 
+    def test_projector_ready_is_authorized_one_use_and_full_interval(self):
+        from datetime import timedelta
+        game = self.create(kind='quest')
+        display = self.player(self.command(game, 'issue', role='display')['token'])
+        seat = self.player(self.command(game, 'issue', role='seat', seat=0)['token'])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        start = timezone.now()
+        with patch('dic_competitions.views.timezone.now', return_value=start):
+            shown = self.command(game, 'select', tile=0, await_projector=True)
+            self.assertIsNone(shown['deadline'])
+            self.assertEqual(shown['pending_clock']['seconds'], 30)
+            clock = shown['pending_clock']['id']
+        with patch('dic_competitions.views.timezone.now', return_value=start+timedelta(seconds=5)):
+            projection = display.get(url).json()
+            self.assertEqual(projection['pending_clock']['id'], clock)
+            self.assertIn('question', projection)
+            self.assertNotIn('correct', projection['question'])
+            self.assertEqual(seat.post(url, dict(action='projector_ready', clock_id=clock), format='json').status_code, 400)
+            self.assertIn(APIClient().post(url, dict(action='projector_ready', clock_id=clock), format='json').status_code, (403,404))
+            self.assertEqual(display.post(url, dict(action='projector_ready', clock_id='stale'), format='json').status_code,400)
+            active = display.post(url, dict(action='projector_ready', clock_id=clock), format='json')
+            self.assertEqual(active.status_code, 200, active.data)
+            self.assertEqual(active.data['deadline'], start.timestamp()+35)
+        with patch('dic_competitions.views.timezone.now', return_value=start+timedelta(seconds=8)):
+            duplicate = display.post(url, dict(action='projector_ready', clock_id=clock), format='json')
+            self.assertEqual(duplicate.data['deadline'], start.timestamp()+35)
+            self.assertEqual(Audit.objects.filter(event=game,action='projector_ready').count(),1)
+            self.assertEqual(self.command(game,'submit',option=1)['scores'], [0,0])
+            self.assertEqual(self.command(game,'resolve')['scores'], [10,0])
+            self.command(game,'next')
+            self.assertEqual(display.post(url, dict(action='projector_ready', clock_id=clock), format='json').status_code,400)
+
     def test_classic_concurrent_answers_and_reconnect(self):
         game = self.create(format='classic')
         tokens = [self.join(game, f'Volunteer {i}') for i in range(12)]

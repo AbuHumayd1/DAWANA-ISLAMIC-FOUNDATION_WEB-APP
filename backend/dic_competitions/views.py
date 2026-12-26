@@ -459,8 +459,9 @@ def class_quest_state(e, cls, open_play=False, previous=None):
     else:
         primary, ties = quest_readiness(e, {'class_label': cls.name})
     try:
+        direct_seconds, steal_seconds = engine.quest_durations(cls.name, 30, 30)
         state = engine.quest_state(teams, primary, ties, 10, 5, AUTOMATIC_QUEST_QUESTIONS,
-                                   30, 15, fixed_pairings=True, single_match=open_play,
+                                   direct_seconds, steal_seconds, fixed_pairings=True, single_match=open_play,
                                    usage=quest_usage(e, cls.name, practice=open_play),
                                    previous=[q['id'] for q in previous.state.get('bank', [])] if previous else ())
     except engine.RuleError as exc:
@@ -1138,6 +1139,10 @@ class EventView(CompetitionOfficial):
                 return Response(valid_event_state(event, 'host'))
             if a == 'select':
                 refresh_unplayed_quest(event)
+            if a == 'start_pending_clock':
+                if transition(engine.quest_start_pending_clock, s, d.get('clock_id'), now):
+                    persist(event, a, request.user)
+                return Response(valid_event_state(event, 'host'))
             transition(engine.quest_action, s, a, d, now)
         elif event.kind == 'live':
             if a == 'reset':
@@ -1570,6 +1575,10 @@ class PlayView(PublicCompetition):
             if transition(recitation.choose_question, s, access.label, d.get('slot')):
                 persist(event, a, details={'access': access.pk, 'slot': d['slot']})
             return Response(valid_event_state(event, access.role, access))
+        if access.role == 'display' and event.kind == 'quest' and a == 'projector_ready':
+            if transition(engine.quest_start_pending_clock, s, d.get('clock_id'), now):
+                persist(event, 'projector_ready', details={'access': access.pk})
+            return Response(valid_event_state(event, 'display', access))
         if access.role == 'seat' and event.kind == 'quest':
             valid(access.match == s['match'], 'This contestant link has expired.')
             if a == 'select':
@@ -1579,7 +1588,7 @@ class PlayView(PublicCompetition):
                 if s.get('staged_selection'):
                     transition(engine.quest_select, s, d.get('tile'), access.seat)
                 else:
-                    transition(engine.quest_action, s, 'select', d, now)
+                    transition(engine.quest_action, s, 'select', {'tile': d.get('tile')}, now)
             elif a == 'answer':
                 valid(d.get('tile') == s['selected'] and d.get('match') == s['match'], 'That question is no longer active.')
                 valid(d.get('answer_generation', 0) == s.get('answer_generation', 0),
