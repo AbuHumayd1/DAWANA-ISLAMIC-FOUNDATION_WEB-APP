@@ -1,35 +1,99 @@
-"""Reader-friendly finance exports from the existing authoritative snapshot."""
-from io import BytesIO
-from decimal import Decimal
-from xml.sax.saxutils import escape
+"""Reader-friendly, permission-gated exports from the authoritative finance snapshot.
 
-TITLES = {'registration': 'Registration revenue', 'income': 'Other income',
-          'expenses': 'Expenses', 'summary': 'Comprehensive financial report'}
+The calling view owns the date range, financial calculations, edition scope and
+permissions.  Funding allocations are a memorandum schedule, never extra income
+or spending.
+"""
+from datetime import datetime
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from math import ceil
+import re
+from xml.sax.saxutils import escape
+from zoneinfo import ZoneInfo
+
+TITLES = {
+    'registration': 'Registration revenue', 'income': 'Other income',
+    'expenses': 'Expenses', 'summary': 'Comprehensive financial report',
+}
+
+GREEN = '103E30'
+GOLD = 'B79B58'
+IVORY = 'F7F8F5'
+INK = '172420'
+PALE_GREEN = 'E8F0E9'
+MUTED = '526B60'
+SUMMARY = 'Financial summary'
+ALLOCATIONS = 'Linked income allocations'
+# XML 1.0 illegal characters (also invalid in spreadsheet XML).
+INVALID_TEXT = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
+
+
+def safe_text(value):
+    """Render strings literally; callers escape XML or set spreadsheet cell type."""
+    return INVALID_TEXT.sub('', '' if value is None else str(value))
+
+
+def generated_label(generated_at=None):
+    now = generated_at or datetime.now(ZoneInfo('Africa/Lagos'))
+    return 'Generated: ' + now.astimezone(ZoneInfo('Africa/Lagos')).strftime('%d %b %Y, %H:%M WAT')
+
+
+def _source(row):
+    key = row.get('source_category') or row.get('category') or 'other'
+    return {'donation': 'Donation', 'sponsorship': 'Sponsorship', 'other': 'Other income'}.get(key, key)
 
 
 def sections(data, report):
     s = data['summary']
-    summary = [('Registration revenue', s['registration_revenue_kobo']),
-               ('Other money received', s['other_income_kobo']),
-               ('Total money received', s['registration_revenue_kobo'] + s['other_income_kobo']),
-               ('Total money spent', s['expenditure_kobo']),
-               ('Recorded balance', s['net_position_kobo']),
-               ('Approved unpaid expenses', s['approved_unpaid_kobo'])]
+    total_income = s.get('total_income_kobo', s['registration_revenue_kobo'] + s['other_income_kobo'])
+    opening = s.get('opening_balance_kobo', 0)
+    closing = s.get('closing_balance_kobo', s.get('available_balance_kobo', s.get('net_position_kobo')))
+    summary = [
+        ('Opening balance', opening),
+        ('Registration revenue (net)', s['registration_revenue_kobo']),
+        ('Other income', s['other_income_kobo']),
+        ('Total income', total_income),
+        ('Total expenditure', s['expenditure_kobo']),
+        ('Closing balance', closing),
+        ('Approved unpaid expenses (excluded)', s.get('approved_unpaid_kobo', 0)),
+    ]
     payments = [r for r in data['payments'] if r['gross_verified_kobo'] or r['adjustment_kobo']]
-    income = [r for r in data['entries'] if r['kind'] == 'income' and r['status'] == 'approved']
-    expenses = [r for r in data['entries'] if r['kind'] == 'expense' and r['status'] == 'paid']
+    active = [r for r in data['entries'] if not r.get('is_deleted') and not r.get('deleted_at')]
+    income = [r for r in active if r['kind'] == 'income' and r['status'] == 'approved']
+    expenses = [r for r in active if r['kind'] == 'expense' and r['status'] == 'paid']
+    sources = data.get('income_sources', [])
+    # Do not total allocations with the ledger. These are cumulative amounts
+    # supplied by the snapshot, and may describe an income from a previous period.
+    linked_ids = {str(e['funding_income_id']) for e in expenses if e.get('funding_income_id')}
+    allocated = [r for r in sources if r.get('allocated_kobo', 0) or str(r.get('id')) in linked_ids]
     result = {
-        'registration': ('Registration revenue', ['Date', 'Booking', 'Gross (NGN)', 'Adjustments (NGN)', 'Net (NGN)'],
-                         [[r['date'], r['order'], r['gross_verified_kobo'], r['adjustment_kobo'], r['verified_kobo']] for r in payments],
-                         [2,3,4]),
-        'income': ('Other income', ['Date', 'Description', 'Amount (NGN)'],
-                   [[r['date'], r['title'], r['amount_kobo']] for r in income], [2]),
-        'expenses': ('Paid expenses', ['Date', 'Description', 'Amount (NGN)'],
-                     [[r['date'], r['title'], r['amount_kobo']] for r in expenses], [2]),
+        'registration': (
+            'Registration revenue', ['Date', 'Booking', 'Gross (NGN)', 'Adjustments (NGN)', 'Net (NGN)'],
+            [[r['date'], r['order'], r['gross_verified_kobo'], r['adjustment_kobo'], r['verified_kobo']] for r in payments],
+            [2, 3, 4]),
+        'income': (
+            'Other income', ['Date', 'Source', 'Description', 'Received from', 'Reference', 'Notes', 'Amount (NGN)'],
+            [[r['date'], _source(r), r['title'], r.get('payee', ''), r.get('reference', ''),
+              r.get('description', ''), r['amount_kobo']] for r in income],
+            [6]),
+        'expenses': (
+            'Paid expenses', ['Date', 'Expenditure', 'Paid to', 'Funding source', 'Reference', 'Notes', 'Amount (NGN)'],
+            [[r['date'], r['title'], r.get('payee', ''),
+              r.get('funding_income_label') or r.get('funding_income_id') or 'General camp funds',
+              r.get('reference', ''), r.get('description', ''), r['amount_kobo']] for r in expenses],
+            [6]),
     }
-    if report == 'summary':
-        return [('Financial summary', ['Measure', 'Amount (NGN)'], [list(r) for r in summary], [1])] + list(result.values())
-    return [result[report]]
+    if report != 'summary':
+        return [result[report]]
+    allocation_section = (
+        ALLOCATIONS, ['Income reference', 'Received date', 'Description', 'Received (NGN)', 'Allocated before (NGN)', 'Allocated in period (NGN)', 'Total allocated (NGN)', 'Remaining (NGN)'],
+        [[r.get('reference') or r.get('id'), r.get('date', ''), r.get('title', ''),
+          r['amount_kobo'], r.get('allocated_before_kobo', 0),
+          r.get('allocated_in_period_kobo', r['allocated_kobo']), r['allocated_kobo'],
+          r['remaining_kobo']] for r in allocated], [3, 4, 5, 6, 7])
+    return [(SUMMARY, ['Measure', 'Amount (NGN)'], [list(r) for r in summary], [1])] + list(result.values()) + [allocation_section]
 
 
 def prepared(data, report):
@@ -37,90 +101,231 @@ def prepared(data, report):
         if len(rows) > 5000:
             from rest_framework.exceptions import ValidationError
             raise ValidationError('Narrow the report to 5,000 records per section.')
-        if title != 'Financial summary':
-            totals = ['Total'] + [''] * (len(headers)-1)
+        if title != SUMMARY:
+            totals = ['Total'] + [''] * (len(headers) - 1)
             for i in money_cols:
                 totals[i] = sum(row[i] for row in rows)
             rows = rows + [totals]
         yield title, headers, rows, money_cols
 
 
-def workbook(data, report, edition, period):
+def workbook(data, report, edition, period, *, generated_at=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
+
     wb = Workbook()
     wb.remove(wb.active)
     for title, headers, rows, money_cols in prepared(data, report):
         ws = wb.create_sheet(title)
-        ws.append(['DAWANA ISLAMIC FOUNDATION'])
-        ws.append([str(edition.name)])
-        ws.append([period])
+        for line in ('DAWANA ISLAMIC FOUNDATION', edition.name, period,
+                     generated_label(generated_at), title,
+                     'Allocations show balances as of the report end date, or latest records; not additional transactions.'
+                     if title == ALLOCATIONS else
+                     'Verified receipts (current documented adjustments attributed to receipt date) and approved/paid manual entries only. Amounts in Nigerian naira (NGN).'):
+            ws.append([safe_text(line)])
+            ws.cell(ws.max_row, 1).data_type = 's'
+            ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=len(headers))
+        ws['A1'].font = Font(bold=True, size=14, color=GREEN)
+        ws['A5'].font = Font(bold=True, size=13, color=GREEN)
+        ws['A6'].font = Font(italic=True, size=10, color=MUTED)
+        ws['A6'].alignment = Alignment(wrap_text=True, vertical='center')
+        ws.row_dimensions[6].height = 30
         ws.append(headers)
-        for row in ws.iter_rows(min_row=1,max_row=3):
-            for cell in row:
-                if isinstance(cell.value, str):
-                    cell.data_type = 's'
-        ws['A1'].font = Font(bold=True, size=14, color='164B37')
+        header_row = ws.max_row
+        widths = [21 if i in money_cols else {'Date': 14, 'Received date': 14, 'Notes': 40,
+                   'Measure': 46, 'Reference': 29, 'Income reference': 29}.get(header, 30)
+                  for i, header in enumerate(headers)]
         for row in rows:
-            ws.append([Decimal(value)/100 if i in money_cols else str(value) for i,value in enumerate(row)])
-            for i in range(len(row)):
-                cell = ws.cell(ws.max_row,i+1)
+            ws.append([Decimal(value) / 100 if i in money_cols else safe_text(value)
+                       for i, value in enumerate(row)])
+            row_number = ws.max_row
+            for i, cell in enumerate(ws[row_number]):
                 if i in money_cols:
                     cell.number_format = '#,##0.00;[Red](#,##0.00)'
+                    cell.alignment = Alignment(horizontal='right', vertical='top')
                 else:
+                    # Even formula-looking input and text beginning with =,+,-,@
+                    # are exported as literal strings, never executable formulas.
                     cell.data_type = 's'
                     cell.alignment = Alignment(vertical='top', wrap_text=True)
-        if title != 'Financial summary':
+                if row_number % 2 == 0:
+                    cell.fill = PatternFill('solid', fgColor=IVORY)
+            if title == SUMMARY and row[0] == 'Closing balance':
+                for cell in ws[row_number]:
+                    cell.font = Font(bold=True, color='FFFFFF')
+                    cell.fill = PatternFill('solid', fgColor=GREEN)
+            else:
+                lines = max((sum(max(1, ceil(len(line) / max(8, widths[i] - 3)))
+                                 for line in safe_text(value).splitlines() or [''])
+                             for i, value in enumerate(row) if i not in money_cols), default=1)
+                ws.row_dimensions[row_number].height = min(409, max(24, 14 * lines + 8))
+        if title != SUMMARY:
             for cell in ws[ws.max_row]:
-                cell.font = Font(bold=True, color='164B37')
-        for cell in ws[4]:
-            cell.font = Font(bold=True,color='FFFFFF')
-            cell.fill = PatternFill('solid',fgColor='164B37')
-        for i in range(len(headers)):
-            ws.column_dimensions[get_column_letter(i+1)].width = 22 if i in money_cols else 35
-        ws.freeze_panes = 'A5'
-        ws.print_title_rows = '1:4'
-        ws.page_setup.orientation = 'portrait'
+                cell.font = Font(bold=True, color=GREEN)
+                cell.fill = PatternFill('solid', fgColor=PALE_GREEN)
+        for cell in ws[header_row]:
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor=GREEN)
+            cell.alignment = Alignment(vertical='center', wrap_text=True)
+        ws.row_dimensions[header_row].height = 27
+        for i, width in enumerate(widths):
+            ws.column_dimensions[get_column_letter(i + 1)].width = width
+        ws.freeze_panes = f'A{header_row + 1}'
+        ws.print_title_rows = f'1:{header_row}'
+        if title != SUMMARY and ws.max_row > header_row + 1:
+            ws.auto_filter.ref = f'A{header_row}:{get_column_letter(len(headers))}{ws.max_row - 1}'
+        ws.sheet_view.showGridLines = False
+        ws.page_setup.orientation = 'landscape' if len(headers) > 5 else 'portrait'
         ws.page_setup.paperSize = ws.PAPERSIZE_A4
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0
+        ws.page_margins = PageMargins(left=.35, right=.35, top=.45, bottom=.45)
+        ws.oddFooter.right.text = 'Page &P of &N'
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
 
 
-def pdf(data, report, edition, period):
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle
-    out = BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph('DAWANA ISLAMIC FOUNDATION', styles['Heading2']),
-             Paragraph(escape(TITLES[report]), styles['Title']),
-             Paragraph(escape(str(edition.name)), styles['Heading2']),
-             Paragraph(escape(period), styles['Normal']), Spacer(1,12),
-             Paragraph('Amounts in Nigerian naira (NGN). Recorded financial position is not an independently verified bank balance. Only approved income and paid expenses are included.',styles['Normal'])]
+def _pdf_sections(data, report):
+    """Combine optional metadata into readable portrait-width detail columns."""
     for title, headers, rows, money_cols in prepared(data, report):
-        story += [Spacer(1,12), Paragraph(escape(title),styles['Heading2'])]
-        cells = [[Paragraph(escape(str(v)),styles['BodyText']) for v in headers]]
-        for row in rows:
-            cells.append([Paragraph(escape(f'{Decimal(v)/100:,.2f}' if i in money_cols else str(v)),styles['BodyText']) for i,v in enumerate(row)])
-        widths = [310,170] if len(headers)==2 else [85,280,115] if len(headers)==3 else [78,120,94,94,94]
-        table = LongTable(cells, repeatRows=1, colWidths=widths)
-        table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#DDEBE3')),
-            ('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#164B37')),
-            ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F3F6F4')]),
-            ('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
-        for i in money_cols:
-            table.setStyle(TableStyle([('ALIGN',(i,1),(i,-1),'RIGHT')]))
-        if title != 'Financial summary':
-            table.setStyle(TableStyle([('LINEABOVE',(0,-1),(-1,-1),1,colors.HexColor('#164B37')),('BACKGROUND',(0,-1),(-1,-1),colors.HexColor('#DDEBE3'))]))
+        if title == SUMMARY:
+            # Compact two-up balance and summary, matching the approved layout.
+            headers = ['Measure', 'Amount (NGN)', 'Measure', 'Amount (NGN)']
+            rows = [rows[i] + (rows[i + 1] if i + 1 < len(rows) else ['', ''])
+                    for i in range(0, len(rows), 2)]
+            money_cols = [1, 3]
+        elif title == 'Other income':
+            # Group source/title/notes but retain each value (and a literal ref).
+            headers = ['Date', 'Income source and details', 'Received from', 'Reference', 'Amount (NGN)']
+            rows = [[r[0], '\n'.join(safe_text(x) for x in (r[1], r[2], r[5]) if x), r[3], r[4], r[6]]
+                    for r in rows]
+            money_cols = [4]
+        elif title == 'Paid expenses':
+            headers = ['Date', 'Expenditure and notes', 'Paid to', 'Funding source / ref.', 'Amount (NGN)']
+            rows = [[r[0], '\n'.join(safe_text(x) for x in (r[1], r[5]) if x), r[2],
+                     '\n'.join(safe_text(x) for x in (r[3], r[4]) if x), r[6]] for r in rows]
+            money_cols = [4]
+        elif title == ALLOCATIONS:
+            headers = ['Income / date / description', 'Received (NGN)', 'Allocated before (NGN)', 'Allocated in period (NGN)', 'Total allocated (NGN)', 'Remaining (NGN)']
+            rows = [['\n'.join(safe_text(x) for x in (r[0], r[1], r[2]) if x), *r[3:]] for r in rows]
+            money_cols = [1, 2, 3, 4, 5]
+        yield title, headers, rows, money_cols
+
+
+def _pdf_fonts():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    root = Path('/usr/share/fonts/truetype/dejavu')
+    fonts = (('FinanceBody', root / 'DejaVuSans.ttf'), ('FinanceBold', root / 'DejaVuSans-Bold.ttf'))
+    if not all(path.is_file() for _, path in fonts):
+        return 'Helvetica', 'Helvetica-Bold'
+    for name, path in fonts:
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(path)))
+    return tuple(name for name, _ in fonts)
+
+
+def pdf(data, report, edition, period, *, generated_at=None):
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, Table, Image
+
+    out = BytesIO()
+    regular, bold = _pdf_fonts()
+    styles = {
+        'brand': ParagraphStyle('FinanceBrand', fontName=bold, fontSize=11, leading=15, textColor=colors.HexColor('#'+GREEN)),
+        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=22, leading=27, textColor=colors.HexColor('#'+INK), spaceBefore=7, spaceAfter=5),
+        'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=9, leading=13, textColor=colors.HexColor('#'+MUTED)),
+        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=12, leading=16, textColor=colors.HexColor('#'+GREEN), keepWithNext=1),
+        'text': ParagraphStyle('FinanceText', fontName=regular, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+INK)),
+        'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+GREEN)),
+        'total': ParagraphStyle('FinanceTotal', fontName=bold, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+GREEN)),
+        'closing': ParagraphStyle('FinanceClosing', fontName=bold, fontSize=8.5, leading=12, textColor=colors.white),
+    }
+    styles['allocation_note'] = ParagraphStyle('FinanceAllocationNote', parent=styles['meta'], keepWithNext=1, spaceAfter=4)
+    for name in ('text', 'header', 'total', 'closing'):
+        styles[name + '_right'] = ParagraphStyle('Finance' + name + 'Right', parent=styles[name], alignment=TA_RIGHT)
+    def para(value, style='text'):
+        return Paragraph(escape(safe_text(value)).replace('\n', '<br/>'), styles[style])
+    width = A4[0] - 76 - 12  # 38pt outer margins + default 6pt frame padding
+    wordmark = para('DAWANA ISLAMIC FOUNDATION', 'brand')
+    # Use the repository's official mark if available in the deployed source;
+    # a backend-only distribution still has a complete offline wordmark.
+    logo = Path(__file__).resolve().parents[2] / 'dawana-platform/public/dawana-official-logo.png'
+    if logo.is_file():
+        wordmark = Table([[Image(str(logo), width=48, height=36, mask='auto'), wordmark]],
+                         colWidths=[55, width-55], hAlign='LEFT',
+                         style=[('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                                ('BOTTOMPADDING', (0, 0), (-1, -1), 0)])
+    story = [
+        wordmark,
+        para(TITLES[report], 'title'),
+        para(edition.name, 'brand'),
+        para(period, 'meta'),
+        para(generated_label(generated_at), 'meta'),
+        Spacer(1, 8),
+        para('Amounts in Nigerian naira (NGN). The recorded balance is not an independently verified bank balance. Drafts, unpaid expenses and unverified registration attempts are excluded. Verified receipts are shown net of current documented adjustments, attributed to the original receipt date.', 'meta'),
+    ]
+    for title, headers, rows, money_cols in _pdf_sections(data, report):
+        story.extend([Spacer(1, 10), para(title, 'section')])
+        if title == ALLOCATIONS:
+            story.append(para('Funding balances as of the report end date, or latest records. Includes earlier income where linked. Allocations are not additional income or expenditure.', 'allocation_note'))
+        cells = [[para(v, 'header_right' if i in money_cols else 'header') for i, v in enumerate(headers)]]
+        highlighted = {}
+        for index, row in enumerate(rows, start=1):
+            base = 'total' if title != SUMMARY and index == len(rows) else 'text'
+            closing = title == SUMMARY and row[2] == 'Closing balance'
+            if base == 'total' or closing:
+                highlighted[index] = ('closing' if closing else base)
+            cells.append([para(f'{Decimal(v)/100:,.2f}' if i in money_cols and v != '' else v,
+                               ('closing' if closing and i >= 2 else base) + ('_right' if i in money_cols else '')) for i, v in enumerate(row)])
+        weights = {
+            SUMMARY: [.31, .19, .31, .19],
+            'Registration revenue': [.14, .28, .19, .20, .19],
+            'Other income': [.145, .285, .19, .19, .19],
+            'Paid expenses': [.145, .295, .19, .19, .18],
+            ALLOCATIONS: [.21, .15, .16, .16, .16, .16],
+        }[title]
+        table = LongTable(cells, repeatRows=1, colWidths=[width*w for w in weights],
+                          splitByRow=1, splitInRow=1, hAlign='LEFT')
+        styling = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#'+PALE_GREEN)),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LINEBELOW', (0, 0), (-1, 0), .7, colors.HexColor('#'+GREEN)),
+            ('LINEBELOW', (0, 1), (-1, -1), .35, colors.HexColor('#DCE4DD')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#'+IVORY)]),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]
+        for index, kind in highlighted.items():
+            start = 2 if kind == 'closing' else 0
+            styling.append(('BACKGROUND', (start, index), (-1, index), colors.HexColor('#'+(GREEN if kind == 'closing' else PALE_GREEN))))
+            styling.append(('LINEABOVE', (start, index), (-1, index), .7, colors.HexColor('#'+GREEN)))
+        table.setStyle(TableStyle(styling))
         story.append(table)
-    def footer(canvas, doc):
-        canvas.setFont('Helvetica',9)
-        canvas.drawRightString(A4[0]-40,25,f'Page {doc.page}')
-    SimpleDocTemplate(out,pagesize=A4,rightMargin=42,leftMargin=42,topMargin=40,bottomMargin=40).build(story,onFirstPage=footer,onLaterPages=footer)
+
+    def frame(canvas, doc):
+        canvas.setStrokeColor(colors.HexColor('#'+GOLD))
+        canvas.line(38, A4[1]-25, A4[0]-38, A4[1]-25)
+        canvas.line(38, 30, A4[0]-38, 30)
+        canvas.setFont(regular, 8)
+        canvas.setFillColor(colors.HexColor('#'+MUTED))
+        canvas.drawString(38, 17, 'DAWANA Islamic Foundation  |  DIC Finance')
+        canvas.drawRightString(A4[0]-38, 17, f'Page {doc.page}')
+
+    SimpleDocTemplate(out, pagesize=A4, rightMargin=38, leftMargin=38,
+                      topMargin=36, bottomMargin=42, title=TITLES[report],
+                      author='DAWANA Islamic Foundation').build(story, onFirstPage=frame, onLaterPages=frame)
     return out.getvalue()

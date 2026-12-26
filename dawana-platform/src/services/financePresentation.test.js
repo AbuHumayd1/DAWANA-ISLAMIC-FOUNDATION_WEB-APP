@@ -4,44 +4,95 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-let server, Overview, EntryForm
+let server, Overview, EntryForm, EditForm, Reports
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   const module = await server.ssrLoadModule('/src/pages/Finance.jsx')
   Overview = module.FinanceOverview; EntryForm = module.FinanceEntryForm
+  EditForm = module.FinanceEditForm; Reports = module.FinanceReports
 })
 after(async () => { await server?.close() })
-const summary = { registration_revenue_kobo: 10000, other_income_kobo: 3000,
-  expenditure_kobo: 2000, net_position_kobo: 11000, approved_unpaid_kobo: 5000,
-  approved_budget_kobo: 20000, remaining_budget_kobo: 18000 }
+const summary = { registration_revenue_kobo: 10000, other_income_kobo: 3000, total_income_kobo: 13000,
+  expenditure_kobo: 2000, available_balance_kobo: 11000, net_position_kobo: 11000, opening_balance_kobo: 0,
+  closing_balance_kobo: 11000, approved_unpaid_kobo: 5000, approved_budget_kobo: 20000, remaining_budget_kobo: 18000 }
 const render = (component, props) => renderToStaticMarkup(createElement(component, props))
 
-test('overview contains exactly the three operational cash totals', () => {
-  const html = render(Overview, { summary, permissions: { view_details: true, record_income: true, submit_expense: true } })
-  assert.equal((html.match(/<article>/g) || []).length, 3)
-  for (const label of ['Other money received', 'Total money received', 'Total money spent', 'Record money received', 'Record Expense', 'Recent transactions']) assert.ok(html.includes(label))
-  for (const amount of ['30.00', '130.00', '20.00']) assert.ok(html.includes(amount))
-  assert.doesNotMatch(html, /Money remaining|Registration revenue|Approvals, budgets/)
+test('overview shows four server totals, available balance and two direct recording actions', () => {
+  const html = render(Overview, { summary, permissions: { view_details: true, record_final_income: true, record_final_expenses: true } })
+  assert.equal((html.match(/<article>/g) || []).length, 4)
+  for (const label of ['Registration revenue', 'Other income', 'Total income', 'Total expenses', 'Available balance', 'Record income', 'Record expenses', 'Recent transactions']) assert.ok(html.includes(label), label)
+  for (const amount of ['100.00', '30.00', '130.00', '20.00', '110.00']) assert.ok(html.includes(amount), amount)
+  assert.doesNotMatch(html, /Approved budget|Approved unpaid/)
+  assert.doesNotMatch(html, /disabled=""/)
 })
 
-test('summary-only view disables entry actions and never renders supplied confidential rows', () => {
-  const html = render(Overview, { summary: {}, permissions: {},
-    entries: [{ id: 'private', title: 'confidential', kind: 'income', amount_kobo: 12345, date: '2026-01-01', status: 'approved' }] })
-  assert.match(html, /disabled=""[^>]*>Record money received/)
-  assert.match(html, /disabled=""[^>]*>Record Expense/)
-  assert.doesNotMatch(html, /123\.45|confidential/)
-  assert.match(html, /Unavailable/)
-})
-
-test('recording forms expose only amount, description and date', () => {
-  for (const kind of ['income', 'expense']) {
-    const html = render(EntryForm, { kind })
-    const fields = [...html.matchAll(/name="([^"]+)"/g)].map(m => m[1])
-    assert.deepEqual(fields, ['amount', 'title', 'date'])
-    assert.match(html, /<input(?=[^>]*name="amount")(?=[^>]*required)[^>]*>/)
-    assert.match(html, /<input(?=[^>]*name="date")(?=[^>]*required)[^>]*>/)
-    const title = html.match(/<input[^>]*name="title"[^>]*>/)[0]
-    assert.equal(title.includes('required'), kind === 'expense')
-    assert.match(html, /Saved for approval/)
+test('summary-only or draft-only permissions never expose rows or permit final posting', () => {
+  for (const permissions of [{}, { record_final_income: true, record_final_expenses: true }]) {
+    const html = render(Overview, { summary: {}, permissions,
+      transactions: [{ id: 'private', title: 'confidential', kind: 'income', amount_kobo: 12345, date: '2026-01-01', status: 'approved' }] })
+    assert.match(html, /disabled=""[^>]*>＋ Record income/)
+    assert.match(html, /disabled=""[^>]*>＋ Record expenses/)
+    assert.doesNotMatch(html, /123\.45|confidential/)
+    assert.match(html, /Unavailable/)
   }
+  const draft = render(Overview, { summary, permissions: { view_details: true, record_income: true, submit_expense: true } })
+  assert.match(draft, /disabled=""[^>]*>＋ Record income/)
+  assert.match(draft, /disabled=""[^>]*>＋ Record expenses/)
+})
+
+test('income form records the approved fields and no draft stage', () => {
+  const html = render(EntryForm, { kind: 'income' })
+  const fields = [...html.matchAll(/name="([^"]+)"/g)].map(m => m[1])
+  assert.deepEqual(fields, ['amount', 'date', 'source_category', 'payee', 'description'])
+  assert.match(html, /<input(?=[^>]*name="amount")(?=[^>]*required)[^>]*>/)
+  assert.match(html, /<input(?=[^>]*name="date")(?=[^>]*required)[^>]*>/)
+  assert.match(html, /Donation.*Sponsorship.*Other income/)
+  assert.match(html, /Received from.*optional/)
+  assert.match(html, /Save income/)
+  assert.doesNotMatch(html, /Saved for approval/)
+})
+
+test('expense form offers general and linked funds, multiple item controls and optional details', () => {
+  const html = render(EntryForm, { kind: 'expense', sources: [
+    { id: 'donation', title: 'Donation', reference: 'DON-001', remaining_kobo: 10000000 }
+  ] })
+  for (const label of ['General camp funds', 'DON-001', 'Expense date', 'What was it spent on?', 'Add another expense', 'Total expenditure', 'Paid to, different date, notes', 'Save expense']) assert.ok(html.includes(label), label)
+  assert.match(html, /<input(?=[^>]*name="title_0")(?=[^>]*required)[^>]*>/)
+  assert.match(html, /<input(?=[^>]*name="amount_0")(?=[^>]*required)[^>]*>/)
+  assert.match(html, /<details[^>]*>.*Paid to, different date, notes/)
+  assert.doesNotMatch(html, /Saved for approval/)
+})
+
+test('only authorised manual rows receive edit controls and registration remains read-only', () => {
+  const html = render(Overview, { summary, permissions: { view_details: true, edit_manual_income: true, edit_manual_expenses: true },
+    transactions: [{ id:'a', kind:'registration', verified_kobo:10000, date:'2026-01-01', registration_state:'Deleted', can_edit:true },
+      { id:'b', kind:'expense', title:'Food', amount_kobo:2000, status:'paid', can_edit:true, date:'2026-01-01' },
+      { id:'c', kind:'income', title:'Draft donation', amount_kobo:1500, status:'draft', can_edit:false, date:'2026-01-01' }],
+    onEdit: () => {} })
+  assert.equal((html.match(/>Edit<\/button>/g) || []).length, 1)
+  assert.match(html, /Deleted/)
+  assert.match(html, /Received/)
+  assert.match(html, /Draft · review/)
+})
+
+test('edit retains source, date, amount and optional fields; deletion is capability-gated', () => {
+  const entry = { id:'b', kind:'expense', title:'Food', amount_kobo:2000, status:'paid', reference:'EXP-001', date:'2026-01-01', funding_income_id:'donation', version:1, can_delete:true }
+  const sources = [{ id:'donation', title:'Donation', reference:'DON', remaining_kobo:8000 }]
+  const html = render(EditForm, { entry, sources })
+  assert.match(html, /value="20\.00"/)
+  assert.match(html, /value="2026-01-01"/)
+  assert.match(html, /value="donation" selected/)
+  assert.match(html, /Save changes/)
+  assert.match(html, /Delete<\/button>/)
+  assert.doesNotMatch(render(EditForm, { entry: { ...entry, can_delete:false }, sources }), /Delete<\/button>/)
+  assert.doesNotMatch(render(EditForm, { entry: { ...entry, status:'draft' }, sources }), /Source of funds/)
+})
+
+test('date-range reports show canonical period figures and exports; permissions fail closed', () => {
+  const props = { summary, permissions: { view_details: true, export: true }, mode: 'range', range: { date_from:'2026-12-25', date_to:'2026-12-26' } }
+  const html = render(Reports, props)
+  for (const label of ['Opening balance', 'Income in period', 'Expenses in period', 'Closing balance', 'Download PDF', 'Excel (.xlsx)']) assert.ok(html.includes(label), label)
+  const invalid = render(Reports, { ...props, range: { date_from:'2026-12-27', date_to:'2026-12-25' } })
+  assert.match(invalid, /disabled=""[^>]*>↓ Download PDF/)
+  assert.doesNotMatch(render(Reports, { ...props, permissions: { export: true } }), /Download PDF|130\.00/)
 })

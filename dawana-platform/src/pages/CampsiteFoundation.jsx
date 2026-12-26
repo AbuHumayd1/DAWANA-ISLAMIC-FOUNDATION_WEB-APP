@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { getOperationsData } from '../services/operationsApi'
 import { campsiteModules, campsiteMetricValue, campsiteOverviewPath } from '../services/campsiteModules'
 import { HelpDetails } from '../components/operations/OperationsControls'
+import FinanceSummaryPanel from '../components/operations/FinanceSummaryPanel'
 
 export function PlannedCampsiteModule({ moduleKey, user }) {
   const module = campsiteModules[moduleKey]
@@ -52,7 +53,7 @@ export default function CampsiteFoundation({ user } = {}) {
     const controller = new AbortController()
     getOperationsData(path, { signal: controller.signal })
       .then(data => { if (live) setState({ data, path, error: '' }) })
-      .catch(error => { if (live) setState(old => ({ data: old.path === path ? old.data : null, path, error: error.message })) })
+      .catch(error => { if (live) setState(old => ({ data: old.path === path && ![401,403].includes(error.status) ? old.data : null, path, error: error.message })) })
     return () => { live = false; controller.abort() }
   }, [path, refresh])
   const loading = path && state.path !== path
@@ -68,6 +69,7 @@ export default function CampsiteFoundation({ user } = {}) {
         : <>
           {!data.edition ? <section className="ops-panel"><h2>No camp edition configured</h2><p>An authorised administrator must configure the camp before operational metrics are available.</p></section>
             : <><CampCountdown edition={data.edition} staff compact /><ArrivalMonitor edition={data.edition.id} data={data.arrival} error={error}/><h2 className="command-section-title">Other camp essentials</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} />
+              {user?.can_access_campsite && user?.permissions?.finance && <FinanceSummaryPanel key={user.id} edition={data.edition.id} allowed />}
               </>}
         </>}
   </div>
