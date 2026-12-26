@@ -32,7 +32,7 @@ test('host roster groups authoritative entries and includes camp identity, filte
   assert.match(html, /Two Juz’ — جزآن · 1/)
   assert.match(html, /Three Juz’ — ثلاثة أجزاء · 1/)
   assert.match(html, /Unassigned · 1/)
-  for(const label of ['QA-1','Cedar','Tahdheeb Upper','Search contestants','All categories','All houses','All classes','Register or edit a camper','Export category CSV'])assert.ok(html.includes(label),label)
+  for(const label of ['QA-1','Cedar','Tahdheeb Upper','Search contestants','All categories','All houses','All classes','Register camper','Export category CSV'])assert.ok(html.includes(label),label)
   assert.equal((html.match(/disabled="">Start recitation/g)||[]).length,3)
   assert.doesNotMatch(html, /Scored|Completed/)
 })
@@ -41,7 +41,7 @@ test('active and completed queue retains accurate status and prevents category e
   assert.match(html,/Completed/)
   assert.match(html,/Currently competing/)
   assert.match(html,/Awaiting turn/)
-  assert.doesNotMatch(html,/Register or edit a camper|Edit category/)
+  assert.doesNotMatch(html,/Register camper|Edit category/)
   const finished=render({phase:'finished',judges:3,scored:{'1':3,'2':3,'3':3}})
   assert.match(finished,/Registered contestants/)
   assert.doesNotMatch(finished,/disabled="">Edit category/)
@@ -49,4 +49,15 @@ test('active and completed queue retains accurate status and prevents category e
 test('judges cannot render roster identity, counts or export controls',()=>{
   const html=render({},false)
   assert.doesNotMatch(html,/QA-1|Registered contestants|Export category CSV|Edit category/)
+})
+
+test('pre-start registration is a visible primary action in both current and older guided sessions',()=>{
+  for(const questionScoring of [true,false]){
+    const html=render({question_scoring:questionScoring})
+    assert.match(html, /class="cc-primary">Register camper<\/button>/)
+    assert.doesNotMatch(html, /<summary>Register or edit a camper/)
+    assert.match(html, /Edit category/)
+  }
+  assert.doesNotMatch(render({paused:true}), /Register camper|Edit category/)
+  assert.doesNotMatch(render({},false), /Register camper/)
 })
