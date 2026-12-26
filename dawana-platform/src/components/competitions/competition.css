@@ -83,3 +83,7 @@
 .cc-judge-invites li { display:grid; gap:.45rem; padding-block:.65rem; border-block-end:1px solid currentColor; min-width:0; }
 .cc-judge-invites li p { margin:0; }
 .cc-judge-invites input { width:100%; min-width:0; }
+
+.cc-qr-wrap .cc-audience-join{display:inline-flex;justify-content:center;align-items:center;min-height:44px;padding:8px 16px;border-radius:999px;background:#103e30;color:#f7f8f5;font-weight:700;text-decoration:none}
+.cc-qr-wrap .cc-audience-url{color:#194531;font-size:.85rem;line-height:1.4;text-align:center;letter-spacing:normal;overflow-wrap:anywhere;max-width:100%}
+.cc-qr-wrap .cc-audience-join:focus-visible{outline:3px solid #b79b58;outline-offset:3px}
