@@ -68,8 +68,18 @@ class FinanceView(OperationsBaseView):
                 filters={key: value if key in ('date_from','date_to') else '' for key,value in filters.items()}
         output=request.query_params.get('output','csv')
         if output not in ('csv','print','pdf','xlsx'): raise ValidationError('Choose PDF, Excel, CSV or print output.')
+        workspace = request.query_params.get('workspace') == '1'
+        compact = request.query_params.get('compact') == '1'
+        if workspace and any(filters.values()):
+            raise ValidationError('Workspace bootstrap requires unfiltered transactions.')
+        if not detailed and not report and (workspace or compact):
+            summary = finance_period_summary(edition, filters)
+            return Response({'edition':{'id':edition.pk,'name':edition.name},'summary':summary,
+                             'permissions':action_permissions(request.user),'income_sources':[],
+                             'transactions':[],'counts':{'transactions':0}})
         data = snapshot(edition,filters,for_report=bool(report))
-        data['registration_categories']=list(RegistrationCategory.objects.filter(edition=edition).values('id','name'))
+        if not (workspace or compact):
+            data['registration_categories']=list(RegistrationCategory.objects.filter(edition=edition).values('id','name'))
         if report:
             choices = {'registration':data['payments'],'reconciliation':data['payments'],
                 'income':[r for r in data['entries'] if r['kind']=='income' and r['status']=='approved' and not r['is_deleted']],
@@ -116,6 +126,25 @@ class FinanceView(OperationsBaseView):
                 capability = permissions['edit_manual_income' if entry['kind']=='income' else 'edit_manual_expenses']
                 enabled = capability and entry['status'] in EDITABLE_STATUSES and not entry['is_deleted']
                 entry.update(can_edit=enabled,can_delete=enabled,can_finalize_legacy=capability and finalize_legacy_eligible(entry))
+            if workspace:
+                # Precompute first pages for the four tabs in the same
+                # consistent snapshot. Each record is encoded exactly once.
+                indexed, pages = {}, {}
+                for kind in ('all','income','expense','registration'):
+                    candidates = data['transactions'] if kind=='all' else [row for row in data['transactions'] if row['kind']==kind]
+                    keys=[]
+                    for row in candidates[:50]:
+                        key=f"{row['kind']}:{row['id']}"
+                        indexed[key]=row
+                        keys.append(key)
+                    pages[kind]={'keys':keys,'count':len(candidates)}
+                result={key:data[key] for key in ('edition','summary','permissions','income_sources','budgets','budget_history','categories')}
+                result['budget_history']=data['budget_history'][:50]
+                # Provider controls only use IDs and references, not a second
+                # copy of the private transaction evidence.
+                result['payments']=[{'id':row['id'],'reference':row['reference']} for row in data['payments'][:50]]
+                result.update(workspace_pages=pages,transaction_index=indexed)
+                return Response(result)
             # Entries and combined rows share the same record objects;
             # registration transaction permissions are always false.
             try: page=max(1,int(request.query_params.get('page','1')))
@@ -124,6 +153,10 @@ class FinanceView(OperationsBaseView):
             data['counts']={key:len(data[key]) for key in keys}
             for key in keys: data[key]=data[key][(page-1)*50:page*50]
             data['page']=page
+        if compact:
+            data['payments']=[{'id':row['id'],'reference':row['reference']} for row in data['payments']]
+            data={key:data[key] for key in ('edition','summary','permissions','income_sources','budgets','budget_history','categories','payments','transactions','counts','page') if key in data}
+            return Response(data)
         # The overview needs five recent transactions and funding sources, not
         # three duplicated 50-row datasets or private reconciliation histories.
         if request.query_params.get('overview') == '1' or bootstrap:

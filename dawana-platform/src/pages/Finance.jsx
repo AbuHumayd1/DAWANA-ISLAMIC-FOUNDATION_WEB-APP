@@ -13,6 +13,19 @@ const newItem = () => ({ key: crypto.randomUUID(), title: '', amount: '', payee:
 const legacyNames = { submit: 'Submit for approval', approve: 'Approve', reject: 'Reject', cancel: 'Cancel draft', pay: 'Confirm money paid', reverse: 'Reverse record' }
 const compactReference = value => String(value || '').replace(/^manual-[0-9a-f-]{24,}([0-9a-f]{8})(-\d{2})?$/i, 'Ref $1$2')
 const clearEmpty = values => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '' && v !== undefined && v !== null))
+const workspaceQuery = JSON.stringify({ workspace: '1' })
+export function financeListQuery(tab, filters) {
+  if (tab === 'Reports') return JSON.stringify({ report_summary: '1' })
+  if (tab === 'Overview' || (!filters.q && !filters.date_from && !filters.date_to && String(filters.page || '1') === '1')) return workspaceQuery
+  return JSON.stringify({ ...clearEmpty(filters), compact: '1' })
+}
+export function workspacePage(data, kind = 'all') {
+  const page = data?.workspace_pages?.[kind]
+  if (!page || !data.transaction_index || !Array.isArray(page.keys)) return null
+  const rows = page.keys.map(key => data.transaction_index[key])
+  if (rows.some(row => !row)) return null
+  return { ...data, transactions: rows, counts: { transactions: page.count }, page: 1 }
+}
 const financeDenied = error => error?.status === 401 || error?.status === 403
 
 function ShortDate({ value }) {
@@ -246,8 +259,9 @@ export function TransactionHistory({ rows, permissions, filters, onFilters, data
         <button type="submit" disabled={busy || !valid}>Apply dates</button><button type="button" disabled={busy} onClick={() => { setFrom(''); setThrough(''); onFilters({ ...filters, date_from: '', date_to: '', page: '1' }) }}>Clear dates</button></div>
         {!valid && <p role="alert">The end date must be on or after the start date.</p>}</details>
     </form>
-    {refreshing && <p className="finance-note finance-table-update" role="status">Updating transactions…</p>}
-    {loading ? <p role="status">Loading transactions…</p> : <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy} />}
+    <div className="finance-transactions-results" aria-busy={loading || refreshing}>
+      {loading ? <div className="finance-transaction-skeletons" role="status" aria-label="Loading transactions">{Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true"><span/><span/><span/></div>)}</div> : <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy} />}
+    </div>
     {!loading && count > 0 && <div className="finance-pagination">
       <span>{count} {count === 1 ? 'record' : 'records'}</span><div><button type="button" aria-label="Previous page" disabled={busy || refreshing || page <= 1} onClick={() => onFilters({ ...filters, page: String(page - 1) })}>‹</button><span>Page {page}</span><button type="button" aria-label="Next page" disabled={busy || refreshing || page * 50 >= count} onClick={() => onFilters({ ...filters, page: String(page + 1) })}>›</button></div>
     </div>}
@@ -343,6 +357,7 @@ function DeleteConfirmation({ entry, busy, onCancel, onConfirm }) {
 
 export default function Finance() {
   const [editions, setEditions] = useState([]), [edition, setEdition] = useState('')
+  const [cachedPages, setCachedPages] = useState({})
   const [data, setData] = useState(null), [overviewSummary, setOverviewSummary] = useState(null), [loadedQuery, setLoadedQuery] = useState(''), [tab, setTab] = useState('Overview'), [screen, setScreen] = useState(null)
   const [filters, setFilters] = useState(emptyFilters), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [revision, refresh] = useState(0), [notice, setNotice] = useState(''), [deleting, setDeleting] = useState(false)
@@ -352,7 +367,8 @@ export default function Finance() {
   const pendingMutation = useRef(false), mounted = useRef(false), headingRef = useRef(null), errorRef = useRef(null), noticeRef = useRef(null)
   const accessEpoch = useRef(0), mainRead = useRef(null), reportRead = useRef(null), bootstrapRead = useRef(null), bootstrapDone = useRef(false), lastRefresh = useRef(0)
   const [readFailed, setReadFailed] = useState(false), [reportLoadedQuery, setReportLoadedQuery] = useState('')
-  const query = JSON.stringify(tab === 'Transactions' ? clearEmpty(filters) : tab === 'Reports' ? { report_summary: '1' } : { overview: '1' })
+  const [workspaceSupported, setWorkspaceSupported] = useState(true)
+  const query = tab === 'Transactions' && !workspaceSupported ? JSON.stringify({ ...clearEmpty(filters), compact: '1' }) : financeListQuery(tab, filters)
   const reportQuery = JSON.stringify(reportFilters(reportMode, range))
   const validReport = rangeValid(range) || reportMode === 'all'
 
@@ -360,17 +376,18 @@ export default function Finance() {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const clearPrivate = () => { accessEpoch.current++; bootstrapRead.current?.abort(); mainRead.current?.abort(); reportRead.current?.abort(); setData(null); setOverviewSummary(null); setReportSummary(null); setScreen(null); setDeleting(false); setRefreshing(false); setReportLoading(false); forgetPages() }
+  const clearPrivate = () => { accessEpoch.current++; bootstrapRead.current?.abort(); mainRead.current?.abort(); reportRead.current?.abort(); setData(null); setCachedPages({}); setOverviewSummary(null); setReportSummary(null); setScreen(null); setDeleting(false); setRefreshing(false); setReportLoading(false); forgetPages() }
   useEffect(() => {
     const controller = new AbortController()
     bootstrapRead.current = controller
     const epoch = accessEpoch.current
     setMetadataLoading(true)
-    getOperationsData('/finance/?bootstrap=1', { signal: controller.signal, cache: 'no-store' }).then(result => {
+    getOperationsData('/finance/?bootstrap=1&workspace=1', { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (controller.signal.aborted || epoch !== accessEpoch.current) return
       if (result.edition) {
         bootstrapDone.current = true
-        setData(result); setOverviewSummary(result.summary); setLoadedQuery(JSON.stringify({ overview: '1' }))
+        setWorkspaceSupported(!result.permissions?.view_details || !!result.workspace_pages)
+        setData(result); setOverviewSummary(result.summary); setLoadedQuery(workspaceQuery); setCachedPages({ [workspaceQuery]: result })
         setEditions([result.edition]); setEdition(String(result.edition.id))
       }
     }).catch(e => { if (!controller.signal.aborted) { if (financeDenied(e)) clearPrivate(); setError(e.message) } })
@@ -379,7 +396,7 @@ export default function Finance() {
   }, [metadataRevision])
   useEffect(() => {
     if (!edition || JSON.parse(query).report_summary) { setRefreshing(false); return }
-    if (bootstrapDone.current && query === JSON.stringify({ overview: '1' }) && revision === 0) {
+    if (bootstrapDone.current && query === workspaceQuery && revision === 0) {
       bootstrapDone.current = false
       return
     }
@@ -390,7 +407,18 @@ export default function Finance() {
     setRefreshing(true); setReadFailed(false)
     getOperationsData(financePath(edition, JSON.parse(query)), { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (controller.signal.aborted || epoch !== accessEpoch.current) return
+      if (query === workspaceQuery) setWorkspaceSupported(!result.permissions?.view_details || !!result.workspace_pages)
       setData(result); setLoadedQuery(query); setReadFailed(false); setError('')
+      setCachedPages(previous => {
+        if (!result.permissions?.view_details) return {}
+        // Bounded, in-memory cache; only exact server query keys are reusable.
+        const next = { ...previous }
+        delete next[query]
+        next[query] = result
+        const keys = Object.keys(next).filter(key => key !== workspaceQuery)
+        while (keys.length > 5) delete next[keys.shift()]
+        return next
+      })
       const filterValues = JSON.parse(query)
       if (!filterValues.date_from && !filterValues.date_to) setOverviewSummary(result.summary)
       if (!result.permissions?.export) { setReportSummary(null); reportRead.current?.abort(); setReportLoading(false) }
@@ -461,7 +489,7 @@ export default function Finance() {
       const confirmedSummary = acknowledgedFinanceSummary(result)
       if (confirmedSummary) setOverviewSummary(confirmedSummary)
       setNotice(payload.action === 'record_income' ? 'Income recorded.' : payload.action === 'record_expenses' ? (payload.items.length === 1 ? 'Expense recorded.' : payload.items.length + ' expenses recorded.') : payload.action === 'edit_manual' ? 'Changes saved.' : payload.action === 'delete_manual' ? 'Transaction deleted.' : payload.action === 'finalize_legacy' ? 'Legacy entry confirmed and included in totals.' : 'Financial action recorded.')
-      setScreen(null); setDeleting(false); setRefreshing(true); refresh(r => r + 1)
+      setCachedPages({}); setLoadedQuery(''); setScreen(null); setDeleting(false); setRefreshing(true); refresh(r => r + 1)
       return true
     } catch (e) {
       if (mounted.current) { if (financeDenied(e)) clearPrivate(); setError((!e.status || e.status >= 500) ? (e.message || 'The save could not be confirmed.') + ' Retry this same form before recording again.' : e.message) }
@@ -494,15 +522,18 @@ export default function Finance() {
       const token = await getCsrfToken()
       const response = await fetch(apiBase + financePath(edition), { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'X-CSRFToken': token }, body: form })
       await readApiResponse(response)
-      if (mounted.current) { setScreen(null); refresh(r => r + 1); setNotice('Private receipt attached.') }
+      if (mounted.current) { setCachedPages({}); setLoadedQuery(''); setScreen(null); refresh(r => r + 1); setNotice('Private receipt attached.') }
     } catch (e) { if (mounted.current) { if (financeDenied(e)) clearPrivate(); setError(e.message) } }
     finally { pendingMutation.current = false; if (mounted.current) setBusy(false) }
   }
 
   const permissions = data?.permissions || {}, summary = data?.summary || {}
-  const currentData = loadedQuery === query && data
+  const cached = permissions.view_details && cachedPages[query]
+  const currentResponse = loadedQuery === query ? data : cached
+  const currentData = query === workspaceQuery && permissions.view_details
+    ? (workspacePage(currentResponse, tab === 'Transactions' ? filters.kind : 'all') || (tab === 'Overview' ? currentResponse : null)) : currentResponse
   const sources = permissions.view_details ? data?.income_sources || [] : []
-  const rows = permissions.view_details ? data?.transactions || [] : []
+  const rows = permissions.view_details ? currentData?.transactions || [] : []
   const title = screen?.type === 'record' ? screen.kind === 'income' ? 'Record income' : 'Record expenses' : screen?.type === 'edit' ? 'Edit ' + screen.entry.kind : screen?.type === 'detail' ? 'Transaction details' : 'Finance Centre'
   return <div className="finance-page">
     <header className="ops-page-heading finance-executive-heading"><div><span className="ops-eyebrow">{editions.find(row => String(row.id) === edition)?.name || 'DIC 2026'}</span><h1 ref={headingRef} tabIndex={-1}>{title}</h1>{screen && <button type="button" className="finance-text-button finance-back" onClick={goBack} disabled={busy}>← {tab === 'Transactions' ? 'Transactions' : 'Finance Centre'}</button>}</div></header>
@@ -524,10 +555,10 @@ export default function Finance() {
         {refreshing && !notice && <small className="finance-note" role="status">Refreshing figures…</small>}{readFailed && <p className="finance-note" role="status">Figures could not refresh. They may be out of date.</p>}
       </>}
       {!screen && tab === 'Transactions' && (permissions.view_details ? <>
-        <TransactionHistory data={data} rows={currentData ? rows : []} permissions={permissions} filters={filters} busy={busy} refreshing={refreshing && !!currentData} loading={!currentData && !error} onFilters={setFilters} onDetail={onDetail} onEdit={onEdit} />
-        <LegacyControls data={currentData ? data : {}} permissions={permissions} busy={busy} onMutate={mutate} onDetail={onDetail} />
+        <TransactionHistory data={currentData || {}} rows={currentData ? rows : []} permissions={permissions} filters={filters} busy={busy} refreshing={refreshing && !!currentData} loading={!currentData && !error} onFilters={setFilters} onDetail={onDetail} onEdit={onEdit} />
+        <LegacyControls data={currentData || {}} permissions={permissions} busy={busy} onMutate={mutate} onDetail={onDetail} />
       </> : <p>Finance transaction-detail permission is required.</p>)}
-      {!screen && tab === 'Reports' && <FinanceReports summary={reportLoadedQuery === reportQuery ? reportSummary || {} : {}} permissions={permissions} mode={reportMode} setMode={setReportMode} range={range} setRange={setRange} busy={busy} loading={reportLoading || ((reportLoadedQuery !== reportQuery || !reportSummary) && validReport && canReport && !error)} onExport={exportReport} />}
+      {!screen && tab === 'Reports' && <FinanceReports summary={reportLoadedQuery === reportQuery ? reportSummary || {} : reportMode === 'all' ? overviewSummary || {} : {}} permissions={permissions} mode={reportMode} setMode={setReportMode} range={range} setRange={setRange} busy={busy} loading={reportLoading || ((reportLoadedQuery !== reportQuery || !reportSummary) && validReport && canReport && !error)} onExport={exportReport} />}
     </>}
   </div>
 }

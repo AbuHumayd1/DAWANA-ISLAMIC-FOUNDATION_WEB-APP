@@ -78,6 +78,33 @@ class ManualLedgerTests(TestCase):
         payload.update(changes)
         return payload
 
+    def test_workspace_prefetch_first_pages_equal_full_authorized_filters(self):
+        income=self.income()
+        self.expense_batch(income)
+        url=reverse('dic:operations-finance')
+        workspace=self.client.get(url+'?bootstrap=1&workspace=1')
+        self.assertEqual(workspace.status_code,200,workspace.content)
+        data=workspace.json()
+        self.assertIn('no-store',workspace['Cache-Control'])
+        for kind in ('all','income','expense','registration'):
+            full=self.client.get(self.url+'&kind='+kind).json()
+            page=data['workspace_pages'][kind]
+            self.assertEqual([data['transaction_index'][key] for key in page['keys']],full['transactions'])
+            self.assertEqual(page['count'],full['counts']['transactions'])
+            self.assertEqual(data['summary'],full['summary'])
+        self.assertEqual(len(data['transaction_index']),4)
+        self.assertNotIn('entries',data)
+        self.assertEqual(self.client.get(self.url+'&workspace=1&q=private').status_code,400)
+        summary_user=self.finance_user('workspace-no-details')
+        self.client.force_login(summary_user)
+        limited=self.client.get(url+'?bootstrap=1&workspace=1').json()
+        self.assertEqual(limited['transactions'],[])
+        self.assertNotIn('transaction_index',limited)
+        self.assertNotIn('workspace_pages',limited)
+        self.assertNotIn('Synthetic private notes',str(limited))
+        self.client.force_login(get_user_model().objects.create_user(username='workspace-denied',is_staff=True))
+        self.assertEqual(self.client.get(url+'?bootstrap=1&workspace=1').status_code,403)
+
     def test_fast_overview_bootstrap_and_period_summary_match_full_ledger(self):
         income=self.income()
         self.expense_batch(income)

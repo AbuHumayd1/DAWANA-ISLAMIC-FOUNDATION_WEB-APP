@@ -174,6 +174,52 @@ class OperationsPopulationPerformanceTests(TestCase):
                         self.assertEqual(metrics['Duplicate participant sources'], 0)
                         self.assertEqual(metrics['Verified payment conversion'], 50.0)
 
+    def test_finance_workspace_reuses_first_pages_and_compact_transport(self):
+        self.client.force_login(self.operator)
+        url=reverse('dic:operations-finance')
+        previous=0
+        baseline_count=None
+        for n in (100,500,1000):
+            self.populate(previous,n)
+            previous=n
+            results={}
+            for label, params in [('legacy',{}),('workspace',{'workspace':1}),('compact',{'compact':1})]:
+                times=[]; counts=[]; sqls=[]
+                for _ in range(3):
+                    query_count=[0,0.0]
+                    def meter(execute, sql, params, many, context):
+                        started=time.perf_counter()
+                        try:
+                            return execute(sql,params,many,context)
+                        finally:
+                            query_count[0]+=1
+                            query_count[1]+=(time.perf_counter()-started)*1000
+                    start=time.perf_counter()
+                    with connection.execute_wrapper(meter):
+                        response=self.client.get(url,{'edition':self.edition.pk,**params})
+                    times.append((time.perf_counter()-start)*1000)
+                    counts.append(query_count[0]); sqls.append(query_count[1])
+                    self.assertEqual(response.status_code,200,response.content[:300])
+                results[label]=(response.json(),len(response.content),max(counts))
+                print(f'FINANCE_WORKSPACE n={n} mode={label} bytes={len(response.content)} queries={max(counts)} median_ms={median(times):.2f} sql_ms={median(sqls):.2f}',flush=True)
+            legacy,old_bytes,old_count=results['legacy']
+            workspace,new_bytes,new_count=results['workspace']
+            compact,compact_bytes,_=results['compact']
+            self.assertEqual(workspace['summary'],legacy['summary'])
+            page=workspace['workspace_pages']['all']
+            self.assertEqual([workspace['transaction_index'][key] for key in page['keys']],legacy['transactions'])
+            self.assertEqual(page['count'],n)
+            self.assertEqual(compact['transactions'],legacy['transactions'])
+            self.assertEqual(workspace['workspace_pages']['registration']['count'],n)
+            self.assertEqual(workspace['workspace_pages']['income']['count'],0)
+            self.assertLess(new_bytes,old_bytes)
+            self.assertLess(compact_bytes,old_bytes)
+            self.assertLessEqual(new_count,old_count)
+            self.assertLessEqual(new_count,35)
+            if baseline_count is None:
+                baseline_count=new_count
+            self.assertLessEqual(new_count,baseline_count+3)
+
     def test_scaling_issued_printing_directory_query_counts(self):
         from .models import DigitalIDIssue
         from .identity_tokens import new_token

@@ -220,3 +220,11 @@
 .finance-legacy-finalise { display: grid; gap: 8px; padding: 12px; background: var(--finance-canvas); border: 1px solid var(--finance-border); border-radius: 8px; }
 .finance-legacy-finalise > p:first-child { font-weight: 650; }
 .finance-legacy-finalise button { justify-self: start; }
+
+/* Reserved table-shaped placeholders for genuinely new filters/pages only.
+   Ordinary tab/filter transitions use the authoritative in-memory pages. */
+.finance-transaction-skeletons { padding: 4px 12px; }
+.finance-transaction-skeletons > div { min-height: 76px; border-bottom: 1px solid var(--finance-border); display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-content: center; gap: 9px 12px; }
+.finance-transaction-skeletons span { height: 12px; border-radius: 5px; background: var(--finance-border); }
+.finance-transaction-skeletons span:first-child { width: 71%; }
+.finance-transaction-skeletons span:last-child { width: 43%; }

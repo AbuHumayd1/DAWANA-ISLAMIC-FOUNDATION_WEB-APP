@@ -4,12 +4,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-let server, Overview, EntryForm, EditForm, Reports, Detail, History
+let server, Overview, EntryForm, EditForm, Reports, Detail, History, pageFromWorkspace, listQuery
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   const module = await server.ssrLoadModule('/src/pages/Finance.jsx')
   Overview = module.FinanceOverview; EntryForm = module.FinanceEntryForm
-  EditForm = module.FinanceEditForm; Reports = module.FinanceReports; Detail = module.TransactionDetail; History = module.TransactionHistory
+  EditForm = module.FinanceEditForm; Reports = module.FinanceReports; Detail = module.TransactionDetail; History = module.TransactionHistory; pageFromWorkspace = module.workspacePage; listQuery = module.financeListQuery
 })
 after(async () => { await server?.close() })
 const summary = { registration_revenue_kobo: 10000, other_income_kobo: 3000, total_income_kobo: 13000,
@@ -116,10 +116,25 @@ test('background transaction refresh keeps known row actions enabled; new querie
   const props={rows:[{ id:'legacy',kind:'income',status:'draft',title:'Donation',date:'2026-12-25',can_edit:true,can_delete:true }],
     permissions:{ view_details:true,edit_manual_income:true },filters:{},data:{},refreshing:true,onEdit:()=>{}}
   const html=render(History,props)
-  assert.match(html, /Updating transactions/)
+  assert.match(html, /aria-busy="true"/)
+  assert.doesNotMatch(html, /Updating transactions/)
   assert.match(html, /class="finance-text-button"[^>]*>Edit<\/button>/)
   assert.doesNotMatch(html, /disabled=""[^>]*>Edit<\/button>/)
   const loading=render(History,{...props,rows:[],refreshing:false,loading:true})
-  assert.match(loading,/Loading transactions/)
+  assert.match(loading,/aria-label="Loading transactions"/)
+  assert.doesNotMatch(loading,/>Loading transactions/)
   assert.doesNotMatch(loading,/No matching transactions/)
+})
+
+test('all first-page filters and overview use same authoritative workspace query without request waterfall', () => {
+  const filters={kind:'all',page:'1',q:'',date_from:'',date_to:''}
+  for (const kind of ['all','income','expense','registration']) assert.equal(listQuery('Transactions',{...filters,kind}),listQuery('Overview',filters))
+  assert.notEqual(listQuery('Transactions',{...filters,page:'2'}),listQuery('Overview',filters))
+  assert.notEqual(listQuery('Transactions',{...filters,q:'donation'}),listQuery('Overview',filters))
+  const row={id:'one',kind:'income',can_delete:true}
+  const data={workspace_pages:{income:{keys:['income:one'],count:65}},transaction_index:{'income:one':row}}
+  assert.deepEqual(pageFromWorkspace(data,'income').transactions,[row])
+  assert.equal(pageFromWorkspace(data,'income').counts.transactions,65)
+  assert.equal(pageFromWorkspace(data,'expense'),null)
+  assert.equal(pageFromWorkspace({...data,transaction_index:{}},'income'),null)
 })
