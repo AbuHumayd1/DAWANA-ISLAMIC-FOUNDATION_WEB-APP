@@ -83,6 +83,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const [camper,setCamper]=useState('')
   const [parts,setParts]=useState(['','',''])
   const [eligibleSearch,setEligibleSearch]=useState('')
+  const [saved,setSaved]=useState('')
   const categories=g.categories??[]
   const campers=roster?.campers??[]
   const entries=(g.entries??[]).map(entry=>{
@@ -96,37 +97,63 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const groups=allGroups.map((key,index)=>({key,label:CATEGORY_LABELS[index]&&index<categories.length?CATEGORY_LABELS[index]:key,
     rows:entries.filter(entry=>key==='Unassigned'?!categories.includes(entry.category):entry.category===key)}))
   const filtered=rows=>rows.filter(entry=>matchesText(entry,search)&&(!house||String(entry.house)===house)&&(!campClass||String(entry.academic_class)===campClass))
-  const ready=g.phase==='ready'&&!g.paused
+  const ready=g.phase==='ready'&&!g.paused&&!g.rehearsal
   const active=entries.some(entry=>entry.status==='Currently competing')
   const selectCamper=id=>{
     const existing=entries.find(entry=>entry.id===id)
-    setCamper(id);setParts([0,1,2].map(n=>String(existing?.parts?.[n]??'')));setEditing(true)
+    setCamper(id);setParts([0,1,2].map(n=>String(existing?.parts?.[n]??'')));setEditing(true);setSaved('')
   }
-  const eligible=campers.filter(c=>c.id===camper||matchesText(c,eligibleSearch))
+  const registeredIds=new Set(entries.map(entry=>entry.id))
+  const eligible=campers.filter(c=>!registeredIds.has(c.id)&&matchesText(c,eligibleSearch))
+    .sort((a,b)=>a.name.localeCompare(b.name))
+  const selected=campers.find(c=>c.id===camper)
+  const cancelRegistration=()=>{setEditing(false);setCamper('');setParts(['','','']);setEligibleSearch('')}
+  const beginRegistration=()=>{cancelRegistration();setSaved('');setEditing(true)}
   const houseOptions=[...new Map(campers.filter(c=>c.house!=null).map(c=>[c.house,c.house_name])).entries()]
   return <section className="qr-roster" aria-label="Contestant management">
-    <h2>Registered contestants</h2>
+    <div className="qr-roster-head"><h2>Registered contestants</h2>
+      {ready&&g.guided&&!editing&&<button type="button" className="cc-primary" disabled={busy} onClick={beginRegistration}>Register camper</button>}
+    </div>
+    {saved&&<p role="status" className="qr-registration-status">{saved}</p>}
     <div className="qr-roster-totals"><div><strong>{entries.length}</strong><small>Total registered</small></div>
       {groups.filter(group=>group.key!=='Unassigned'||group.rows.length).map(group=><div key={group.key}><strong>{group.rows.length}</strong><small>{group.label}</small></div>)}
     </div>
-    {ready&&g.question_scoring&&<details open={editing} onToggle={event=>setEditing(event.currentTarget.open)}>
-      <summary>Register or edit a camper</summary>
-      <form className="qr-roster-form" onSubmit={async event=>{
-        event.preventDefault()
-        if(await action('save_contestant',{entry:camper,parts:parts.filter(Boolean).map(Number)})){
-          setCamper('');setParts(['','','']);setEditing(false);setEligibleSearch('')
-        }
-      }}>
-        <label className="cc-field">Find eligible camper<input value={eligibleSearch} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
-        <label className="cc-field">Paid camper<select required value={camper} onChange={event=>selectCamper(event.target.value)}><option value="">Choose camper</option>
-          {eligible.map(c=><option key={c.id} value={c.id}>{c.name}{c.participant_number?' · '+c.participant_number:''}</option>)}</select></label>
+    {ready&&g.guided&&editing&&<form className="qr-roster-form qr-registration-form" aria-label="Register camper" onSubmit={async event=>{
+      event.preventDefault()
+      const name=selected?.name
+      if(!selected)return
+      const alreadyRegistered=registeredIds.has(camper)
+      if(await action('save_contestant',{entry:camper,parts:parts.filter(Boolean).map(Number)})){
+        setSaved(name+(alreadyRegistered?' · Category updated':' · Registered'))
+        cancelRegistration()
+      }
+    }}>
+      <div className="qr-roster-head"><h3>{registeredIds.has(camper)?'Edit category':'Register camper'}</h3>
+        <button type="button" className="cc-button" disabled={busy} onClick={cancelRegistration}>Cancel</button>
+      </div>
+      {selected?<div className="qr-roster-head qr-registration-selection">
+        <div className="qr-roster-identity"><strong>{selected.name}</strong>
+          <small>{[selected.participant_number,selected.house_name,selected.class_name].filter(Boolean).join(' · ')}</small></div>
+        <button type="button" className="cc-button" disabled={busy} onClick={()=>{setCamper('');setParts(['','',''])}}>Change camper</button>
+      </div>:<>
+        <label className="cc-field">Find a camper<input autoFocus type="search" value={eligibleSearch} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
+        <div className="qr-registration-results" role="group" aria-label="Eligible campers">
+          {!eligible.length&&<p>No matching unregistered campers.</p>}
+          {eligible.slice(0,8).map(candidate=><button key={candidate.id} type="button" className="cc-button qr-registration-candidate" disabled={busy}
+            onClick={()=>selectCamper(candidate.id)}><strong>{candidate.name}</strong>
+            <small>{[candidate.participant_number,candidate.house_name,candidate.class_name].filter(Boolean).join(' · ')}</small></button>)}
+          {eligible.length>8&&<small>{eligible.length} matches · search to narrow the list.</small>}
+        </div>
+      </>}
+      {selected&&<fieldset disabled={busy} className="qr-registration-parts">
+        <legend>Memorised ajzā’ (choose 1–3)</legend>
         <div className="cc-fields">{parts.map((part,index)=><label className="cc-field" key={index}>Juz {index+1}{index?' (optional)':''}
           <select required={index===0} value={part} onChange={event=>setParts(previous=>previous.map((value,n)=>n===index?event.target.value:value))}><option value="">Choose Juz</option>
-          {Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}</select>
-        </label>)}</div>
-        <button className="cc-primary" disabled={busy||!camper||!parts[0]}>{entries.some(e=>e.id===camper)?'Save category correction':'Register contestant'}</button>
-      </form>
-    </details>}
+            {Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}
+          </select></label>)}</div>
+        <button className="cc-primary" disabled={busy||!parts[0]}>{registeredIds.has(camper)?'Save category':'Register camper'}</button>
+      </fieldset>}
+    </form>}
     <div className="cc-fields qr-roster-filters">
       <label className="cc-field">Search contestants<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Name or participant number"/></label>
       <label className="cc-field">Category<select value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{groups.map(group=><option key={group.key} value={group.key}>{group.label}</option>)}</select></label>
@@ -141,7 +168,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
         <div className="qr-roster-identity"><strong>{entry.name}</strong><small>{entry.participant_number||'Participant number not issued'} · {entry.house_name||'House not assigned'} · {entry.class_name||'Class not assigned'}</small>
         <small>{entry.status}{entry.parts?.length?' · Juz '+entry.parts.join(', '):''}</small></div>
         <div className="cc-actions">
-          {ready&&g.question_scoring&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
+          {ready&&g.guided&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
           {entry.status==='Absent'?<button className="cc-button" disabled={busy||g.paused||g.phase==='finished'} onClick={()=>action('restore',{entry:entry.id})}>Restore</button>:
             ['Registered','Awaiting turn'].includes(entry.status)&&group.key!=='Unassigned'&&<button className="cc-primary" disabled={busy||active||g.paused||g.phase==='finished'||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
               if(!g.registration||window.confirm('Close camper sign-up and start '+entry.name+'’s recitation?'))action('call',{entry:entry.id})

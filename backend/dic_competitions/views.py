@@ -2,6 +2,7 @@
 import hashlib
 import secrets
 from datetime import timedelta
+from uuid import UUID
 from django.conf import settings
 from django.core.cache import cache
 from django.contrib.auth import get_user_model, logout
@@ -1154,11 +1155,19 @@ class EventView(CompetitionOfficial):
                 if not s.get('question_scoring'):
                     Access.objects.filter(event=event, role='display').delete()
                 s['question_scoring'] = True
-            elif s.get('question_scoring') and a == 'save_contestant':
-                valid(s['phase'] == 'ready' and not any(s['rounds'].values()),
+            elif s.get('guided') and a == 'save_contestant':
+                valid(not s.get('rehearsal') and s['phase'] == 'ready' and not s['marks']
+                      and not s.get('current') and not any(s['rounds'].values()),
                       'Contestant setup is locked once recitation starts.')
-                pid = string(d.get('entry'), 80)
-                camper = next((p for p in paid_participants(event.edition) if str(p.pk) == pid), None)
+                pid = string(d.get('entry'), 36)
+                try:
+                    participant_id = UUID(pid)
+                except ValueError as exc:
+                    raise ValidationError({'detail': 'Choose an eligible camper.'}) from exc
+                valid(str(participant_id) == pid, 'Choose an eligible camper.')
+                # Recheck the selected camper against the same verified paid
+                # registration rule as the Camper Portal, not the cached roster.
+                camper = paid_participants(event.edition, [participant_id]).filter(pk=participant_id).first()
                 valid(camper is not None, 'Choose an eligible camper.')
                 registration = s['registration']
                 s['registration'] = True

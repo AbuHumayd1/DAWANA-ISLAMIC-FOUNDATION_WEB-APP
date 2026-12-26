@@ -176,3 +176,13 @@
 .qr-result-scroll table {width:100%;border-collapse:collapse;text-align:left;font-size:.9rem}
 .qr-result-scroll th,.qr-result-scroll td {padding:.65rem;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
 .qr-assessment-review .cc-primary {width:100%;min-height:48px}
+
+.qr-roster-head {display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.qr-roster-head h3 {font-size:1rem;margin:0}
+.qr-registration-form {border:1px solid #90ab9e66;border-radius:.8rem;padding:clamp(.65rem,2vw,1rem)}
+.qr-registration-results {display:grid;gap:.45rem}
+.qr-registration-results .qr-registration-candidate {display:grid;text-align:left;justify-items:start;gap:.15rem;white-space:normal;width:100%;overflow-wrap:anywhere}
+.qr-registration-selection {border-block:1px solid #90ab9e55;padding:.6rem 0}
+.qr-registration-parts {border:0;min-width:0;display:grid;gap:.6rem;padding:0;margin:0}
+.qr-registration-parts legend {font-size:.9rem;font-weight:600;margin-block:.4rem}
+.qr-registration-status {font-weight:600;margin:0}
