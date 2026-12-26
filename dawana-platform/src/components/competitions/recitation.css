@@ -192,7 +192,8 @@
 .qr-registration-categories {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}
 .qr-registration-juz {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:.3rem}
 .cc-centre .qr-registration-form .qr-registration-choice {padding:.45rem .2rem;min-width:0;line-height:1.2}
-.cc-centre .qr-registration-form .qr-registration-choice[aria-pressed="true"] {background:var(--brand-solid,#103e30);border-color:var(--brand-solid,#103e30);color:var(--on-brand,#fff)}
+.cc-centre .qr-registration-form .qr-registration-choice[aria-pressed="true"],
+.cc-centre .qr-registration-form .qr-registration-choice[aria-pressed="true"]:is(:hover,:focus-visible) {background:var(--brand-solid,#103e30);border-color:var(--brand-solid,#103e30);color:var(--on-brand,#fff)}
 .qr-juz-label {font-size:.85rem}
 .qr-juz-label small {color:var(--text-muted,#53665b)}
 .qr-registration-save {justify-self:start;min-width:10rem}
