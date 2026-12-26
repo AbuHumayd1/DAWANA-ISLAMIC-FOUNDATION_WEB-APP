@@ -41,10 +41,11 @@ async function test(browser,label,duration){
           assert.equal(req.headers().authorization,'Bearer synthetic-display')
           assert.equal(body.action,'projector_ready')
           assert.equal(body.clock_id,state.pending_clock.id)
-          firstVisible=await display.evaluate(()=>({hidden:document.hidden,prompt:document.querySelector('.cc-question h1')?.textContent,clock:document.querySelector('.cc-clock span')?.textContent}))
+          firstVisible=await display.evaluate(()=>({hidden:document.hidden,prompt:document.querySelector('.cc-question h1')?.textContent,clock:document.querySelector('.cc-clock span')?.textContent,opacity:getComputedStyle(document.querySelector('.cc-question')).opacity}))
           hiddenAck=firstVisible.hidden
           assert.equal(firstVisible.prompt,'Synthetic timer question')
           assert.equal(firstVisible.clock,String(duration).padStart(2,'0'))
+          assert.equal(firstVisible.opacity,'1','The question must be fully readable before acknowledgement')
           await sleep(140)
           state.deadline=Date.now()/1000+state.pending_clock.seconds
           delete state.pending_clock;ackCount++;state.version++

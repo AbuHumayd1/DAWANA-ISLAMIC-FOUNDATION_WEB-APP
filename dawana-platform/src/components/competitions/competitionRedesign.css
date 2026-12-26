@@ -487,6 +487,10 @@
 @media(max-width:340px){.cc-judge-slot{grid-template-columns:minmax(0,1fr)}}
 
 
+/* A timed Quest question must be fully readable on its first paint.
+   The independent projector starts its server clock after rendering. */
+.cc-arena.cc-quest .cc-question{animation:none}
+
 /* A confirmed answer receives two gentle green emphasis pulses, then rests
    in the established green state. No rapid flashing or white strobing. */
 .cc-arena.cc-quest .cc-confirmed-correct{animation:cc-quest-confirmed 1.1s ease-in-out 2}
