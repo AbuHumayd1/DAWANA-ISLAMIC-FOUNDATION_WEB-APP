@@ -11,7 +11,7 @@ from dic.operations_api import OperationsBaseView, _edition_from_request
 from dic.operations_exports import spreadsheet_safe
 from .models import Entry
 from .services import (require, snapshot, command, audit, finance_storage_ready,
-                       finance_summary, action_permissions, EDITABLE_STATUSES, finalize_legacy_eligible)
+                       finance_summary, finance_period_summary, action_permissions, EDITABLE_STATUSES, finalize_legacy_eligible)
 from dic.models import CampEdition, RegistrationCategory
 
 
@@ -28,7 +28,10 @@ class FinanceView(OperationsBaseView):
     def get(self, request):
         if request.query_params.get('metadata')=='1':
             return Response({'editions':list(CampEdition.objects.order_by('-year').values('id','name','is_active'))})
-        edition = _edition_from_request(request)
+        bootstrap = request.query_params.get('bootstrap') == '1'
+        edition = CampEdition.objects.filter(is_active=True).first() if bootstrap else _edition_from_request(request)
+        if not edition and bootstrap:
+            return Response({'edition': None})
         if not edition: raise ValidationError('Choose a camp edition.')
         if request.query_params.get('summary')=='1':
             return Response({'summary':finance_summary(edition)})
@@ -54,6 +57,9 @@ class FinanceView(OperationsBaseView):
         except (ValueError,TypeError): raise ValidationError('Use valid dates, category IDs and an ordered date range.')
         detailed = request.user.has_perm('dic_finance.can_view_details_finance')
         report = request.query_params.get('export','')
+        if request.query_params.get('report_summary') == '1':
+            require(request.user,'export'); require(request.user,'view_details')
+            return Response({'summary':finance_period_summary(edition,filters)})
         if report:
             require(request.user,'export'); require(request.user,'view_details')
             # Comprehensive statements are complete, date-limited ledger
@@ -118,6 +124,13 @@ class FinanceView(OperationsBaseView):
             data['counts']={key:len(data[key]) for key in keys}
             for key in keys: data[key]=data[key][(page-1)*50:page*50]
             data['page']=page
+        # The overview needs five recent transactions and funding sources, not
+        # three duplicated 50-row datasets or private reconciliation histories.
+        if request.query_params.get('overview') == '1' or bootstrap:
+            snapshot_rows = data['transactions']
+            data = {key:data[key] for key in ('edition','summary','permissions','income_sources')}
+            # Recent rows retain their original capabilities and audit version.
+            data['transactions'] = snapshot_rows[:5] if detailed else []
         return Response(data)
 
     def post(self, request):

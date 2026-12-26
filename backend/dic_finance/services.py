@@ -111,7 +111,7 @@ def registration_rows(edition, filters, *, report_timezone=None, order_ids=None,
         if minimal:
             if filters:
                 raise ValueError('The summary-only receipt projection is unfiltered.')
-            rows.append(dict(verified_kobo=received,gross_verified_kobo=gross,
+            rows.append(dict(date=day.isoformat(),verified_kobo=received,gross_verified_kobo=gross,
                 adjustment_kobo=adjustment if gross else 0,status=attempt.status,exception=exception))
             continue
         row = dict(id=str(attempt.pk), reference=attempt.reference, order=str(attempt.order.public_id),
@@ -215,6 +215,20 @@ def _finance_summary(edition):
                               .values_list('category_id','amount_kobo'))
     edition_actual = sum(row['amount_kobo'] for row in amounts if row['kind']=='expense' and row['status']=='paid')
     return financial_totals(payments, amounts, [dict(amount_kobo=v) for v in budget_by_category.values()], edition_actual)
+
+
+def finance_period_summary(edition, filters):
+    """Report preview without fetching private records or building full lists."""
+    with _consistent_read():
+        payments = registration_rows(edition, {}, report_timezone='Africa/Lagos',minimal=True)
+        entries = Entry.objects.filter(edition=edition, deleted_at__isnull=True).order_by()
+        grouped = entries.values('date','category__kind','status').annotate(amount_kobo=Sum('amount_kobo'))
+        amounts = [dict(date=row['date'].isoformat(),kind=row['category__kind'],status=row['status'],
+                        amount_kobo=row['amount_kobo']) for row in grouped]
+        budget_by_category = dict(BudgetRevision.objects.filter(edition=edition).order_by('created_at','pk')
+                                  .values_list('category_id','amount_kobo'))
+        actual = sum(row['amount_kobo'] for row in amounts if row['kind']=='expense' and row['status']=='paid')
+        return _period_summary(payments, amounts, [dict(amount_kobo=v) for v in budget_by_category.values()], actual, filters)
 
 
 def finance_summary_if_ready(edition):

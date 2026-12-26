@@ -4,12 +4,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-let server, Overview, EntryForm, EditForm, Reports
+let server, Overview, EntryForm, EditForm, Reports, Detail, History
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   const module = await server.ssrLoadModule('/src/pages/Finance.jsx')
   Overview = module.FinanceOverview; EntryForm = module.FinanceEntryForm
-  EditForm = module.FinanceEditForm; Reports = module.FinanceReports
+  EditForm = module.FinanceEditForm; Reports = module.FinanceReports; Detail = module.TransactionDetail; History = module.TransactionHistory
 })
 after(async () => { await server?.close() })
 const summary = { registration_revenue_kobo: 10000, other_income_kobo: 3000, total_income_kobo: 13000,
@@ -95,4 +95,31 @@ test('date-range reports show canonical period figures and exports; permissions 
   const invalid = render(Reports, { ...props, range: { date_from:'2026-12-27', date_to:'2026-12-25' } })
   assert.match(invalid, /disabled=""[^>]*>↓ Download PDF/)
   assert.doesNotMatch(render(Reports, { ...props, permissions: { export: true } }), /Download PDF|130\.00/)
+})
+
+test('legacy draft deletion is directly discoverable but registration stays protected', () => {
+  const props = {entry:{ id:'income', kind:'income', title:'Draft donation', status:'draft', amount_kobo:18550000, can_edit:true, can_delete:true }, permissions:{ view_details:true, edit_manual_income:true }}
+  assert.match(render(Detail,props), /Delete transaction<\/button>/)
+  assert.doesNotMatch(render(Detail,{...props,entry:{...props.entry,kind:'registration'}}),/Delete transaction<\/button>/)
+  assert.doesNotMatch(render(Detail,{...props,permissions:{view_details:true}}),/Delete transaction<\/button>/)
+})
+
+test('missing report figures display loading placeholders, retained totals remain visible', () => {
+  const props={permissions:{view_details:true,export:true}, mode:'all', range:{}, loading:true}
+  const loading=render(Reports,props)
+  assert.doesNotMatch(loading,/Unavailable/)
+  assert.match(loading,/Updating report totals/)
+  assert.match(render(Reports,{...props,summary}),/110\.00/)
+})
+
+test('background transaction refresh keeps known row actions enabled; new queries show loading not empty results', () => {
+  const props={rows:[{ id:'legacy',kind:'income',status:'draft',title:'Donation',date:'2026-12-25',can_edit:true,can_delete:true }],
+    permissions:{ view_details:true,edit_manual_income:true },filters:{},data:{},refreshing:true,onEdit:()=>{}}
+  const html=render(History,props)
+  assert.match(html, /Updating transactions/)
+  assert.match(html, /class="finance-text-button"[^>]*>Edit<\/button>/)
+  assert.doesNotMatch(html, /disabled=""[^>]*>Edit<\/button>/)
+  const loading=render(History,{...props,rows:[],refreshing:false,loading:true})
+  assert.match(loading,/Loading transactions/)
+  assert.doesNotMatch(loading,/No matching transactions/)
 })

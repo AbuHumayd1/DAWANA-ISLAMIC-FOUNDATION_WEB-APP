@@ -208,27 +208,28 @@ function TransactionRows({ rows, permissions, onDetail, onEdit, busy = false }) 
     })}</tbody></table></div>
 }
 
-export function FinanceOverview({ summary = {}, permissions = {}, transactions, payments = [], entries = [], busy = false, onAction, onDetail, onEdit }) {
+export function FinanceOverview({ summary = {}, permissions = {}, transactions, payments = [], entries = [], busy = false, loading = false, onAction, onDetail, onEdit }) {
   // Old readers/tests can still supply already-authorized rows; prefer the
   // server's unified transaction slice, never create a client-side ledger.
   const rows = permissions.view_details ? (transactions || recentFinanceRows(payments, entries).map(row => ({ ...row.record, kind: row.record.kind || 'registration' }))).slice(0, 5) : []
   const totalIncome = Number.isSafeInteger(summary.total_income_kobo) ? summary.total_income_kobo : receivedKobo(summary)
   const balance = Object.hasOwn(summary, 'available_balance_kobo') ? summary.available_balance_kobo : summary.net_position_kobo
-  return <section className="finance-overview" aria-label="Finance overview">
-    <div className="finance-balance"><div><span>Available balance</span><strong>{naira(balance)}</strong><small>Recorded balance · not bank settlement</small></div><span className="finance-balance-period">All time</span></div>
+  const metricMoney = value => loading && !Number.isSafeInteger(value) ? "—" : naira(value)
+  return <section className="finance-overview" aria-label="Finance overview" aria-busy={loading}>
+    <div className="finance-balance"><div><span>Available balance</span><strong>{metricMoney(balance)}</strong><small>Recorded balance · not bank settlement</small></div><span className="finance-balance-period">All time</span></div>
     <div className="finance-metrics">{[
       ['Registration revenue', summary.registration_revenue_kobo], ['Other income', summary.other_income_kobo],
       ['Total income', totalIncome], ['Total expenses', summary.expenditure_kobo],
-    ].map(([label, value]) => <article key={label}><span>{label}</span><strong className={label === 'Total expenses' ? 'expense' : ''}>{naira(value)}</strong></article>)}</div>
+    ].map(([label, value]) => <article key={label}><span>{label}</span><strong className={label === 'Total expenses' ? 'expense' : ''}>{metricMoney(value)}</strong></article>)}</div>
     <div className="finance-quick-actions"><button type="button" className="finance-primary" disabled={busy || !permissions.view_details || !permissions.record_final_income} onClick={() => onAction?.('income')}>＋ Record income</button>
       <button type="button" disabled={busy || !permissions.view_details || !permissions.record_final_expenses} onClick={() => onAction?.('expense')}>＋ Record expenses</button></div>
     {permissions.view_details && (!permissions.record_final_income || !permissions.record_final_expenses) && <p className="finance-note">Final recording requires additional finance authority.</p>}
     {permissions.view_details ? <section className="finance-panel"><header className="finance-panel-head"><h2>Recent transactions</h2><button type="button" className="finance-text-button" onClick={() => onAction?.('Transactions')}>View all →</button></header>
-      <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy} /></section> : <p className="finance-note">Transaction-detail permission is required.</p>}
+      <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy} /></section> : !loading && <p className="finance-note">Transaction-detail permission is required.</p>}
   </section>
 }
 
-function TransactionHistory({ rows, permissions, filters, onFilters, data, busy, refreshing, onDetail, onEdit }) {
+export function TransactionHistory({ rows, permissions, filters, onFilters, data, busy, refreshing, loading, onDetail, onEdit }) {
   const [search, setSearch] = useState(filters.q || ''), [from, setFrom] = useState(filters.date_from || ''), [through, setThrough] = useState(filters.date_to || '')
   const valid = rangeValid({ date_from: from, date_to: through })
   const count = data.counts?.transactions ?? data.transaction_count ?? rows.length
@@ -246,8 +247,8 @@ function TransactionHistory({ rows, permissions, filters, onFilters, data, busy,
         {!valid && <p role="alert">The end date must be on or after the start date.</p>}</details>
     </form>
     {refreshing && <p className="finance-note finance-table-update" role="status">Updating transactions…</p>}
-    <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy || refreshing} />
-    {count > 0 && <div className="finance-pagination">
+    {loading ? <p role="status">Loading transactions…</p> : <TransactionRows rows={rows} permissions={permissions} onDetail={onDetail} onEdit={onEdit} busy={busy} />}
+    {!loading && count > 0 && <div className="finance-pagination">
       <span>{count} {count === 1 ? 'record' : 'records'}</span><div><button type="button" aria-label="Previous page" disabled={busy || refreshing || page <= 1} onClick={() => onFilters({ ...filters, page: String(page - 1) })}>‹</button><span>Page {page}</span><button type="button" aria-label="Next page" disabled={busy || refreshing || page * 50 >= count} onClick={() => onFilters({ ...filters, page: String(page + 1) })}>›</button></div>
     </div>}
   </section>
@@ -256,6 +257,7 @@ function TransactionHistory({ rows, permissions, filters, onFilters, data, busy,
 export function FinanceReports({ summary = {}, permissions = {}, mode, setMode, range, setRange, busy, loading, onExport }) {
   const valid = mode === 'all' || rangeValid(range)
   const ready = Number.isSafeInteger(summary.closing_balance_kobo)
+  const reportMoney = value => loading && !Number.isSafeInteger(value) ? '—' : naira(value)
   if (!permissions.view_details || !permissions.export) return <p>Finance export permission is required.</p>
   return <section className="finance-form finance-report-form" aria-label="Financial reports"><div className="finance-form-body">
     <h2>Financial report</h2>
@@ -266,10 +268,10 @@ export function FinanceReports({ summary = {}, permissions = {}, mode, setMode, 
     </div>}
     {!valid && <p className="finance-form-error" role="alert">The end date must be on or after the start date.</p>}
     <div className="finance-calculation" aria-busy={loading}>
-      <div><span>Opening balance</span><strong>{naira(summary.opening_balance_kobo)}</strong></div>
-      <div><span>{mode === 'range' ? 'Income in period' : 'Total income'}</span><strong>{naira(summary.total_income_kobo)}</strong></div>
-      <div><span>{mode === 'range' ? 'Expenses in period' : 'Total expenses'}</span><strong>{naira(summary.expenditure_kobo)}</strong></div>
-      <div><span>Closing balance</span><strong>{naira(summary.closing_balance_kobo)}</strong></div>
+      <div><span>Opening balance</span><strong>{reportMoney(summary.opening_balance_kobo)}</strong></div>
+      <div><span>{mode === 'range' ? 'Income in period' : 'Total income'}</span><strong>{reportMoney(summary.total_income_kobo)}</strong></div>
+      <div><span>{mode === 'range' ? 'Expenses in period' : 'Total expenses'}</span><strong>{reportMoney(summary.expenditure_kobo)}</strong></div>
+      <div><span>Closing balance</span><strong>{reportMoney(summary.closing_balance_kobo)}</strong></div>
     </div>
     {loading && <p className="finance-note" role="status">Updating report totals…</p>}
     <p className="finance-note">Includes verified registration revenue, other income, expenses and linked allocations.</p>
@@ -296,7 +298,7 @@ function LegacyControls({ data, permissions, busy, onMutate, onDetail }) {
 function FinanceTable({ rows, columns, onDetail }) {
   return rows.length ? <div className="finance-legacy-table"><table><thead><tr>{columns.map(c => <th key={c}>{financeColumnLabel(c)}</th>)}<th>Details</th></tr></thead><tbody>{rows.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c} data-label={financeColumnLabel(c)}>{c.endsWith('_kobo') ? naira(row[c]) : String(row[c] ?? '')}</td>)}<td><button type="button" onClick={() => onDetail(row)}>View</button></td></tr>)}</tbody></table></div> : <p>No matching records.</p>
 }
-function TransactionDetail({ entry, edition, permissions, busy, onEdit, onMutate, onReceipt, onBack }) {
+export function TransactionDetail({ entry, edition, permissions, busy, onEdit, onDelete, onMutate, onReceipt, onBack }) {
   const [reason, setReason] = useState('')
   const manual = ['income', 'expense'].includes(entry.kind)
   const fields = ['title', 'kind', 'category', 'date', 'amount_kobo', 'payee', 'description', 'funding_income_label', 'allocated_kobo', 'remaining_kobo', 'reference', 'status', 'created_by', 'creation_date', 'created_at', 'updated_by', 'updated_at', 'registration_state', 'verified_kobo', 'excluded_reason', 'method', 'responsible', 'evidence']
@@ -325,7 +327,7 @@ function TransactionDetail({ entry, edition, permissions, busy, onEdit, onMutate
     {manual && entry.status === 'draft' && permissions[entry.kind === 'income' ? 'record_income' : 'submit_expense'] && <form className="finance-legacy-form" onSubmit={onReceipt}>
       <Field label="Private receipt (PDF, PNG, JPEG; up to 2 MB)"><input name="receipt" type="file" accept="application/pdf,image/png,image/jpeg" required /></Field><Field label="Reason"><textarea name="reason" required /></Field><button disabled={busy}>Attach receipt</button>
     </form>}
-  </div><div className="finance-form-footer"><button type="button" onClick={onBack} disabled={busy}>Close details</button>{available && <button type="button" className="finance-primary" disabled={busy} onClick={() => onEdit(entry)}>Edit transaction</button>}</div></section>
+  </div><div className="finance-form-footer"><button type="button" onClick={onBack} disabled={busy}>Close details</button>{available && entry.can_delete && <button type="button" className="finance-danger" disabled={busy} onClick={() => onDelete?.()}>Delete transaction</button>}{available && <button type="button" className="finance-primary" disabled={busy} onClick={() => onEdit(entry)}>Edit transaction</button>}</div></section>
 }
 
 function DeleteConfirmation({ entry, busy, onCancel, onConfirm }) {
@@ -348,9 +350,9 @@ export default function Finance() {
   const [reportMode, setReportMode] = useState('all'), [range, setRange] = useState({ date_from: '', date_to: '' })
   const [reportSummary, setReportSummary] = useState(null), [reportLoading, setReportLoading] = useState(false)
   const pendingMutation = useRef(false), mounted = useRef(false), headingRef = useRef(null), errorRef = useRef(null), noticeRef = useRef(null)
-  const accessEpoch = useRef(0), mainRead = useRef(null), reportRead = useRef(null)
+  const accessEpoch = useRef(0), mainRead = useRef(null), reportRead = useRef(null), bootstrapRead = useRef(null), bootstrapDone = useRef(false), lastRefresh = useRef(0)
   const [readFailed, setReadFailed] = useState(false), [reportLoadedQuery, setReportLoadedQuery] = useState('')
-  const query = JSON.stringify(tab === 'Transactions' ? clearEmpty(filters) : {})
+  const query = JSON.stringify(tab === 'Transactions' ? clearEmpty(filters) : tab === 'Reports' ? { report_summary: '1' } : { overview: '1' })
   const reportQuery = JSON.stringify(reportFilters(reportMode, range))
   const validReport = rangeValid(range) || reportMode === 'all'
 
@@ -358,28 +360,40 @@ export default function Finance() {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const clearPrivate = () => { accessEpoch.current++; mainRead.current?.abort(); reportRead.current?.abort(); setData(null); setOverviewSummary(null); setReportSummary(null); setScreen(null); setDeleting(false); setRefreshing(false); setReportLoading(false); forgetPages() }
+  const clearPrivate = () => { accessEpoch.current++; bootstrapRead.current?.abort(); mainRead.current?.abort(); reportRead.current?.abort(); setData(null); setOverviewSummary(null); setReportSummary(null); setScreen(null); setDeleting(false); setRefreshing(false); setReportLoading(false); forgetPages() }
   useEffect(() => {
     const controller = new AbortController()
+    bootstrapRead.current = controller
+    const epoch = accessEpoch.current
     setMetadataLoading(true)
-    getOperationsData('/finance/?metadata=1', { signal: controller.signal, cache: 'no-store' }).then(result => {
-      if (controller.signal.aborted) return
-      setEditions(result.editions || []); setEdition(String(result.editions?.find(row => row.is_active)?.id || ''))
+    getOperationsData('/finance/?bootstrap=1', { signal: controller.signal, cache: 'no-store' }).then(result => {
+      if (controller.signal.aborted || epoch !== accessEpoch.current) return
+      if (result.edition) {
+        bootstrapDone.current = true
+        setData(result); setOverviewSummary(result.summary); setLoadedQuery(JSON.stringify({ overview: '1' }))
+        setEditions([result.edition]); setEdition(String(result.edition.id))
+      }
     }).catch(e => { if (!controller.signal.aborted) { if (financeDenied(e)) clearPrivate(); setError(e.message) } })
       .finally(() => { if (!controller.signal.aborted) setMetadataLoading(false) })
     return () => controller.abort()
   }, [metadataRevision])
   useEffect(() => {
-    if (!edition) return
+    if (!edition || tab === 'Reports') { setRefreshing(false); return }
+    if (bootstrapDone.current && query === JSON.stringify({ overview: '1' }) && revision === 0) {
+      bootstrapDone.current = false
+      return
+    }
+    bootstrapDone.current = false
     const controller = new AbortController()
     mainRead.current = controller
     const epoch = accessEpoch.current
     setRefreshing(true); setReadFailed(false)
     getOperationsData(financePath(edition, JSON.parse(query)), { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (controller.signal.aborted || epoch !== accessEpoch.current) return
-      setData(result); setLoadedQuery(query); setReadFailed(false)
+      setData(result); setLoadedQuery(query); setReadFailed(false); setError('')
       const filterValues = JSON.parse(query)
       if (!filterValues.date_from && !filterValues.date_to) setOverviewSummary(result.summary)
+      if (!result.permissions?.export) { setReportSummary(null); reportRead.current?.abort(); setReportLoading(false) }
       if (!result.permissions?.view_details) { setScreen(null); setDeleting(false); setReportSummary(null) }
       else {
         setScreen(current => {
@@ -398,11 +412,10 @@ export default function Finance() {
     const controller = new AbortController()
     reportRead.current = controller
     const epoch = accessEpoch.current
-    setReportLoading(true); setReportSummary(null)
-    getOperationsData(financePath(edition, JSON.parse(reportQuery)), { signal: controller.signal, cache: 'no-store' }).then(result => {
+    setReportLoading(true)
+    getOperationsData(financePath(edition, { ...JSON.parse(reportQuery), report_summary: '1' }), { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (!controller.signal.aborted && epoch === accessEpoch.current) {
-        if (!result.permissions?.view_details || !result.permissions?.export) { clearPrivate(); setError('Finance export permission is required.'); return }
-        setReportSummary(result.summary); setReportLoadedQuery(reportQuery)
+        setReportSummary(result.summary); setReportLoadedQuery(reportQuery); setError('')
       }
     }).catch(e => { if (!controller.signal.aborted) { if (financeDenied(e)) clearPrivate(); setError(e.message) } })
       .finally(() => { if (!controller.signal.aborted) setReportLoading(false) })
@@ -412,12 +425,17 @@ export default function Finance() {
     // Cross-account figures refresh while this screen is open. Do not clear
     // form inputs or overwrite a pending save; permission refusals clear data.
     if (!edition) return
-    const update = () => { if (document.visibilityState === 'visible' && !pendingMutation.current) refresh(r => r + 1) }
+    const update = () => {
+      if (document.visibilityState === 'visible' && !pendingMutation.current && !refreshing && !reportLoading && Date.now() - lastRefresh.current > 2000) {
+        lastRefresh.current = Date.now(); refresh(r => r + 1)
+      }
+    }
     const timer = window.setInterval(update, 30000)
     document.addEventListener('visibilitychange', update)
     window.addEventListener('focus', update)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update); window.removeEventListener('focus', update) }
-  }, [edition])
+  }, [edition, refreshing, reportLoading])
+  useEffect(() => { const expire = () => clearPrivate(); window.addEventListener('operations-session-expired', expire); return () => window.removeEventListener('operations-session-expired', expire) }, [])
   useEffect(() => { if (screen) headingRef.current?.focus() }, [screen])
   useEffect(() => { if (error) errorRef.current?.focus() }, [error])
   useEffect(() => { if (notice) noticeRef.current?.focus() }, [notice])
@@ -488,25 +506,25 @@ export default function Finance() {
   const title = screen?.type === 'record' ? screen.kind === 'income' ? 'Record income' : 'Record expenses' : screen?.type === 'edit' ? 'Edit ' + screen.entry.kind : screen?.type === 'detail' ? 'Transaction details' : 'Finance Centre'
   return <div className="finance-page">
     <header className="ops-page-heading finance-executive-heading"><div><span className="ops-eyebrow">{editions.find(row => String(row.id) === edition)?.name || 'DIC 2026'}</span><h1 ref={headingRef} tabIndex={-1}>{title}</h1>{screen && <button type="button" className="finance-text-button finance-back" onClick={goBack} disabled={busy}>← {tab === 'Transactions' ? 'Transactions' : 'Finance Centre'}</button>}</div></header>
-    {!screen && <nav className="finance-executive-tabs" aria-label="Finance sections">{financeSections.map(section => <button type="button" key={section} aria-current={tab === section ? 'page' : undefined} disabled={busy} onClick={() => changeTab(section)}>{section}</button>)}</nav>}
+    {!screen && <nav className="finance-executive-tabs" aria-label="Finance sections">{financeSections.map(section => <button type="button" key={section} aria-current={tab === section ? 'page' : undefined} disabled={busy || metadataLoading || !data} onClick={() => changeTab(section)}>{section}</button>)}</nav>}
     {error && <div ref={errorRef} tabIndex={-1} className="finance-error" role="alert">{error} {!busy && !screen && <button type="button" onClick={reload}>Retry</button>}</div>}
     {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="finance-success">{notice}{refreshing ? ' Updating figures…' : ''}</p>}
     {metadataLoading || (!data && edition && !error) ? <p role="status">Loading Finance…</p> : null}
     {!metadataLoading && !error && !edition && <p role="status">No active camp edition is available.</p>}
-    {!data && !screen && tab === 'Overview' && !error && <FinanceOverview summary={{}} permissions={{}} busy />}
+    {!data && !screen && tab === 'Overview' && !error && <FinanceOverview loading busy />}
     {data && <>
       {screen?.type === 'record' && permissions.view_details && (screen.kind === 'income' ? permissions.record_final_income : permissions.record_final_expenses) && <FinanceEntryForm key={screen.kind} kind={screen.kind} busy={busy} sources={sources} onCancel={goBack} onSubmit={mutate} />}
-      {screen?.type === 'detail' && permissions.view_details && <TransactionDetail entry={screen.entry} edition={edition} permissions={permissions} busy={busy} onEdit={onEdit} onMutate={mutate} onReceipt={attachReceipt} onBack={goBack} />}
+      {screen?.type === 'detail' && permissions.view_details && <TransactionDetail entry={screen.entry} edition={edition} permissions={permissions} busy={busy} onEdit={onEdit} onDelete={() => setDeleting(true)} onMutate={mutate} onReceipt={attachReceipt} onBack={goBack} />}
       {screen?.type === 'edit' && canChangeTransaction(screen.entry, permissions) && <>
         <FinanceEditForm key={screen.entry.id} entry={screen.entry} sources={sources} busy={busy} onSubmit={mutate} onDelete={() => setDeleting(true)} onCancel={goBack} />
-        {deleting && <DeleteConfirmation entry={screen.entry} busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => mutate({ action: 'delete_manual', id: screen.entry.id, version: screen.entry.version })} />}
       </>}
+      {deleting && screen?.entry?.can_delete && canChangeTransaction(screen.entry, permissions) && <DeleteConfirmation entry={screen.entry} busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => mutate({ action: 'delete_manual', id: screen.entry.id, version: screen.entry.version })} />}
       {!screen && tab === 'Overview' && <>
         <FinanceOverview summary={overviewSummary || (currentData ? summary : {})} permissions={permissions} transactions={currentData ? rows : []} busy={busy || !currentData} onAction={onAction} onDetail={onDetail} onEdit={onEdit} />
         {refreshing && !notice && <small className="finance-note" role="status">Refreshing figures…</small>}{readFailed && <p className="finance-note" role="status">Figures could not refresh. They may be out of date.</p>}
       </>}
       {!screen && tab === 'Transactions' && (permissions.view_details ? <>
-        <TransactionHistory data={data} rows={currentData ? rows : []} permissions={permissions} filters={filters} busy={busy} refreshing={refreshing} onFilters={setFilters} onDetail={onDetail} onEdit={onEdit} />
+        <TransactionHistory data={data} rows={currentData ? rows : []} permissions={permissions} filters={filters} busy={busy} refreshing={refreshing && !!currentData} loading={!currentData && !error} onFilters={setFilters} onDetail={onDetail} onEdit={onEdit} />
         <LegacyControls data={currentData ? data : {}} permissions={permissions} busy={busy} onMutate={mutate} onDetail={onDetail} />
       </> : <p>Finance transaction-detail permission is required.</p>)}
       {!screen && tab === 'Reports' && <FinanceReports summary={reportLoadedQuery === reportQuery ? reportSummary || {} : {}} permissions={permissions} mode={reportMode} setMode={setReportMode} range={range} setRange={setRange} busy={busy} loading={reportLoading || ((reportLoadedQuery !== reportQuery || !reportSummary) && validReport && canReport && !error)} onExport={exportReport} />}

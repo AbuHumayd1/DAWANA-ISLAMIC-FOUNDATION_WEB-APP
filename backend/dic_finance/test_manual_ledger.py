@@ -78,6 +78,30 @@ class ManualLedgerTests(TestCase):
         payload.update(changes)
         return payload
 
+    def test_fast_overview_bootstrap_and_period_summary_match_full_ledger(self):
+        income=self.income()
+        self.expense_batch(income)
+        full_response=self.client.get(self.url)
+        bootstrap_response=self.client.get(reverse('dic:operations-finance')+'?bootstrap=1')
+        full,bootstrap=full_response.json(),bootstrap_response.json()
+        self.assertLess(len(bootstrap_response.content),len(full_response.content))
+        self.assertEqual(bootstrap['edition']['id'],self.edition.pk)
+        self.assertEqual(bootstrap['summary'],full['summary'])
+        self.assertEqual(bootstrap['transactions'],full['transactions'][:5])
+        self.assertNotIn('payments',bootstrap)
+        self.assertNotIn('budget_history',bootstrap)
+        self.assertTrue(bootstrap['transactions'][0]['can_delete'])
+        for dates in ('','&date_from=2092-12-24&date_to=2092-12-25'):
+            full_period=self.client.get(self.url+dates).json()
+            preview=self.client.get(self.url+'&report_summary=1'+dates).json()
+            self.assertEqual(preview,{'summary':full_period['summary']})
+        summary_user=self.finance_user('preview-no-export','view_details')
+        self.client.force_login(summary_user)
+        self.assertEqual(self.client.get(self.url+'&report_summary=1').status_code,403)
+        limited=self.finance_user('bootstrap-summary-only')
+        self.client.force_login(limited)
+        self.assertEqual(self.client.get(reverse('dic:operations-finance')+'?bootstrap=1').json()['transactions'],[])
+
     def test_final_record_batch_and_read_projection_across_accounts(self):
         income=self.income()
         self.assertEqual(income.status,'approved')
