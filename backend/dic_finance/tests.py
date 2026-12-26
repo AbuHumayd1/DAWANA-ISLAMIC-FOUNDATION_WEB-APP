@@ -26,6 +26,13 @@ class FinancePolicyTests(SimpleTestCase):
         for name,item in changes.items(): setattr(value,name,item)
         return value
 
+    def test_manual_text_rejects_invalid_database_text_without_restricting_multilingual_names(self):
+        from .services import _text
+        for invalid in ('bad\x00note', '\ud800', '\udfff'):
+            with self.subTest(invalid=repr(invalid)), self.assertRaises(ValidationError):
+                _text(invalid,'notes',160)
+        self.assertEqual(_text('  Mu’aadh أحمد  ','received-from name',160),'Mu’aadh أحمد')
+
     def test_money_exact_minor_units(self):
         self.assertEqual(money('123.45'),12345)
         self.assertEqual(money('0.01'),1)

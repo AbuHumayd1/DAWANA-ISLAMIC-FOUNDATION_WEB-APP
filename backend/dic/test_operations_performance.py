@@ -100,6 +100,7 @@ class OperationsPopulationPerformanceTests(TestCase):
             ('class-assignments','operations-class-assignments',{},25),
             ('scoring','operations-scoring',{},35),
             ('finance','operations-finance',{},40),
+            ('finance-summary','operations-finance',{'summary':1},25),
             ('ids','operations-enrollments',{'page_size':100},40),
             ('id-printing','id-printing',{},30),
             ('reporting','operations-reporting',{'domain':'registration'},65),
@@ -154,8 +155,11 @@ class OperationsPopulationPerformanceTests(TestCase):
                     elif label=='houses':
                         self.assertEqual(sum(h['allocated_count'] for h in payload['houses']),n//2)
                         self.assertEqual(payload['eligible_unallocated'],0)
-                    elif label=='finance':
+                    elif label in ('finance', 'finance-summary'):
                         self.assertEqual(payload['summary']['registration_revenue_kobo'], n//2*12500)
+                        self.assertEqual(payload['summary']['available_balance_kobo'], n//2*12500)
+                        if label == 'finance-summary':
+                            self.assertEqual(set(payload), {'summary'})
                     elif label=='ids':
                         self.assertEqual(payload['count'], n//2)
                     elif label=='id-printing':

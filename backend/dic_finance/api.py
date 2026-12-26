@@ -2,15 +2,16 @@ import csv
 import io
 from datetime import date
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as ModelValidationError
-from django.db import IntegrityError, connection
+from django.db import IntegrityError
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.response import Response
 from dic.operations_api import OperationsBaseView, _edition_from_request
 from dic.operations_exports import spreadsheet_safe
-from .models import Category, Entry, BudgetRevision, Reconciliation
-from .services import require, snapshot, command, audit
+from .models import Entry
+from .services import (require, snapshot, command, audit, finance_storage_ready,
+                       finance_summary, action_permissions, EDITABLE_STATUSES, finalize_legacy_eligible)
 from dic.models import CampEdition, RegistrationCategory
 
 
@@ -19,8 +20,7 @@ class FinanceView(OperationsBaseView):
         super().initial(request, *args, **kwargs)
         require(request.user)
         if request.method=='GET' and request.query_params.get('metadata')=='1': return
-        tables = connection.introspection.table_names()
-        if any(model._meta.db_table not in tables for model in [Category,Entry,BudgetRevision,Reconciliation]):
+        if not finance_storage_ready():
             error = APIException('Finance setup is pending an approved migration. No financial totals are available.')
             error.status_code=503
             raise error
@@ -30,6 +30,8 @@ class FinanceView(OperationsBaseView):
             return Response({'editions':list(CampEdition.objects.order_by('-year').values('id','name','is_active'))})
         edition = _edition_from_request(request)
         if not edition: raise ValidationError('Choose a camp edition.')
+        if request.query_params.get('summary')=='1':
+            return Response({'summary':finance_summary(edition)})
         if request.query_params.get('receipt'):
             require(request.user,'view_details')
             try: entry=Entry.objects.get(pk=request.query_params['receipt'],edition=edition)
@@ -41,29 +43,35 @@ class FinanceView(OperationsBaseView):
             response['Content-Disposition']=f'attachment; filename="finance-receipt-{entry.pk}.{extension}"'
             response['X-Content-Type-Options']='nosniff'
             return response
-        filters = {key:request.query_params.get(key,'').strip() for key in ['date_from','date_to','category','finance_category','status','payment_status','q']}
+        filters = {key:request.query_params.get(key,'').strip() for key in ['date_from','date_to','category','finance_category','status','payment_status','q','kind']}
         try:
             for key in ['date_from','date_to']:
-                if filters[key]: date.fromisoformat(filters[key])
+                if filters[key]: filters[key]=date.fromisoformat(filters[key]).isoformat()
             for key in ['category','finance_category']:
                 if filters[key] and int(filters[key])<=0: raise ValueError
             if filters['date_from'] and filters['date_to'] and filters['date_from']>filters['date_to']: raise ValueError
+            if filters['kind'] not in ('','all','income','expense','registration') or len(filters['q'])>160: raise ValueError
         except (ValueError,TypeError): raise ValidationError('Use valid dates, category IDs and an ordered date range.')
         detailed = request.user.has_perm('dic_finance.can_view_details_finance')
         report = request.query_params.get('export','')
         if report:
             require(request.user,'export'); require(request.user,'view_details')
+            # Comprehensive statements are complete, date-limited ledger
+            # snapshots, independent of the current transaction search/list.
+            if report=='summary':
+                filters={key: value if key in ('date_from','date_to') else '' for key,value in filters.items()}
         output=request.query_params.get('output','csv')
         if output not in ('csv','print','pdf','xlsx'): raise ValidationError('Choose PDF, Excel, CSV or print output.')
-        data = snapshot(edition,filters)
+        data = snapshot(edition,filters,for_report=bool(report))
         data['registration_categories']=list(RegistrationCategory.objects.filter(edition=edition).values('id','name'))
         if report:
             choices = {'registration':data['payments'],'reconciliation':data['payments'],
-                'income':[r for r in data['entries'] if r['kind']=='income'],
-                'expenses':[r for r in data['entries'] if r['kind']=='expense'],
+                'income':[r for r in data['entries'] if r['kind']=='income' and r['status']=='approved' and not r['is_deleted']],
+                'expenses':[r for r in data['entries'] if r['kind']=='expense' and r['status']=='paid' and not r['is_deleted']],
                 'budgets':data['budgets'],'summary':[data['summary']]}
             if report not in choices: raise ValidationError('Choose a supported Finance CSV report.')
             if output in ('pdf','xlsx'):
+                # Reports use the reader-friendly renderer; no frontend state is trusted.
                 from .reader_exports import TITLES, pdf, workbook
                 if report not in TITLES: raise ValidationError('Choose a supported financial statement.')
                 period = ('Reporting period: ' + (filters['date_from'] or 'Start of records') + ' to ' + (filters['date_to'] or 'Latest records'))
@@ -89,18 +97,26 @@ class FinanceView(OperationsBaseView):
             response=HttpResponse('\ufeff'+stream.getvalue(),content_type='text/csv; charset=utf-8')
             response['Content-Disposition']=f'attachment; filename="dic-finance-{edition.pk}-{report}.csv"'
             return response
+        permissions = action_permissions(request.user)
         data.update(edition={'id':edition.pk,'name':edition.name}, filters=filters,
-            permissions={key:request.user.has_perm(f'dic_finance.can_{key}_finance') for key in
-                ['view_details','record_income','submit_expense','approve','confirm_payment','manage_budget','reconcile','export']},
-            semantics='NGN kobo. Registration: verified charges less documented refunds/reversals, not bank settlement. Budget is edition-wide; transaction filters affect cash figures only. Registration category filters select whole matching bookings, not apportioned category revenue. Status/search/date filters affect their respective transaction lists.')
+            permissions=permissions,
+            semantics='NGN kobo. Registration: verified charges less documented refunds/reversals on the original receipt date, not bank settlement. Available balance is the recorded position. Date ranges use Africa/Lagos and distinguish opening and closing balances; search, kind and status filter lists only. Budget totals are edition-wide.')
         if not detailed:
-            for key in ['payments','entries','budgets','budget_history']: data[key]=[]
+            for key in ['payments','entries','transactions','income_sources','budgets','budget_history']: data[key]=[]
         else:
-            # Bounded paginated transaction lists; summary/export share the full calculation.
+            # Read and mutation capabilities are explicit; a client cannot
+            # infer final-record authority from general finance access.
+            for entry in data['entries']:
+                capability = permissions['edit_manual_income' if entry['kind']=='income' else 'edit_manual_expenses']
+                enabled = capability and entry['status'] in EDITABLE_STATUSES and not entry['is_deleted']
+                entry.update(can_edit=enabled,can_delete=enabled,can_finalize_legacy=capability and finalize_legacy_eligible(entry))
+            # Entries and combined rows share the same record objects;
+            # registration transaction permissions are always false.
             try: page=max(1,int(request.query_params.get('page','1')))
             except ValueError: raise ValidationError('Page must be an integer.')
-            data['counts']={key:len(data[key]) for key in ['payments','entries','budget_history']}
-            for key in ['payments','entries','budget_history']: data[key]=data[key][(page-1)*50:page*50]
+            keys=['payments','entries','transactions','budget_history']
+            data['counts']={key:len(data[key]) for key in keys}
+            for key in keys: data[key]=data[key][(page-1)*50:page*50]
             data['page']=page
         return Response(data)
 
@@ -111,4 +127,7 @@ class FinanceView(OperationsBaseView):
         except ObjectDoesNotExist: raise ValidationError('Record/category not found in the selected edition.')
         except IntegrityError: raise ValidationError('This reference or category already exists. Refresh; do not submit a duplicate.')
         except (ValueError,TypeError,ModelValidationError): raise ValidationError('Check the submitted identifiers, dates and amounts.')
+        if isinstance(result,list):
+            return Response({'id':str(result[0].pk),'ids':[str(row.pk) for row in result],
+                             'status':result[0].status,'summary':finance_summary(edition)},status=201)
         return Response({'id':str(result.pk),'status':getattr(result,'status','recorded')},status=201)

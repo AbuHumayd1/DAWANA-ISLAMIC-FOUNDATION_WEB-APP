@@ -29,6 +29,7 @@ import { campsiteModules } from '../services/campsiteModules'
 import { useNewComplaintCount } from '../services/welfareNotifications'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
 import OperationsDialog from '../components/operations/OperationsDialog'
+import FinanceSummaryPanel from '../components/operations/FinanceSummaryPanel'
 import { MoreFilters, FilterActions, HelpDetails } from '../components/operations/OperationsControls'
 
 
@@ -228,7 +229,7 @@ function Operations() {
     <Routes>
       <Route element={<OperationsShell user={user} onLogout={handleLogout} logoutError={error} />}>
         <Route index element={user.can_access_campsite ? <CampsiteFoundation user={user} /> : <EmptyState title="Campsite staff access required" detail="An active staff account with explicit DIC Operations permission is required." />} />
-        <Route path="registration-overview" element={<DashboardPage />} />
+        <Route path="registration-overview" element={<DashboardPage user={user} />} />
         <Route path="competitions/:section?/:eventId?" element={user.permissions.competitions ? <Suspense fallback={<p>Loading Competition Centre…</p>}><CompetitionCentre user={user} /></Suspense> : <EmptyState title="Competition permission required" />} />
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
@@ -242,7 +243,7 @@ function Operations() {
         <Route path="feedback-submit" element={user.can_access_campsite && user.permissions.feedback_entry ? <FeedbackEntry user={user} /> : <EmptyState title="Feedback submission permission required" />} />
         <Route path="welfare" element={user.can_access_campsite && user.permissions.welfare ? <WelfareDashboard user={user} /> : <EmptyState title="Welfare permission required" />} />
         <Route path="media-management" element={<Navigate to="/media-studio" replace />} />
-        <Route path="finance" element={user.can_access_campsite && user.permissions.finance ? <Finance /> : <EmptyState title="Finance staff permission required" />} />
+        <Route path="finance" element={user.can_access_campsite && user.permissions.finance ? <Finance key={user.id} /> : <EmptyState title="Finance staff permission required" />} />
         <Route path="reporting-hub" element={user.can_access_campsite && user.permissions.export_reports ? <AftercampReport /> : <EmptyState title="Reporting permission required" />} />
         {Object.keys(campsiteModules).filter(key => !['finance','reporting-hub'].includes(key)).map(key => <Route key={key} path={key} element={user.can_access_campsite ? <PlannedCampsiteModule moduleKey={key} user={user} /> : <EmptyState title="Campsite staff access required" />} />)}
         <Route path="registrations" element={<RegistrationListPage user={user} />} />
@@ -259,7 +260,7 @@ function Operations() {
         <Route path="reports" element={user.permissions.export_reports ? <Reporting /> : <EmptyState title="Report export permission required" />} />
         <Route path="reports/data" element={user.permissions.export_reports ? <ReportsPage user={user} /> : <EmptyState title="Report export permission required" />} />
         <Route path="activity" element={user.permissions.audit ? <ActivityPage /> : <EmptyState title="Audit permission required" />} />
-        <Route path="*" element={<DashboardPage />} />
+        <Route path="*" element={<DashboardPage user={user} />} />
       </Route>
     </Routes>
   )
@@ -384,7 +385,7 @@ function MetricCard({ title, value, note, icon, to, tone = '' }) {
   return to ? <Link to={to} className="ops-metric-card">{content}</Link> : <article className="ops-metric-card">{content}</article>
 }
 
-function DashboardPage() {
+function DashboardPage({ user } = {}) {
   const [activity, setActivity] = useState('')
   const [period, setPeriod] = useState('14')
   const { data, loading, error, retry } = useData(`/dashboard/?days=${period}`, { refreshOnFocus: true, pollMs: 8000, probe: true })
@@ -411,6 +412,7 @@ function DashboardPage() {
         {metrics.reconciliation_cases !== null && <MetricCard title="Reconciliation cases" value={metrics.reconciliation_cases} note="Finance review required" icon="alert" tone="red" to="/dic/operations/payments?status=reconcile" />}
         <MetricCard title="Eligible, unallocated" value={metrics.eligible_unallocated_participants} note="Verified participants without a house" icon="home" tone="gold" to="/dic/operations/houses" />
       </section>
+      {edition && user?.permissions?.finance && data.can_view_finance && <FinanceSummaryPanel key={user.id} edition={edition.id} allowed />}
       <details className="ops-help"><summary>Understanding registration counts</summary><p className="ops-count-explanation">Confirmed campers exclude abandoned, pending, failed and expired attempts. Registration attempts do not represent physical arrivals.</p></details>
       <label className="ops-filter">Activity period <select value={period} onChange={(event) => setPeriod(event.target.value)}><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label>
       <section className="ops-chart-grid">
