@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
+import { findEligibleCampers, toggleMemorisedJuz, validMemorisedSelection } from '../../services/hifzRegistration.js'
 
 export function OpenRegistration({roster,create,busy}){
   const [name,setName]=useState('Qur’an Competition')
@@ -81,7 +82,8 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const [category,setCategory]=useState('')
   const [editing,setEditing]=useState(false)
   const [camper,setCamper]=useState('')
-  const [parts,setParts]=useState(['','',''])
+  const [parts,setParts]=useState([])
+  const [partCount,setPartCount]=useState(1)
   const [eligibleSearch,setEligibleSearch]=useState('')
   const [saved,setSaved]=useState('')
   const categories=g.categories??[]
@@ -101,13 +103,16 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const active=entries.some(entry=>entry.status==='Currently competing')
   const selectCamper=id=>{
     const existing=entries.find(entry=>entry.id===id)
-    setCamper(id);setParts([0,1,2].map(n=>String(existing?.parts?.[n]??'')));setEditing(true);setSaved('')
+    const assigned=(existing?.parts??[]).map(Number)
+    setCamper(id);setParts(assigned);setPartCount(assigned.length||1);setEditing(true);setSaved('')
   }
   const registeredIds=new Set(entries.map(entry=>entry.id))
-  const eligible=campers.filter(c=>!registeredIds.has(c.id)&&matchesText(c,eligibleSearch))
-    .sort((a,b)=>a.name.localeCompare(b.name))
+  const eligible=findEligibleCampers(campers,registeredIds,eligibleSearch)
   const selected=campers.find(c=>c.id===camper)
-  const cancelRegistration=()=>{setEditing(false);setCamper('');setParts(['','','']);setEligibleSearch('')}
+  const resetSelection=()=>{setCamper('');setParts([]);setPartCount(1);setEligibleSearch('')}
+  const cancelRegistration=()=>{setEditing(false);resetSelection()}
+  const chooseCount=count=>{setPartCount(count);setParts(previous=>previous.slice(0,count))}
+  const togglePart=part=>setParts(previous=>toggleMemorisedJuz(previous,part,partCount))
   const beginRegistration=()=>{cancelRegistration();setSaved('');setEditing(true)}
   const houseOptions=[...new Map(campers.filter(c=>c.house!=null).map(c=>[c.house,c.house_name])).entries()]
   return <section className="qr-roster" aria-label="Contestant management">
@@ -121,11 +126,12 @@ export function ContestantManagement({game:g,roster,action,busy}){
     {ready&&g.guided&&editing&&<form className="qr-roster-form qr-registration-form" aria-label="Register camper" onSubmit={async event=>{
       event.preventDefault()
       const name=selected?.name
-      if(!selected)return
+      if(!selected||!validMemorisedSelection(parts,partCount)||busy)return
       const alreadyRegistered=registeredIds.has(camper)
-      if(await action('save_contestant',{entry:camper,parts:parts.filter(Boolean).map(Number)})){
+      if(await action('save_contestant',{entry:camper,parts})){
         setSaved(name+(alreadyRegistered?' · Category updated':' · Registered'))
-        cancelRegistration()
+        if(alreadyRegistered)cancelRegistration()
+        else resetSelection()
       }
     }}>
       <div className="qr-roster-head"><h3>{registeredIds.has(camper)?'Edit category':'Register camper'}</h3>
@@ -133,25 +139,33 @@ export function ContestantManagement({game:g,roster,action,busy}){
       </div>
       {selected?<div className="qr-roster-head qr-registration-selection">
         <div className="qr-roster-identity"><strong>{selected.name}</strong>
-          <small>{[selected.participant_number,selected.house_name,selected.class_name].filter(Boolean).join(' · ')}</small></div>
-        <button type="button" className="cc-button" disabled={busy} onClick={()=>{setCamper('');setParts(['','',''])}}>Change camper</button>
+          <small>{[selected.house_name,selected.class_name].filter(Boolean).join(' · ')}</small>
+          <small className="qr-registrant-number">{selected.participant_number}</small></div>
+        <button type="button" className="cc-button" disabled={busy} onClick={resetSelection}>Change camper</button>
       </div>:<>
-        <label className="cc-field">Find a camper<input autoFocus type="search" value={eligibleSearch} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
-        <div className="qr-registration-results" role="group" aria-label="Eligible campers">
-          {!eligible.length&&<p>No matching unregistered campers.</p>}
+        <label className="cc-field"><span>Find a camper</span><input autoFocus type="search" value={eligibleSearch} disabled={busy} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
+        {eligibleSearch.trim()&&<div className="qr-registration-results" role="group" aria-label="Eligible campers">
+          {!eligible.length&&<p role="status">No matching unregistered campers.</p>}
           {eligible.slice(0,8).map(candidate=><button key={candidate.id} type="button" className="cc-button qr-registration-candidate" disabled={busy}
-            onClick={()=>selectCamper(candidate.id)}><strong>{candidate.name}</strong>
-            <small>{[candidate.participant_number,candidate.house_name,candidate.class_name].filter(Boolean).join(' · ')}</small></button>)}
-          {eligible.length>8&&<small>{eligible.length} matches · search to narrow the list.</small>}
-        </div>
+            onClick={()=>selectCamper(candidate.id)}><span className="qr-candidate-details">
+            <strong>{candidate.name}</strong>
+            <small>{[candidate.house_name,candidate.class_name].filter(Boolean).join(' · ')}</small>
+            <small className="qr-registrant-number">{candidate.participant_number}</small></span>
+            <span className="qr-candidate-arrow" aria-hidden="true">›</span></button>)}
+          {eligible.length>8&&<small>{eligible.length} matches · refine your search.</small>}
+        </div>}
       </>}
       {selected&&<fieldset disabled={busy} className="qr-registration-parts">
-        <legend>Memorised ajzā’ (choose 1–3)</legend>
-        <div className="cc-fields">{parts.map((part,index)=><label className="cc-field" key={index}>Juz {index+1}{index?' (optional)':''}
-          <select required={index===0} value={part} onChange={event=>setParts(previous=>previous.map((value,n)=>n===index?event.target.value:value))}><option value="">Choose Juz</option>
-            {Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}
-          </select></label>)}</div>
-        <button className="cc-primary" disabled={busy||!parts[0]}>{registeredIds.has(camper)?'Save category':'Register camper'}</button>
+        <legend>Category</legend>
+        <div className="qr-registration-categories" role="group" aria-label="Memorisation category">
+          {[1,2,3].map(count=><button type="button" key={count} className="cc-button qr-registration-choice" aria-pressed={partCount===count} onClick={()=>chooseCount(count)}>{count===1?'One Juz’':count===2?'Two Ajzā’':'Three Ajzā’'}</button>)}
+        </div>
+        <div className="qr-roster-head qr-juz-label"><strong>Memorised ajzā’</strong><small>{parts.length} of {partCount} selected</small></div>
+        <div className="qr-registration-juz" role="group" aria-label="Memorised Juz numbers">
+          {Array.from({length:30},(_,n)=>n+1).map(value=><button type="button" key={value} className="cc-button qr-registration-choice" aria-label={'Juz '+value}
+            aria-pressed={parts.includes(value)} disabled={busy||(partCount>1&&!parts.includes(value)&&parts.length>=partCount)} onClick={()=>togglePart(value)}>{value}</button>)}
+        </div>
+        <button className="cc-primary qr-registration-save" disabled={busy||!validMemorisedSelection(parts,partCount)}>{busy?'Saving…':registeredIds.has(camper)?'Save category':'Register camper'}</button>
       </fieldset>}
     </form>}
     <div className="cc-fields qr-roster-filters">
