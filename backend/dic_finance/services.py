@@ -9,9 +9,9 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from django.db import connection, transaction
-from django.db.models import Q, Sum
+from django.db.models import Q, Sum, Prefetch
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from dic.models import CampEdition, PaymentAttempt, DICAdminAuditEvent, RegistrationOrder
+from dic.models import CampEdition, PaymentAttempt, DICAdminAuditEvent, RegistrationOrder, RegistrationOrderPriceItem
 from dic.registration_scope import lifecycle_orders, LABELS
 from dic.payment_views import _revision_is_valid_at_payment
 from .models import Category, Entry, BudgetRevision, Reconciliation, ManualRevision
@@ -67,8 +67,17 @@ def payment_reason(attempt, allow_refunded=False):
 
 
 def registration_rows(edition, filters, *, report_timezone=None, order_ids=None, minimal=False):
-    attempts = PaymentAttempt.objects.filter(order__edition=edition).select_related('order__current_price_revision', 'price_revision').order_by('created_at','pk')
-    attempts = attempts.prefetch_related('order__current_price_revision__items')
+    attempts = PaymentAttempt.objects.filter(order__edition=edition).select_related('order__current_price_revision').only(
+        'id','order_id','price_revision_id','reference','provider_mode','amount_kobo','currency','status',
+        'provider_transaction_id','provider_status','provider_reported_amount_kobo','provider_reported_currency',
+        'created_at','verified_at','provider_paid_at',
+        'order__id','order__public_id','order__registration_basis','order__payment_status','order__status',
+        'order__current_price_revision_id',
+        'order__current_price_revision__id','order__current_price_revision__order_id',
+        'order__current_price_revision__accepted_at','order__current_price_revision__early_bird_cutoff_at',
+        'order__current_price_revision__total_amount_ngn'
+    ).order_by('created_at','pk').prefetch_related(Prefetch('order__current_price_revision__items',
+        queryset=RegistrationOrderPriceItem.objects.only('id','revision_id','price_type','early_bird_fee_snapshot_ngn')))
     if order_ids is not None:
         attempts = attempts.filter(order_id__in=order_ids)
     if filters.get('category'):
@@ -76,7 +85,8 @@ def registration_rows(edition, filters, *, report_timezone=None, order_ids=None,
     # Receipt dates use provider completion time; unresolved attempts use creation date.
     states = {} if minimal else dict(lifecycle_orders(RegistrationOrder.objects.filter(edition_id=edition.pk)).values_list('pk', 'registration_lifecycle'))
     rows, seen_orders, seen_provider = [], set(), set()
-    review_orders = set(attempts.filter(status__in=['reconcile','amount_mismatch','duplicate_success']).values_list('order_id',flat=True))
+    attempts = list(attempts)
+    review_orders = {attempt.order_id for attempt in attempts if attempt.status in ('reconcile','amount_mismatch','duplicate_success')}
     notes, histories = {}, {}
     note_query = Reconciliation.objects.filter(edition=edition).order_by('created_at','pk')
     if minimal:
