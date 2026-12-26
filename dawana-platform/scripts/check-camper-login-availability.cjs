@@ -38,14 +38,14 @@ async function scenario(browser, width, theme, mode) {
         if (mode === 'slow' && capabilities === 1) { await startupCapability.promise; return send(capability(false)) }
         if (mode === 'timeout' && capabilities === 1) { await sleep(800); return send(capability(false)) }
         if (mode === 'disabled' && capabilities === 1) return send(capability(false))
-        if (mode === 'throttle' && capabilities === 1) return send({ detail: 'Request was throttled.' }, 429, { 'Retry-After': '2' })
+        if (mode === 'throttle' && capabilities === 1) return send({ detail: 'Request was throttled.' }, 429, { 'Retry-After': '5' })
         return send(capability(true))
       }
       if (url.pathname.endsWith('/enrollments/')) {
         enrollments++
         if (mode === 'slow' && enrollments === 1) { await startupSession.promise; return send(profile('Old Synthetic Camper')) }
         if (mode === 'timeout' && enrollments === 1) { await sleep(800); return send(profile('Old Synthetic Camper')) }
-        if (mode === 'throttle' && enrollments === 1) return send({ detail: 'Request was throttled.' }, 429, { 'Retry-After': '2' })
+        if (mode === 'throttle' && enrollments === 1) return send({ detail: 'Request was throttled.' }, 429, { 'Retry-After': '5' })
         if (!signedIn) return send({ detail: 'Your participant session has expired. Please verify again.' }, 403)
         if (mode === 'lookup' && !loginLookupFailed) { loginLookupFailed = true; return send({ detail: 'Temporary lookup failure.' }, 503) }
         return send(profile('New Synthetic Camper'))
@@ -73,9 +73,9 @@ async function scenario(browser, width, theme, mode) {
       await page.getByRole('button', { name: 'Retry', exact: true }).click()
     }
     if (mode === 'throttle') {
-      await page.getByText('Too many requests.', { exact: false }).waitFor()
-      assert.ok(await submit.isDisabled()); assert.equal(credentials.length, 0)
-      await page.getByRole('button', { name: 'Retry secure access' }).waitFor({ timeout: 5000 })
+      await page.waitForFunction(() => document.body.innerText.includes('Too many requests.') && document.querySelector('fieldset')?.disabled)
+      assert.equal(credentials.length, 0)
+      await page.getByRole('button', { name: 'Retry secure access' }).waitFor({ timeout: 8000 })
       await page.getByRole('button', { name: 'Retry secure access' }).click()
     }
     await page.waitForFunction(() => !document.querySelector('fieldset input')?.disabled)
