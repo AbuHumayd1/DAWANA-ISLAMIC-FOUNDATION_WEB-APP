@@ -209,7 +209,8 @@ function DICLanding({ options, optionsState, onRegister, onRetry }) {
   return <div className="dic-page dic-campaign"><section className="dic-hero"><Container><div className="dic-hero-grid"><div className="dic-hero-copy">
       <span className="eyebrow">30TH EDITION · 2026</span>
       <h1 className="dic-event-title">{options?.name || 'Darul Islam Camp 2026'}</h1>
-      <p className="dic-hero-lead">Islamic learning. Reflection. Community.</p><Link className="button" to="/dic/presentations">Camp Presentations</Link>
+      <p className="dic-hero-lead">Islamic learning. Reflection. Community.</p>
+      <div className="dic-quick-links" aria-label="Camp activities"><Link className="button dic-join-kahoot" to="/dic/competition/join">Join Kahoot <span aria-hidden="true">↗</span></Link><Link className="button dic-camp-presentations" to="/dic/presentations">Camp Presentations</Link></div>
       <div className="dic-theme-panel">
         <span className="dic-theme-orbit" aria-hidden="true"/>
         <span className="eyebrow">THIS YEAR’S THEME</span>

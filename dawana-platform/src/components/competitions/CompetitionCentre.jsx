@@ -212,7 +212,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
         </fieldset>
         <div className="cc-kahoot-defaults">
           <p><strong>{count || '—'}</strong> questions <span aria-hidden="true">·</span> <strong>{seconds || '—'}</strong> sec each</p>
-          <p>{mode==='classroom'?selectedClass?.name||'Classroom':mode==='intermission'?'Intermission':'Anyone with the PIN'} <span aria-hidden="true">·</span> {ranked?'Counts toward camper leaderboard':'Unranked'}</p>
+          <p>{mode==='classroom'?selectedClass?.name||'Classroom':mode==='intermission'?'Intermission':'Public audience · anyone with the PIN'} <span aria-hidden="true">·</span> {ranked?'Counts toward camper leaderboard':'No camper points'}</p>
         </div>
         {pool&&<p className="cc-bank-availability">{pool.approved} approved · {pool.unused} unused · {pool.available} available now</p>}
         {shortOnQuestions&&<div className="cc-bank-availability" role="status">
@@ -228,7 +228,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
             <Field label="Question difficulty"><select value={liveDifficulty} onChange={e=>setLiveDifficulty(e.target.value)}><option value="">Any difficulty</option>{Object.keys(byDifficulty||{}).filter(Boolean).sort().map(x=><option key={x} value={x}>{x}</option>)}</select></Field>
             {ranked&&<label className="cc-ranked-option"><input type="checkbox" checked={allowQuestionReuse} onChange={e=>setAllowQuestionReuse(e.target.checked)}/><span><strong>Allow previously used questions if needed</strong><small>New questions come first. Questions reserved for a live game stay excluded.</small></span></label>}
             <Field label="Who can join"><select value={mode} onChange={e=>{setMode(e.target.value);setLiveDifficulty('')}}>
-              <option value="standalone">Anyone with the PIN</option>
+              <option value="standalone">Public audience (anyone with the PIN)</option>
               <option value="classroom">One camp class</option>
               <option value="intermission">During a paused competition</option>
             </select></Field>
@@ -497,6 +497,7 @@ function HostControls({game,action,issue,links,roster,run,onNewLive,createProjec
       {game.kind==='live'&&game.mode==='classroom'&&<p>Camper Portal · My Day · PIN {game.pin}</p>}
       {game.kind==='live'&&game.mode!=='classroom'&&game.pin&&<div className="cc-actions cc-kahoot-invite">
         <a href={joinLink(game.pin)} target="_blank" rel="noreferrer">Join Kahoot · PIN {game.pin}</a>
+        <p>Audience: open the public DIC page and tap Join Kahoot, or scan the QR code. {game.counts_toward_leaderboard ? 'Ranked game.' : 'No camper points.'}</p>
         <Btn onClick={()=>run(()=>navigator.clipboard.writeText(joinLink(game.pin)))}>Copy invite link</Btn>
       </div>}
       <details><summary>{game.kind==='quest'?'House links and audio':'More session links'}</summary><div className="cc-actions">
