@@ -44,7 +44,7 @@ function Amount({ name = 'amount', ...props }) {
 function ReceivedDate({ value, onChange }) {
   return <label className="finance-field finance-received-date">
     <span>Date received <small className="finance-date-hint" aria-hidden="true">Change date</small></span>
-    <input name="date" type="date" required value={value} onChange={onChange}
+    <input name="date" type="date" aria-label="Date received" required value={value} onChange={onChange}
       onClick={event => { try { event.currentTarget.showPicker?.() } catch { /* Native control remains editable. */ } }} />
   </label>
 }
