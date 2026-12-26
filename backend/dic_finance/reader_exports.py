@@ -289,21 +289,21 @@ def pdf(data, report, edition, period, *, generated_at=None):
     from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, Table, Image
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, Table, Image, CondPageBreak
 
     out = BytesIO()
     regular, bold = _pdf_fonts()
     styles = {
         'brand': ParagraphStyle('FinanceBrand', fontName=bold, fontSize=11, leading=15, textColor=colors.HexColor('#'+GREEN)),
-        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=20, leading=24, textColor=colors.HexColor('#'+INK), spaceBefore=5, spaceAfter=4),
+        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=18, leading=22, textColor=colors.HexColor('#'+INK), spaceBefore=5, spaceAfter=4),
         'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=9, leading=12, textColor=colors.HexColor('#'+MUTED)),
-        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=12, leading=15, textColor=colors.HexColor('#'+GREEN), keepWithNext=1),
+        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=11.5, leading=15, textColor=colors.HexColor('#'+GREEN)),
         'text': ParagraphStyle('FinanceText', fontName=regular, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+INK)),
         'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
         'total': ParagraphStyle('FinanceTotal', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
         'closing': ParagraphStyle('FinanceClosing', fontName=bold, fontSize=8.5, leading=11, textColor=colors.white),
     }
-    styles['allocation_note'] = ParagraphStyle('FinanceAllocationNote', parent=styles['meta'], keepWithNext=1, spaceAfter=4)
+    styles['allocation_note'] = ParagraphStyle('FinanceAllocationNote', parent=styles['meta'], spaceAfter=4)
     for name in ('text', 'header', 'total', 'closing'):
         styles[name + '_right'] = ParagraphStyle('Finance' + name + 'Right', parent=styles[name], alignment=TA_RIGHT)
     def para(value, style='text'):
@@ -321,21 +321,55 @@ def pdf(data, report, edition, period, *, generated_at=None):
                                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                                 ('TOPPADDING', (0, 0), (-1, -1), 0),
                                 ('BOTTOMPADDING', (0, 0), (-1, -1), 0)])
+    pdf_title = 'Financial report' if report == 'summary' else TITLES[report]
+    styles['metric_label'] = ParagraphStyle('FinanceMetricLabel', parent=styles['meta'], fontSize=8, leading=10,
+                                            textColor=colors.white)
+    styles['metric_value'] = ParagraphStyle('FinanceMetricValue', fontName=bold, fontSize=14, leading=18,
+                                            textColor=colors.white)
+    styles['balance_label'] = ParagraphStyle('FinanceBalanceLabel', parent=styles['metric_label'],
+                                             textColor=colors.HexColor('#E2CC8D'))
+    styles['balance_value'] = ParagraphStyle('FinanceBalanceValue', parent=styles['metric_value'],
+                                             textColor=colors.HexColor('#FFFFFF'))
     story = [
         wordmark,
-        para(TITLES[report], 'title'),
+        para(pdf_title, 'title'),
         para(edition.name, 'brand'),
-        para(period + '  |  ' + generated_label(generated_at), 'meta'),
-        Spacer(1, 6),
-        para('Amounts in NGN. Recorded balance is not a verified bank balance. Only confirmed receipts and approved/paid manual records are included. Current documented adjustments are attributed to original receipt dates. Short manual references in this PDF correspond to full identifiers in Excel.', 'meta'),
+        para(period, 'meta'),
+        para(generated_label(generated_at) + '  |  Currency: NGN', 'meta'),
+        Spacer(1, 8),
     ]
     for title, headers, rows, money_cols in _pdf_sections(data, report):
-        story.extend([Spacer(1, 8), para(title, 'section')])
+        if title == SUMMARY:
+            values = {row[i]: row[i+1] for row in rows for i in (0, 2) if row[i]}
+            metrics = ('Total income', 'Total expenditure', 'Closing balance')
+            metric_cells = [[para(label, 'balance_label' if label == 'Closing balance' else 'metric_label'),
+                             para(f'{Decimal(values[label])/100:,.2f}',
+                                  'balance_value' if label == 'Closing balance' else 'metric_value')]
+                            for label in metrics]
+            # A single band with a distinct balance column; no decorative cards.
+            band = Table([metric_cells], colWidths=[width/3]*3, hAlign='LEFT',
+                         style=[('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#'+GREEN)),
+                                ('BACKGROUND', (2, 0), (2, 0), colors.HexColor('#091C15')),
+                                ('LINEABOVE', (2, 0), (2, 0), 2, colors.HexColor('#'+GOLD)),
+                                ('LINEBEFORE', (1, 0), (1, 0), .5, colors.HexColor('#587C6F')),
+                                ('LEFTPADDING', (0, 0), (-1, -1), 11),
+                                ('RIGHTPADDING', (0, 0), (-1, -1), 11),
+                                ('TOPPADDING', (0, 0), (-1, -1), 10),
+                                ('BOTTOMPADDING', (0, 0), (-1, -1), 10)])
+            story.extend([band, Spacer(1, 5)])
+            # All seven amounts remain available; the three headline measures
+            # are in the band, and the remaining four in the two-up breakdown.
+            remaining = [('Opening balance', 'Registration revenue (net)'),
+                         ('Other income', 'Approved unpaid expenses (excluded)')]
+            rows = [[label, values[label], other, values[other]] for label, other in remaining]
+            headers = ['Measure', 'Amount (NGN)', 'Measure', 'Amount (NGN)']
+        heading = para(title if title != SUMMARY else 'Balance breakdown', 'section')
         if title != SUMMARY and len(rows) == 1:
-            story.append(para('No matching records. Total: NGN 0.00.', 'meta'))
+            story.extend([CondPageBreak(44), Spacer(1, 9), heading,
+                          para('No matching records. Total: NGN 0.00.', 'meta')])
             continue
-        if title == ALLOCATIONS:
-            story.append(para('Funding balances as of the report end date, or latest records. Includes earlier income where linked. Allocations are not additional income or expenditure.', 'allocation_note'))
+        allocation_note = (para('Funding balances at the report end date; allocations are not additional transactions.',
+                                'allocation_note') if title == ALLOCATIONS else None)
         cells = [[para(v, 'header_right' if i in money_cols else 'header') for i, v in enumerate(headers)]]
         highlighted = {}
         for index, row in enumerate(rows, start=1):
@@ -370,11 +404,35 @@ def pdf(data, report, edition, period, *, generated_at=None):
             styling.append(('BACKGROUND', (start, index), (-1, index), colors.HexColor('#'+(GREEN if kind == 'closing' else PALE_GREEN))))
             styling.append(('LINEABOVE', (start, index), (-1, index), .7, colors.HexColor('#'+GREEN)))
         table.setStyle(TableStyle(styling))
+        # Do not KeepTogether the entire table with its heading: doing so
+        # pulled whole schedules onto new pages, leaving large blank spaces.
+        # Reserve the heading/header/first row instead (a long first row may
+        # split across pages, exactly as an ordinary long ledger note can).
+        sample_table = Table(cells[:2], colWidths=[width*w for w in weights],
+                             style=TableStyle(styling[:8]))
+        first_rows_height = sample_table.wrap(width, A4[1])[1]
+        heading_height = heading.wrap(width, A4[1])[1]
+        note_height = allocation_note.wrap(width, A4[1])[1] + 4 if allocation_note else 0
+        story.extend([CondPageBreak(10 + heading_height + note_height + min(first_rows_height, 110)),
+                      Spacer(1, 10), heading])
+        if allocation_note:
+            story.append(allocation_note)
         story.append(table)
+    # One unobtrusive note below the schedules, without a standalone heading
+    # or a new page solely for prose in an otherwise compact statement.
+    story.extend([CondPageBreak(30), Spacer(1, 4),
+                  para('Accounting notes: Recorded balance, not bank cash. Confirmed receipts and approved/paid manual entries only; documented adjustments follow original receipt dates. Short references map to full identifiers in Excel.', 'meta')])
 
     def frame(canvas, doc):
         canvas.setStrokeColor(colors.HexColor('#'+GOLD))
+        canvas.setLineWidth(.8)
         canvas.line(38, A4[1]-25, A4[0]-38, A4[1]-25)
+        if doc.page > 1:
+            canvas.setFont(bold, 8)
+            canvas.setFillColor(colors.HexColor('#'+GREEN))
+            canvas.drawString(38, A4[1]-19, 'DIC FINANCE')
+            canvas.setFont(regular, 8)
+            canvas.drawRightString(A4[0]-38, A4[1]-19, pdf_title)
         canvas.line(38, 30, A4[0]-38, 30)
         canvas.setFont(regular, 8)
         canvas.setFillColor(colors.HexColor('#'+MUTED))
@@ -382,6 +440,6 @@ def pdf(data, report, edition, period, *, generated_at=None):
         canvas.drawRightString(A4[0]-38, 17, f'Page {doc.page}')
 
     SimpleDocTemplate(out, pagesize=A4, rightMargin=38, leftMargin=38,
-                      topMargin=36, bottomMargin=42, title=TITLES[report],
+                      topMargin=36, bottomMargin=42, title=pdf_title,
                       author='DAWANA Islamic Foundation').build(story, onFirstPage=frame, onLaterPages=frame)
     return out.getvalue()
