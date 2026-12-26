@@ -78,6 +78,46 @@ class ManualLedgerTests(TestCase):
         payload.update(changes)
         return payload
 
+    def test_received_date_persists_on_create_edit_and_export(self):
+        from io import BytesIO
+        from pypdf import PdfReader
+        from openpyxl import load_workbook
+        for invalid in ('', '2026-02-30', '20261220', '2026-W51-7'):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.post(**self.income_data(date=invalid)).status_code,400)
+        self.assertEqual(Entry.objects.count(),0)
+        self.assertEqual(ManualRevision.objects.count(),0)
+        income=self.income(date='2026-12-20',amount='1500.25')
+        self.assertEqual(income.date,date(2026,12,20))
+        self.assertEqual(ManualRevision.objects.get(entry=income,action='record').after['date'],'2026-12-20')
+        response=self.post(**self.edit_data(income,date='2026-12-18'))
+        self.assertEqual(response.status_code,201,response.content)
+        income.refresh_from_db()
+        self.assertEqual(income.date,date(2026,12,18))
+        revision=ManualRevision.objects.get(entry=income,action='edit')
+        self.assertEqual((revision.before['date'],revision.after['date']),('2026-12-20','2026-12-18'))
+        rows=self.client.get(self.url+'&kind=income&date_from=2026-12-18&date_to=2026-12-18').json()
+        self.assertEqual(rows['transactions'][0]['date'],'2026-12-18')
+        self.assertEqual(rows['summary']['other_income_kobo'],150025)
+        excluded=self.client.get(self.url+'&kind=income&date_from=2026-12-20&date_to=2026-12-20').json()
+        self.assertEqual(excluded['transactions'],[])
+        self.assertEqual(excluded['summary']['other_income_kobo'],0)
+        params='&export=summary&date_from=2026-12-18&date_to=2026-12-18'
+        response=self.client.get(self.url+params+'&output=pdf')
+        self.assertEqual(response.status_code,200,response.content[:100])
+        self.assertIn('no-store',response['Cache-Control'])
+        text=' '.join(' '.join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages).split())
+        self.assertIn('2026-12-18',text)
+        self.assertIn('1,500.25',text)
+        response=self.client.get(self.url+params+'&output=xlsx')
+        self.assertEqual(response.status_code,200)
+        book=load_workbook(BytesIO(response.content))
+        self.assertEqual(book['Other income']['A8'].value,'2026-12-18')
+        self.assertEqual(book['Other income']['G8'].value,1500.25)
+        book.close()
+        self.assertEqual(self.post(**self.edit_data(income,date='2026-13-01')).status_code,400)
+        self.assertEqual(ManualRevision.objects.filter(entry=income).count(),2)
+
     def test_workspace_prefetch_first_pages_equal_full_authorized_filters(self):
         income=self.income()
         self.expense_batch(income)

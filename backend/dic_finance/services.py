@@ -435,9 +435,15 @@ def _day(value):
     if not isinstance(value,str):
         raise ValidationError('Enter a valid transaction date.')
     try:
-        return date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
+        # Accept the same unambiguous YYYY-MM-DD value as the date control.
+        # Python also accepts ISO week dates and compact dates; these are not
+        # transaction dates the portal can display/edit consistently.
+        if value != parsed.isoformat():
+            raise ValueError('Non-canonical date')
+        return parsed
     except (ValueError,TypeError):
-        raise ValidationError('Enter a valid transaction date.')
+        raise ValidationError('Enter a valid transaction date (YYYY-MM-DD).')
 
 
 def _uuid(value, message, *, optional=False, version=None):

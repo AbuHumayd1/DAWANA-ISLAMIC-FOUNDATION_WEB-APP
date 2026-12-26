@@ -275,9 +275,10 @@ def _pdf_fonts():
     from reportlab.pdfbase.ttfonts import TTFont
 
     root = Path('/usr/share/fonts/truetype/dejavu')
-    fonts = (('FinanceBody', root / 'DejaVuSans.ttf'), ('FinanceBold', root / 'DejaVuSans-Bold.ttf'))
+    fonts = (('FinanceBody', root / 'DejaVuSans.ttf'), ('FinanceBold', root / 'DejaVuSans-Bold.ttf'),
+             ('FinanceDisplay', root / 'DejaVuSerif.ttf'))
     if not all(path.is_file() for _, path in fonts):
-        return 'Helvetica', 'Helvetica-Bold'
+        return 'Helvetica', 'Helvetica-Bold', 'Times-Roman'
     for name, path in fonts:
         if name not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(name, str(path)))
@@ -287,19 +288,20 @@ def _pdf_fonts():
 def pdf(data, report, edition, period, *, generated_at=None):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, Table, Image, CondPageBreak
 
     out = BytesIO()
-    regular, bold = _pdf_fonts()
+    regular, bold, display = _pdf_fonts()
     styles = {
-        'brand': ParagraphStyle('FinanceBrand', fontName=bold, fontSize=11, leading=15, textColor=colors.HexColor('#'+GREEN)),
-        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=18, leading=22, textColor=colors.HexColor('#'+INK), spaceBefore=5, spaceAfter=4),
-        'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=9, leading=12, textColor=colors.HexColor('#'+MUTED)),
-        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=11.5, leading=15, textColor=colors.HexColor('#'+GREEN)),
+        'brand': ParagraphStyle('FinanceBrand', fontName=bold, fontSize=10, leading=13, textColor=colors.HexColor('#'+GREEN)),
+        'title': ParagraphStyle('FinanceTitle', fontName=display, fontSize=22, leading=25, textColor=colors.HexColor('#'+GREEN), spaceBefore=2, spaceAfter=3),
+        'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+MUTED)),
+        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=12, leading=15, textColor=colors.HexColor('#'+GREEN)),
         'text': ParagraphStyle('FinanceText', fontName=regular, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+INK)),
-        'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
+        'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=10.5, textColor=colors.HexColor('#'+GREEN)),
         'total': ParagraphStyle('FinanceTotal', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
         'closing': ParagraphStyle('FinanceClosing', fontName=bold, fontSize=8.5, leading=11, textColor=colors.white),
     }
@@ -322,9 +324,9 @@ def pdf(data, report, edition, period, *, generated_at=None):
                                 ('TOPPADDING', (0, 0), (-1, -1), 0),
                                 ('BOTTOMPADDING', (0, 0), (-1, -1), 0)])
     pdf_title = 'Financial report' if report == 'summary' else TITLES[report]
-    styles['metric_label'] = ParagraphStyle('FinanceMetricLabel', parent=styles['meta'], fontSize=8, leading=10,
-                                            textColor=colors.white)
-    styles['metric_value'] = ParagraphStyle('FinanceMetricValue', fontName=bold, fontSize=14, leading=18,
+    styles['metric_label'] = ParagraphStyle('FinanceMetricLabel', parent=styles['meta'], fontSize=9, leading=11,
+                                            textColor=colors.HexColor('#E8F0E9'))
+    styles['metric_value'] = ParagraphStyle('FinanceMetricValue', fontName=bold, fontSize=16, leading=19,
                                             textColor=colors.white)
     styles['balance_label'] = ParagraphStyle('FinanceBalanceLabel', parent=styles['metric_label'],
                                              textColor=colors.HexColor('#E2CC8D'))
@@ -342,10 +344,17 @@ def pdf(data, report, edition, period, *, generated_at=None):
         if title == SUMMARY:
             values = {row[i]: row[i+1] for row in rows for i in (0, 2) if row[i]}
             metrics = ('Total income', 'Total expenditure', 'Closing balance')
+            def metric_amount(label):
+                number = f'{Decimal(values[label])/100:,.2f}'
+                parent = styles['balance_value' if label == 'Closing balance' else 'metric_value']
+                # Keep the currency figure together, even for exceptionally
+                # large aggregates. Scale only as needed for the available cell.
+                measured = stringWidth(number, parent.fontName, parent.fontSize)
+                size = min(parent.fontSize, parent.fontSize * (width/3-24) / max(measured, 1))
+                return Paragraph(number, ParagraphStyle('FinanceMetricFitted', parent=parent,
+                                                        fontSize=size, leading=parent.leading))
             metric_cells = [[para(label, 'balance_label' if label == 'Closing balance' else 'metric_label'),
-                             para(f'{Decimal(values[label])/100:,.2f}',
-                                  'balance_value' if label == 'Closing balance' else 'metric_value')]
-                            for label in metrics]
+                             metric_amount(label)] for label in metrics]
             # A single band with a distinct balance column; no decorative cards.
             band = Table([metric_cells], colWidths=[width/3]*3, hAlign='LEFT',
                          style=[('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#'+GREEN)),
@@ -354,8 +363,8 @@ def pdf(data, report, edition, period, *, generated_at=None):
                                 ('LINEBEFORE', (1, 0), (1, 0), .5, colors.HexColor('#587C6F')),
                                 ('LEFTPADDING', (0, 0), (-1, -1), 11),
                                 ('RIGHTPADDING', (0, 0), (-1, -1), 11),
-                                ('TOPPADDING', (0, 0), (-1, -1), 10),
-                                ('BOTTOMPADDING', (0, 0), (-1, -1), 10)])
+                                ('TOPPADDING', (0, 0), (-1, -1), 8),
+                                ('BOTTOMPADDING', (0, 0), (-1, -1), 8)])
             story.extend([band, Spacer(1, 5)])
             # All seven amounts remain available; the three headline measures
             # are in the band, and the remaining four in the two-up breakdown.

@@ -99,6 +99,14 @@
   width: 100%; min-width: 0; max-width: 100%;
 }
 .finance-field :is(input, select, textarea) { display: block; margin-top: 6px; }
+.finance-received-date > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.finance-date-hint { color: var(--finance-accent); font-size: 12px; font-weight: 600; }
+.finance-page .finance-received-date input {
+  appearance: auto; -webkit-appearance: auto; color-scheme: light;
+  min-height: 48px; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums;
+}
+[data-theme=dark] .finance-page .finance-received-date input { color-scheme: dark; }
+.finance-received-date input::-webkit-date-and-time-value { text-align: left; }
 .finance-field textarea { resize: vertical; min-height: 72px; }
 .finance-page .finance-large-input { font: 650 26px/1.2 var(--finance-numbers); letter-spacing: -.02em; min-height: 56px; }
 .finance-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }

@@ -52,6 +52,17 @@ test('income form records the approved fields and no draft stage', () => {
   assert.doesNotMatch(html, /Saved for approval/)
 })
 
+test('received date is a full-width required editable date on create and edit', () => {
+  const record = render(EntryForm, { kind: 'income' })
+  assert.match(record, /finance-received-date[^>]*>.*Date received.*Change date.*<input(?=[^>]*name="date")(?=[^>]*type="date")(?=[^>]*required)(?=[^>]*value="\d{4}-\d{2}-\d{2}")[^>]*>/)
+  const entry = { id:'income', kind:'income', title:'Donation', amount_kobo:2000, status:'approved', date:'2026-12-20', version:1 }
+  const edit = render(EditForm, { entry })
+  assert.match(edit, /finance-received-date[^>]*>.*Date received.*<input(?=[^>]*name="date")(?=[^>]*value="2026-12-20")[^>]*>/)
+  assert.doesNotMatch(record.match(/<input[^>]*name="date"[^>]*>/)[0], /readonly|disabled/i)
+  assert.doesNotMatch(edit.match(/<input[^>]*name="date"[^>]*>/)[0], /readonly|disabled/i)
+  assert.match(render(Detail, { entry, permissions:{view_details:true} }), /Date received/)
+})
+
 test('expense form offers general and linked funds, multiple item controls and optional details', () => {
   const html = render(EntryForm, { kind: 'expense', sources: [
     { id: 'donation', title: 'Donation', reference: 'DON-001', remaining_kobo: 10000000 }
