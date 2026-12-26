@@ -4,7 +4,7 @@ import { readApiResponse } from '../../services/apiResponse.js'
 const root = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
 const path = '/competitions'
 export const getOfficial = (suffix, options) => getOperationsData(path + suffix, options)
-export const postOfficial = (suffix, body) => postOperationsData(path + suffix, body)
+export const postOfficial = (suffix, body, options) => postOperationsData(path + suffix, body, options)
 export async function publicGame(suffix, token, body, signal) {
   const response = await fetch(root + '/dic/competitions' + suffix, {
     method: body ? 'POST' : 'GET',

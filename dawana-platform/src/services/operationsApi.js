@@ -130,9 +130,18 @@ export async function getOperationsData(path, options = {}) {
 }
 
 export async function postOperationsData(path, body, options = {}) {
-  await getCsrfToken()
-  const response = await request(path, { ...options, method: 'POST', body: JSON.stringify(body) })
-  return readApiResponse(response)
+  // High-frequency Quest commands can reuse the current authenticated session's
+  // CSRF token. A missing token is still fetched by request(), and a rejected
+  // token is discarded. Never replay a potentially committed mutation.
+  const { reuseCsrf = false, ...requestOptions } = options
+  if (!reuseCsrf) await getCsrfToken()
+  try {
+    const response = await request(path, { ...requestOptions, method: 'POST', body: JSON.stringify(body) })
+    return readApiResponse(response)
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) csrfToken = undefined
+    throw error
+  }
 }
 
 export async function downloadIDBatch(enrollmentIds) {

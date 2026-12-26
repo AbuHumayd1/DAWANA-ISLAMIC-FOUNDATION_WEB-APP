@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import CompetitionStage from './CompetitionStage'
 import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
+import { createRefreshLoop, openQuestWakeup, questPollDelay } from './questSync'
 
 function retrieve(key) { try { return localStorage.getItem(key) } catch { return null } }
 function store(key,value) { try { localStorage.setItem(key,value); return true } catch { return false } }
@@ -49,28 +50,34 @@ export function CompetitionPlay({ projector = false }) {
   useEffect(()=>{try{pending.current=projector ? null : JSON.parse(retrieve(pendingKey)||'null')}catch{pending.current=null}},[pendingKey,projector])
   const inFlight=useRef(false)
   const closed=useRef(false)
+  const questSignal=useRef(null)
+  const latestVersion=useRef(-1)
   useEffect(()=>{
     if(token && store(tokenKey,token) && window.location.hash)history.replaceState(history.state,'',window.location.pathname+window.location.search)
   },[tokenKey,token])
   useEffect(()=>{
     closed.current=false
     if(!token){setError('Open your contestant, projector or audience join link.');return}
-    let stopped=false, timer
+    let stopped=false, isQuest=false
+    latestVersion.current=-1
     const controller=new AbortController()
     const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
     async function poll(){
-      timer=null
       let interval = 1200
       try {
         const next=await fetchState('/play/'+id+'/')
         if (next.role === 'participant') throw new Error('Open this link in the dedicated participant window.')
         if (projector && next.role !== 'display') throw new Error('Use a projector link from the games master.')
+        isQuest=next.kind==='quest'
+        interval=questPollDelay(next,interval)
         if (next.kind==='quran') interval = 650
         if (next.phase === 'question' && next.format === 'sprint' && next.deadline) {
           interval = Math.max(125, Math.min(1000, (next.deadline - next.server_time) * 1000 + 35))
         }
         interval=competitionPollDelay(interval,next)
         if(!stopped){
+          if(next.version<latestVersion.current)return interval
+          latestVersion.current=Math.max(latestVersion.current,next.version)
           setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
           const p=pending.current
           const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile && (next.answer_generation ?? 0)===(p.answer_generation ?? 0))
@@ -83,35 +90,39 @@ export function CompetitionPlay({ projector = false }) {
           if (!inFlight.current) setError(pending.current ? 'Connection recovered. Retry your answer while time remains.' : '')
         }
       } catch(e) {
-        if(stopped)return
+        if(stopped)return null
         setConnected(false)
         setError(e.message)
-        if(e.status===404){
+        if(e.status===404 || e.status===401 || e.status===403){
           closed.current=true
           setGame(null)
           pending.current=null
           if (!projector) store(pendingKey,'null')
-          return
+          return null
         }
       }
-      if(!stopped)timer=setTimeout(poll,interval)
+      return stopped ? null : interval
     }
-    function visible() {
-      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
-    }
+    const loop=createRefreshLoop(poll)
+    const signal=openQuestWakeup(id, version=>{if(isQuest && version>latestVersion.current)loop.wake()})
+    questSignal.current=signal
+    function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
-    poll()
-    return ()=>{document.removeEventListener('visibilitychange',visible);stopped=true;controller.abort();clearTimeout(timer)}
+    loop.start()
+    return ()=>{document.removeEventListener('visibilitychange',visible);stopped=true;controller.abort();loop.stop();signal.close();if(questSignal.current===signal)questSignal.current=null}
   },[id,token,pendingKey,projector])
   async function action(body){
     if(inFlight.current || closed.current || projector)return
     inFlight.current=true
+    const signal=questSignal.current
     setBusy(true);setError('')
     pending.current=body
     store(pendingKey,JSON.stringify(body))
     try {
       const next=await publicGame('/play/'+id+'/',token,body)
       if(closed.current)return
+      latestVersion.current=Math.max(latestVersion.current,next.version)
+      if(next.kind==='quest' && questSignal.current===signal)signal?.publish(next.version)
       setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g)
       pending.current=null
       store(pendingKey,'null')

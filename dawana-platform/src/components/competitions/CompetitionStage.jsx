@@ -74,6 +74,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   const stageRef = useRef(null)
   const key = game ? [game.id, game.match, game.index, game.selected, game.active, game.answer_generation].join(':') : ''
   useEffect(() => setSelected(null), [key])
+  useEffect(() => { if (game?.kind==='quest' && !submitting) setSelected(null) }, [game?.kind, submitting])
   if (!game) return <div className="cc-stage cc-loading"><img src="/dawana-official-logo.png" alt="Dawana"/><h1>Connecting to DIC…</h1></div>
   const seat = role === 'seat'
   const player = role === 'player'
@@ -118,7 +119,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
-        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : null) : game.selected_answer ?? selected}/>
+        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : submitting ? selected : null) : game.selected_answer ?? selected}/>
         {game.kind==='quest' && ['answer','steal_answer'].includes(game.phase) && <p className="cc-lock" role="status">Awaiting confirmation</p>}
         {game.kind==='live' && !player && game.phase==='question' && <p>{game.answered} / {game.players} answered</p>}
         {(player || seat) && <div className="cc-feedback" aria-live="polite">
