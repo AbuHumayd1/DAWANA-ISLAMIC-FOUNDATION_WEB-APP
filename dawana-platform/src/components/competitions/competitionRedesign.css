@@ -486,3 +486,12 @@
 .cc-judge-assessments dd {margin:0;font-weight:600;}
 @media(max-width:340px){.cc-judge-slot{grid-template-columns:minmax(0,1fr)}}
 
+
+/* A confirmed answer receives two gentle green emphasis pulses, then rests
+   in the established green state. No rapid flashing or white strobing. */
+.cc-arena.cc-quest .cc-confirmed-correct{animation:cc-quest-confirmed 1.1s ease-in-out 2}
+@keyframes cc-quest-confirmed{
+  0%,100%{background:#165833;border-color:#a2e5b5;box-shadow:0 0 20px #58bd7a35}
+  50%{background:#266c45;border-color:#c7edcc;box-shadow:0 0 30px #58bd7a66}
+}
+@media(prefers-reduced-motion:reduce){.cc-arena.cc-quest .cc-confirmed-correct,.cc-arena.cc-quest .cc-urgent{animation:none}}
