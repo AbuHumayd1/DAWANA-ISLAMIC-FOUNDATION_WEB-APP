@@ -53,9 +53,10 @@ test('camp day follows backend Lagos date and configured boundaries, not browser
   assert.equal(campDayLabel(null), 'Camp day pending')
 })
 
-test('home has six navigable tiles and no security, booking reference or disabled ID control', () => {
+test('home has seven navigable tiles and no security, booking reference or disabled ID control', () => {
   const html = render(experience.ExperienceContent, { tab: 'home', participant: p, order, onNavigate() {} })
-  assert.equal((html.match(/class="cp-feature-tile /g) || []).length, 6)
+  assert.equal((html.match(/class="cp-feature-tile /g) || []).length, 7)
+  assert.match(html, /Learning Resources/)
   assert.doesNotMatch(html, /TEST-PRIVATE|Sign-in settings|Account &amp; security|disabled=""/)
   assert.match(html, /&lt;Camper&gt;/)
 })
@@ -92,7 +93,7 @@ test('hamburger menu dismisses on outside pointer, Escape, and destination selec
   assert.match(css, /backdrop-filter:blur\(5px\)/)
   assert.match(css, /pointer-events:none/)
   assert.match(css, /data-theme=dark/)
-  assert.match(source, /name="audio"/)
+  assert.match(source, /name="learning"/)
   assert.doesNotMatch(source, /audio:'M9 18V5l12-2/)
   assert.match(source, /document.addEventListener\('keydown', escape\)/)
   assert.match(source, /event.key === 'Escape'/)

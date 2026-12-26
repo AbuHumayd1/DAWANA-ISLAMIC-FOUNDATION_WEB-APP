@@ -10,9 +10,9 @@ function SlideIcon({small=false}) {
   return <svg width={small?22:42} height={small?22:42} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="7" y="8" width="34" height="26" rx="4"/><path d="M18 40h12m-6-6v6M13 15h22m-22 7h11m-11 6h18"/></svg>
 }
 
-export default function PresentationLibrary({scope='public',embedded=false}) {
-  const LibraryHeading=embedded?'h3':'h1'
-  const ItemHeading=embedded?'h4':'h2'
+export default function PresentationLibrary({scope='public',embedded=false,learning=false}) {
+  const LibraryHeading=learning?'h2':embedded?'h3':'h1'
+  const ItemHeading=learning?'h3':embedded?'h4':'h2'
   const manage=scope==='manage'
   const [shared,setShared]=useState(()=>scope==='public'&&!embedded?(new URLSearchParams(window.location.search).get('presentation')||''):'')
   const root=base+(scope==='camper'?'/participant/presentations/':'/presentations/'+scope+'/')
@@ -73,10 +73,10 @@ export default function PresentationLibrary({scope='public',embedded=false}) {
     <header className="pl-heading"><div>{!embedded&&<span className="pl-kicker">DIC ’26</span>}<LibraryHeading>Camp Presentations</LibraryHeading></div>
       {editable&&!editing&&!emptyLibrary&&<button className="pl-primary" type="button" onClick={()=>start(null)}>＋ Upload presentation</button>}
     </header>
-    {error&&<p className="pl-error" role="alert">{error}</p>}
+    {error&&<div className="pl-error" role="alert"><p>{error}</p>{learning&&<button className="pl-secondary" type="button" onClick={()=>refresh(n=>n+1)}>Try again</button>}</div>}
     {shared&&<button className="pl-secondary" type="button" onClick={()=>setShared('')}>← Browse all presentations</button>}
     {data&&!editing&&!shared&&!emptyLibrary&&<><div className="pl-controls">
-      <div className="pl-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input aria-label="Search titles or speakers" placeholder="Search presentations" value={q} onChange={e=>filter(setQ,e.target.value)}/>{q&&<button type="button" aria-label="Clear search" onClick={()=>{filter(setQ,'');setQuery('')}}>×</button>}</div>
+      <div className="pl-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input aria-label="Search titles or speakers" placeholder={learning?'Search slides':'Search presentations'} value={q} onChange={e=>filter(setQ,e.target.value)}/>{q&&<button type="button" aria-label="Clear search" onClick={()=>{filter(setQ,'');setQuery('')}}>×</button>}</div>
       <button className="pl-secondary" type="button" aria-expanded={filtersOpen} aria-controls="pl-filters" onClick={()=>setFiltersOpen(open=>!open)}>Filters{filterCount>0&&' · '+filterCount}<span aria-hidden="true">{filtersOpen?'−':'+'}</span></button>
     </div>
       <div id="pl-filters" className="pl-filters" hidden={!filtersOpen}><label>Category<select aria-label="Category" value={category} onChange={e=>filter(setCategory,e.target.value)}><option value="">All categories</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Camp edition<select aria-label="Camp edition" value={edition} onChange={e=>filter(setEdition,e.target.value)}><option value="">All editions</option>{data.editions.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Presentation date<input aria-label="Presentation date" type="date" value={date} onChange={e=>filter(setDate,e.target.value)}/></label><label>Sort presentations<select aria-label="Sort presentations" value={sort} onChange={e=>filter(setSort,e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>
