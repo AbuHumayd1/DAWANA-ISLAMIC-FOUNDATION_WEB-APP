@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { createStatePoll, competitionPollDelay, clearJudgeInvite, judgeRequest, readJudgeInvite, publicGame } from './competitionApi'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
 import { MarkForm, RecitationDesk } from './Recitation'
 import './competition.css'
 import './competitionRedesign.css'
@@ -21,6 +22,7 @@ export default function JudgeDesk() {
   const inFlight = useRef(false)
   const acceptedVersion = useRef(-1)
   const inviteRef = useRef(invite)
+  const accessEpoch = useRef(0)
 
   useEffect(()=>{
     function changeLink() {
@@ -64,39 +66,41 @@ export default function JudgeDesk() {
 
   useEffect(()=>{
     if(shared) {setLoading(false);return}
+    const epoch=++accessEpoch.current
     const controller = new AbortController()
     const fetchState=createStatePoll(suffix=>judgeRequest(suffix,null,controller.signal,invite))
-    let timer
     async function poll() {
-      timer=null
+      const started = performance.now()
       try {
         const next = await fetchState(path)
-        if (controller.signal.aborted || inviteRef.current!==invite) return
+        if (controller.signal.aborted || inviteRef.current!==invite) return null
         accept(next)
         setConnected(true)
-        timer = setTimeout(poll, competitionPollDelay(next.question_scoring ? 650 : 1200,next))
+        return competitionPollDelay(competitionRefreshDelay(next,"judge",next.question_scoring ? 650 : 1200,performance.now()-started),next)
       } catch (err) {
-        if (controller.signal.aborted || inviteRef.current!==invite) return
+        if (controller.signal.aborted || inviteRef.current!==invite) return null
         setConnected(false)
         if ([401,403,404,410].includes(err.status)) {
+          ++accessEpoch.current
           setGame(null)
           setPending(null)
           if (invite) {
             clearJudgeInvite(id)
             setInviteRejected(true)
           }
+          return null
         }
-        else timer = setTimeout(poll, 2400)
+        return 2400
       } finally {
         if (!controller.signal.aborted&&inviteRef.current===invite) setLoading(false)
       }
     }
-    function visible() {
-      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
-    }
+    const loop=createRefreshLoop(poll)
+    const signal=openCompetitionWakeup(id, version=>{if(version>acceptedVersion.current)loop.wake()})
+    function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
-    poll()
-    return ()=>{document.removeEventListener('visibilitychange',visible);controller.abort();clearTimeout(timer)}
+    loop.start()
+    return ()=>{document.removeEventListener('visibilitychange',visible);controller.abort();loop.stop();signal.close();if(accessEpoch.current===epoch)++accessEpoch.current}
   },[id,path,retry,invite,shared])
 
   async function run(work) {
@@ -143,18 +147,19 @@ export default function JudgeDesk() {
   }
 
   function action(action, details) {
+    const epoch=accessEpoch.current
     return run(async ()=>{
       if(['mark_question','official_intervention'].includes(action)) setPending({...details,_type:action})
       let next
       try {
         next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
       } catch (failure) {
-        if (inviteRef.current!==invite) return
+        if (inviteRef.current!==invite || epoch!==accessEpoch.current) return
         if (failure.status && failure.status < 500) setPending(null)
         if (invite && [401,403,404,410].includes(failure.status)) setRetry(value=>value+1)
         throw failure
       }
-      if (inviteRef.current!==invite) return
+      if (inviteRef.current!==invite || epoch!==accessEpoch.current) return
       if(['mark_question','official_intervention'].includes(action)) setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {

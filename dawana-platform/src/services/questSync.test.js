@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRefreshLoop, openQuestWakeup, questPollDelay } from '../components/competitions/questSync.js'
-import { postOperationsData, signOut } from './operationsApi.js'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from '../components/competitions/questSync.js'
+import { postOperationsData, signOut, primeCompetitionCsrf, getOperationsData } from './operationsApi.js'
 
 class FakeChannel {
   static peers = new Set()
@@ -15,9 +15,9 @@ class FakeChannel {
 }
 test('Quest wake notifications carry only a version and stay event-scoped',()=>{
   const received=[], other=[]
-  const host=openQuestWakeup('A',()=>{},FakeChannel)
-  const display=openQuestWakeup('A',version=>received.push(version),FakeChannel)
-  const otherDisplay=openQuestWakeup('B',version=>other.push(version),FakeChannel)
+  const host=openCompetitionWakeup('A',()=>{},FakeChannel)
+  const display=openCompetitionWakeup('A',version=>received.push(version),FakeChannel)
+  const otherDisplay=openCompetitionWakeup('B',version=>other.push(version),FakeChannel)
   const inspector=new FakeChannel('dic-quest-changed:A')
   const messages=[]
   inspector.onmessage=event=>messages.push(event.data)
@@ -31,9 +31,9 @@ test('Quest wake notifications carry only a version and stay event-scoped',()=>{
   host.close();otherDisplay.close();inspector.close()
 })
 test('disabled or unavailable BroadcastChannel falls back safely',()=>{
-  const handle=openQuestWakeup('A',()=>{throw Error('unexpected')},null)
+  const handle=openCompetitionWakeup('A',()=>{throw Error('unexpected')},null)
   handle.publish(2);handle.close()
-  const denied=openQuestWakeup('A',()=>{},class { constructor(){throw Error('Denied')} })
+  const denied=openCompetitionWakeup('A',()=>{},class { constructor(){throw Error('Denied')} })
   denied.publish(2);denied.close()
 })
 test('wake during in-flight read queues exactly one immediate authoritative refresh',async()=>{
@@ -64,14 +64,30 @@ test('wake replaces the normal 600ms wait with a debounced prompt poll',async()=
   await Promise.resolve()
   loop.stop();assert.equal(timers.size,0)
 })
-test('fast polling targets Quest active phases only; other modes retain prior intervals',()=>{
-  for(const phase of ['board','selection','question','answer','steal','steal_answer','reveal','between'])assert.equal(questPollDelay({kind:'quest',phase},1200),450)
-  assert.equal(questPollDelay({kind:'quest',phase:'question',paused:true},1200),450)
-  for(const phase of ['finished','draft'])assert.equal(questPollDelay({kind:'quest',phase},1200),1200)
-  assert.equal(questPollDelay({kind:'live',phase:'question'},1200),1200)
-  assert.equal(questPollDelay({kind:'quran',phase:'reciting'},650),650)
+test('dedicated game screens target faster start-to-start reads, with a breather and no mass-player change',()=>{
+  const active=(kind,phase='question')=>({kind,phase})
+  for(const phase of ['board','selection','question','answer','steal','steal_answer','reveal','between']) {
+    for (const role of ['host','display','seat']) {
+      assert.equal(competitionRefreshDelay(active('quest',phase),role,1200,100),200)
+      assert.equal(competitionRefreshDelay(active('quest',phase),role,1200,600),150)
+    }
+  }
+  assert.equal(competitionRefreshDelay({...active('quest'),paused:true},'display',1200,200),150)
+  assert.equal(competitionRefreshDelay(active('live'),'host',1500,150),150)
+  assert.equal(competitionRefreshDelay(active('live'),'display',1200,100),200)
+  assert.equal(competitionRefreshDelay(active('live','lobby'),'display',1200,150),250)
+  for(const role of ['host','judge','display','participant']) {
+    assert.equal(competitionRefreshDelay(active('quran','reciting'),role,650,150),250)
+    assert.equal(competitionRefreshDelay(active('quran','ready'),role,1200,150),350)
+  }
+  for (const phase of ['lobby','question','reveal','finished']) {
+    assert.equal(competitionRefreshDelay(active('live',phase),'player',1200,150),1200)
+    assert.equal(competitionRefreshDelay(active('live',phase),'player',125,150),125)
+  }
+  for(const kind of ['quest','live','quran'])for(const phase of ['finished','draft'])
+    assert.equal(competitionRefreshDelay(active(kind,phase),'display',1200,100),1200)
 })
-test('fast Quest writes use the current CSRF token, clear a refused token, never replay mutations',async ctx=>{
+test('fast competition writes use the current CSRF token, clear a refused token, never replay mutations',async ctx=>{
   const calls=[];let refuse=false
   ctx.mock.method(globalThis,'fetch',async (url,options)=>{
     calls.push({url:String(url),method:options.method,token:options.headers?.get?.('X-CSRFToken')})
@@ -92,4 +108,42 @@ test('fast Quest writes use the current CSRF token, clear a refused token, never
   await signOut()
   await postOperationsData(path,{action:'pause'},{reuseCsrf:true})
   assert.equal(calls.filter(e=>e.url.endsWith('/csrf/')).length,3)
+})
+
+test('competition CSRF warm-up shares one authenticated GET with an early click and caches no denied token',async ctx=>{
+  let release
+  const calls=[]
+  ctx.mock.method(globalThis,'fetch',async (url,options)=>{
+    calls.push({url:String(url),method:options.method,token:options.headers?.get?.('X-CSRFToken')})
+    if(String(url).endsWith('/csrf/')){
+      if(release===null)await new Promise(resolve=>{release=resolve})
+      return Response.json({csrfToken:'warm-token'})
+    }
+    if(String(url).endsWith('/denied/'))return Response.json({detail:'Access denied'},{status:403})
+    return Response.json({version:1})
+  })
+  await signOut()
+  calls.length=0;release=null
+  const warming=primeCompetitionCsrf(new AbortController().signal)
+  const click=postOperationsData('/competitions/events/synthetic/',{action:'pause'},{reuseCsrf:true})
+  await Promise.resolve()
+  assert.equal(calls.length,1,'early click joins warm-up instead of duplicate CSRF fetch')
+  release();await Promise.all([warming,click])
+  assert.equal(calls.filter(call=>call.url.endsWith('/csrf/')).length,1)
+  assert.equal(calls.at(-1).token,'warm-token')
+  await signOut()
+  calls.length=0
+  const abandoned=new AbortController()
+  release=null
+  const pending=primeCompetitionCsrf(abandoned.signal)
+  abandoned.abort();release();await pending
+  await postOperationsData('/competitions/events/synthetic/',{action:'next'},{reuseCsrf:true})
+  assert.equal(calls.filter(call=>call.url.endsWith('/csrf/')).length,2,'aborted warm-up cannot set the token')
+  await signOut()
+  calls.length=0;release=null
+  const denied=primeCompetitionCsrf(new AbortController().signal)
+  await assert.rejects(getOperationsData('/denied/'),/Access denied/)
+  release();await denied
+  await postOperationsData('/competitions/events/synthetic/',{action:'next'},{reuseCsrf:true})
+  assert.equal(calls.filter(call=>call.url.endsWith('/csrf/')).length,2,'permission denial invalidates a pending warm-up')
 })
