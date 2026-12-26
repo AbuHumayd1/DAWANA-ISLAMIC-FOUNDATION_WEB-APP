@@ -27,12 +27,24 @@ test('callback fragments are hints rather than authenticated profiles', () => {
   assert.match(source, /oauthReturned\) read\(ticket, '\/enrollments\/'/)
   assert.match(source, /window\.history\.replaceState/)
 })
-test('password setup remains gated with OTP recovery available and Google hidden', () => {
-  const html = render('PortalCredentialLogin', { recoveryAvailable: true })
-  assert.match(html, /fieldset disabled=""/)
-  assert.doesNotMatch(html, /Continue with Google|Link Google/)
-  for (const label of ['Email or username', 'Sign In', 'Forgot username?', 'Forgot password?', 'booking verification']) assert.ok(html.includes(label))
-  assert.doesNotMatch(html, />Forgot Password<|>First-Time Account Setup</)
+test('unknown or delayed capabilities do not disable credential entry; explicit server-disabled state does', () => {
+  for (const capabilities of [undefined, null, {}, { accounts: {} }]) {
+    const html = render('PortalCredentialLogin', { capabilities, recoveryAvailable: true, checkingCapabilities: true })
+    assert.doesNotMatch(html, /fieldset disabled=""|Password sign-in is currently unavailable/)
+    for (const label of ['Email or username', 'Sign In', 'Forgot username?', 'Forgot password?']) assert.ok(html.includes(label))
+    assert.doesNotMatch(html, /Continue with Google|Link Google|>Forgot Password<|>First-Time Account Setup</)
+  }
+  const unavailable = render('PortalCredentialLogin', { capabilities: { accounts: { enabled: false } }, onRetryCapabilities() {} })
+  assert.match(unavailable, /fieldset disabled=""/)
+  assert.match(unavailable, /Password sign-in is currently unavailable/)
+  assert.match(unavailable, /Retry/)
+  const failed = render('PortalCredentialLogin', { capabilityFailed: true, onRetryCapabilities() {} })
+  assert.doesNotMatch(failed, /fieldset disabled=""|Password sign-in is currently unavailable/)
+  assert.match(failed, /You can still sign in/)
+  assert.match(failed, /Retry/)
+  for (const capabilities of [undefined, { accounts: { enabled: true } }]) {
+    assert.match(render('PortalCredentialLogin', { capabilities, busy: true }), /fieldset disabled=""/)
+  }
 })
 test('configured credential form defaults to masked password and explicit unchecked persistence', () => {
   const html = render('PortalCredentialLogin', { capabilities: { accounts: { enabled: true }, google: { available: true } } })

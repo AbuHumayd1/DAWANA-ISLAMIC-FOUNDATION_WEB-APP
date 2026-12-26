@@ -7,22 +7,25 @@ export function PasswordField({ value, onChange, autoComplete = 'current-passwor
   return <label>{label}<span className="cp-password-field"><input name={name} aria-label={label} aria-invalid={error ? true : undefined} aria-describedby={error && name ? name + "-error" : undefined} required={required} maxLength={128} type={visible ? 'text' : 'password'} autoComplete={autoComplete} value={value} onChange={event => onChange(event.target.value)} /><button type="button" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{visible&&<path d="M3 3l18 18"/>}</svg></button></span>{error && <small id={name ? name + "-error" : undefined} role="alert" className="dic-field-validation">{error}</small>}</label>
 }
 
-export function PortalCredentialLogin({ capabilities, busy, onLogin, onRecover, onTransition, recoveryAvailable = false, recoveryLoading = false, onCheckRecovery }) {
+export function PortalCredentialLogin({ capabilities, capabilityFailed = false, checkingCapabilities = false, onRetryCapabilities, busy, onLogin, onRecover, onTransition, recoveryAvailable = false, recoveryLoading = false, onCheckRecovery }) {
   const [identifier, setIdentifier] = useState(''), [password, setPassword] = useState(''), [remember, setRemember] = useState(false)
   const [recoveryOpen, setRecoveryOpen] = useState(false)
-  const enabled = capabilities?.accounts?.enabled === true
+  // Capability discovery is advisory; only an explicit server-disabled flag
+  // prevents password sign-in. The login endpoint always verifies the rollout,
+  // credentials, CSRF and rate limits before issuing a session.
+  const disabled = capabilities?.accounts?.enabled === false
   if (recoveryOpen) return <section className="cp-account-login cp-recovery-screen" aria-label="Recover sign-in details">
     <button type="button" className="cp-text-button" onClick={() => setRecoveryOpen(false)}>Back to sign in</button>
     <h2>Recover your account</h2>
     <p>Forgot your username or password? Visit a camp official and have your participant ID or registration reference ready. They can help you sign in without registering again.</p>
-    <PortalCredentialRecovery busy={busy || !enabled} onSubmit={onTransition} />
+    <PortalCredentialRecovery busy={busy || disabled} onSubmit={onTransition} />
     {recoveryAvailable ? <div className="portal-id-actions"><button type="button" disabled={busy} onClick={() => onRecover('reset')}>Forgot Password</button><button type="button" disabled={busy} onClick={() => onRecover('setup')}>First-Time Account Setup</button></div> : onCheckRecovery ? <button type="button" className="cp-text-button" disabled={busy} onClick={onCheckRecovery}>Recover using booking contact</button> : <p role="status">{recoveryLoading ? 'Checking secure recovery options…' : 'Contact DIC support for account recovery.'}</p>}
   </section>
-  return <div className="cp-account-login"><form onSubmit={event => { event.preventDefault(); const secret = password; setPassword(''); onLogin({ identifier, password: secret, remember_device: remember }) }}>
-    <fieldset disabled={!enabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
+  return <div className="cp-account-login"><form onSubmit={event => { event.preventDefault(); if (disabled || busy) return; const secret = password; setPassword(''); onLogin({ identifier, password: secret, remember_device: remember }) }}>
+    <fieldset disabled={disabled || busy}><label>Email or username<input required maxLength={254} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={identifier} onChange={event => setIdentifier(event.target.value)} /></label><PasswordField value={password} onChange={setPassword} />
       <label className="cp-remember-device"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Keep me signed in</label>
       <button className="button" type="submit">{busy ? 'Signing in…' : 'Sign In'}</button></fieldset>
-  </form>{!enabled && <p role="status">Password sign-in is currently unavailable. Please try again or use booking verification.</p>}
+  </form>{(disabled || capabilityFailed) && <p role="status">{disabled ? 'Password sign-in is currently unavailable. Use booking verification or try again.' : 'Could not check sign-in options. You can still sign in.'}{onRetryCapabilities && <button type="button" className="cp-text-button" disabled={busy || checkingCapabilities} onClick={onRetryCapabilities}>Retry</button>}</p>}
     <div className="portal-id-actions" aria-label="Forgot your sign-in details?"><button type="button" onClick={() => setRecoveryOpen(true)}>Forgot username?</button><button type="button" onClick={() => setRecoveryOpen(true)}>Forgot password?</button></div>
   </div>
 }
