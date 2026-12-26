@@ -189,9 +189,63 @@ def workbook(data, report, edition, period, *, generated_at=None):
     return out.getvalue()
 
 
+MANUAL_REFERENCE = re.compile(
+    r'(?<![a-z0-9])manual-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(-\d{2})?(?![a-z0-9-])',
+    re.IGNORECASE)
+
+
+def _pdf_references(blocks):
+    """Shorten machine-generated identifiers only in PDF reference fields.
+
+    Distinct IDs with a common prefix get wider aliases, independent of row
+    ordering. Batch item suffixes are preserved. The spreadsheet and audit
+    ledger continue to carry the exact full references.
+    """
+    mapping = {}
+    other = set()
+    fields = {'Other income': (4,), 'Paid expenses': (3, 4), ALLOCATIONS: (0,)}
+    for title, _, rows, _ in blocks:
+        for row in rows:
+            for column in fields.get(title, ()):
+                value = safe_text(row[column])
+                for match in MANUAL_REFERENCE.finditer(value):
+                    mapping[match[0]] = (match[1].replace('-', '').upper(), match[2] or '')
+                if value and not MANUAL_REFERENCE.search(value):
+                    other.add(value.casefold())
+    width = 8
+    while mapping:
+        aliases = {ref: 'M-' + token[:width] + suffix for ref, (token, suffix) in mapping.items()}
+        values = [alias.casefold() for alias in aliases.values()]
+        if len(set(values)) == len(values) and not set(values) & other:
+            break
+        if width == 32:
+            # Explicit full references are safer than a non-unique alias.
+            aliases = {ref: ref for ref in mapping}
+            break
+        width = min(32, width + 2)
+    else:
+        aliases = {}
+
+    def shorten(value):
+        return MANUAL_REFERENCE.sub(lambda m: aliases.get(m[0], m[0]), safe_text(value))
+    return shorten
+
+
+def _income_details(row):
+    source, title = safe_text(row[1]), safe_text(row[2])
+    lines = [source] if source else []
+    if title and title.casefold().strip() != source.casefold().strip():
+        lines.append(title)
+    if row[5]:
+        lines.append(safe_text(row[5]))
+    return '\n'.join(lines)
+
+
 def _pdf_sections(data, report):
     """Combine optional metadata into readable portrait-width detail columns."""
-    for title, headers, rows, money_cols in prepared(data, report):
+    blocks = list(prepared(data, report))
+    compact_reference = _pdf_references(blocks)
+    for title, headers, rows, money_cols in blocks:
         if title == SUMMARY:
             # Compact two-up balance and summary, matching the approved layout.
             headers = ['Measure', 'Amount (NGN)', 'Measure', 'Amount (NGN)']
@@ -201,17 +255,17 @@ def _pdf_sections(data, report):
         elif title == 'Other income':
             # Group source/title/notes but retain each value (and a literal ref).
             headers = ['Date', 'Income source and details', 'Received from', 'Reference', 'Amount (NGN)']
-            rows = [[r[0], '\n'.join(safe_text(x) for x in (r[1], r[2], r[5]) if x), r[3], r[4], r[6]]
+            rows = [[r[0], _income_details(r), r[3], compact_reference(r[4]), r[6]]
                     for r in rows]
             money_cols = [4]
         elif title == 'Paid expenses':
             headers = ['Date', 'Expenditure and notes', 'Paid to', 'Funding source / ref.', 'Amount (NGN)']
             rows = [[r[0], '\n'.join(safe_text(x) for x in (r[1], r[5]) if x), r[2],
-                     '\n'.join(safe_text(x) for x in (r[3], r[4]) if x), r[6]] for r in rows]
+                     '\n'.join(compact_reference(x) for x in (r[3], r[4]) if x), r[6]] for r in rows]
             money_cols = [4]
         elif title == ALLOCATIONS:
             headers = ['Income / date / description', 'Received (NGN)', 'Allocated before (NGN)', 'Allocated in period (NGN)', 'Total allocated (NGN)', 'Remaining (NGN)']
-            rows = [['\n'.join(safe_text(x) for x in (r[0], r[1], r[2]) if x), *r[3:]] for r in rows]
+            rows = [['\n'.join(safe_text(x) for x in (compact_reference(r[0]), r[1], r[2]) if x), *r[3:]] for r in rows]
             money_cols = [1, 2, 3, 4, 5]
         yield title, headers, rows, money_cols
 
@@ -241,13 +295,13 @@ def pdf(data, report, edition, period, *, generated_at=None):
     regular, bold = _pdf_fonts()
     styles = {
         'brand': ParagraphStyle('FinanceBrand', fontName=bold, fontSize=11, leading=15, textColor=colors.HexColor('#'+GREEN)),
-        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=22, leading=27, textColor=colors.HexColor('#'+INK), spaceBefore=7, spaceAfter=5),
-        'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=9, leading=13, textColor=colors.HexColor('#'+MUTED)),
-        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=12, leading=16, textColor=colors.HexColor('#'+GREEN), keepWithNext=1),
-        'text': ParagraphStyle('FinanceText', fontName=regular, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+INK)),
-        'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+GREEN)),
-        'total': ParagraphStyle('FinanceTotal', fontName=bold, fontSize=8.5, leading=12, textColor=colors.HexColor('#'+GREEN)),
-        'closing': ParagraphStyle('FinanceClosing', fontName=bold, fontSize=8.5, leading=12, textColor=colors.white),
+        'title': ParagraphStyle('FinanceTitle', fontName=bold, fontSize=20, leading=24, textColor=colors.HexColor('#'+INK), spaceBefore=5, spaceAfter=4),
+        'meta': ParagraphStyle('FinanceMeta', fontName=regular, fontSize=9, leading=12, textColor=colors.HexColor('#'+MUTED)),
+        'section': ParagraphStyle('FinanceSection', fontName=bold, fontSize=12, leading=15, textColor=colors.HexColor('#'+GREEN), keepWithNext=1),
+        'text': ParagraphStyle('FinanceText', fontName=regular, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+INK)),
+        'header': ParagraphStyle('FinanceHeader', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
+        'total': ParagraphStyle('FinanceTotal', fontName=bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#'+GREEN)),
+        'closing': ParagraphStyle('FinanceClosing', fontName=bold, fontSize=8.5, leading=11, textColor=colors.white),
     }
     styles['allocation_note'] = ParagraphStyle('FinanceAllocationNote', parent=styles['meta'], keepWithNext=1, spaceAfter=4)
     for name in ('text', 'header', 'total', 'closing'):
@@ -260,8 +314,8 @@ def pdf(data, report, edition, period, *, generated_at=None):
     # a backend-only distribution still has a complete offline wordmark.
     logo = Path(__file__).resolve().parents[2] / 'dawana-platform/public/dawana-official-logo.png'
     if logo.is_file():
-        wordmark = Table([[Image(str(logo), width=48, height=36, mask='auto'), wordmark]],
-                         colWidths=[55, width-55], hAlign='LEFT',
+        wordmark = Table([[Image(str(logo), width=40, height=30, mask='auto'), wordmark]],
+                         colWidths=[47, width-47], hAlign='LEFT',
                          style=[('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
@@ -271,13 +325,15 @@ def pdf(data, report, edition, period, *, generated_at=None):
         wordmark,
         para(TITLES[report], 'title'),
         para(edition.name, 'brand'),
-        para(period, 'meta'),
-        para(generated_label(generated_at), 'meta'),
-        Spacer(1, 8),
-        para('Amounts in Nigerian naira (NGN). The recorded balance is not an independently verified bank balance. Drafts, unpaid expenses and unverified registration attempts are excluded. Verified receipts are shown net of current documented adjustments, attributed to the original receipt date.', 'meta'),
+        para(period + '  |  ' + generated_label(generated_at), 'meta'),
+        Spacer(1, 6),
+        para('Amounts in NGN. Recorded balance is not a verified bank balance. Only confirmed receipts and approved/paid manual records are included. Current documented adjustments are attributed to original receipt dates. Short manual references in this PDF correspond to full identifiers in Excel.', 'meta'),
     ]
     for title, headers, rows, money_cols in _pdf_sections(data, report):
-        story.extend([Spacer(1, 10), para(title, 'section')])
+        story.extend([Spacer(1, 8), para(title, 'section')])
+        if title != SUMMARY and len(rows) == 1:
+            story.append(para('No matching records. Total: NGN 0.00.', 'meta'))
+            continue
         if title == ALLOCATIONS:
             story.append(para('Funding balances as of the report end date, or latest records. Includes earlier income where linked. Allocations are not additional income or expenditure.', 'allocation_note'))
         cells = [[para(v, 'header_right' if i in money_cols else 'header') for i, v in enumerate(headers)]]
@@ -304,8 +360,8 @@ def pdf(data, report, edition, period, *, generated_at=None):
             ('LINEBELOW', (0, 0), (-1, 0), .7, colors.HexColor('#'+GREEN)),
             ('LINEBELOW', (0, 1), (-1, -1), .35, colors.HexColor('#DCE4DD')),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#'+IVORY)]),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
             ('RIGHTPADDING', (0, 0), (-1, -1), 6),
         ]

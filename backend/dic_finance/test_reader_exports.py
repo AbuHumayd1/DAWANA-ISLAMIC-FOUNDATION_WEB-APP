@@ -130,6 +130,36 @@ class ReaderExportTests(SimpleTestCase):
                                      '=private <note> & wording', 'Earlier sponsorship', '950.00'):
                         self.assertIn(expected, ' '.join(extracted.split()))
 
+    def test_pdf_compact_manual_refs_unique_and_consistent_without_changing_workbook(self):
+        from .reader_exports import _pdf_sections
+
+        source_ref = 'manual-12345678-11aa-4abc-8abc-123456789abc'
+        other_ref = 'manual-12345678-22bb-4abc-8abc-123456789abc'
+        expense_ref = 'manual-87654321-33cc-4abc-8abc-123456789abc-01'
+        self.data['entries'][0].update(title='Donation', reference=source_ref, description='')
+        self.data['entries'].append(dict(self.data['entries'][0], id='second', reference=other_ref))
+        self.data['entries'][1].update(reference=expense_ref, funding_income_label='Donation · ' + source_ref)
+        self.data['income_sources'][0].update(reference=source_ref)
+        blocks = {block[0]:block[2] for block in _pdf_sections(self.data, 'summary')}
+        first, second = blocks['Other income'][:2]
+        self.assertEqual(first[1], 'Donation')
+        self.assertNotEqual(first[3], second[3])
+        self.assertEqual(first[3], 'M-1234567811')
+        self.assertEqual(second[3], 'M-1234567822')
+        self.assertEqual(blocks['Paid expenses'][0][3], 'Donation · M-1234567811\nM-8765432133-01')
+        self.assertIn('M-1234567811', blocks['Linked income allocations'][0][0])
+        report = PdfReader(BytesIO(pdf(self.data, 'summary', self.edition, 'Full edition')))
+        extracted = ' '.join(' '.join(p.extract_text() for p in report.pages).split())
+        self.assertIn('full identifiers in Excel', extracted)
+        for identifier in (source_ref, other_ref, expense_ref):
+            self.assertNotIn(identifier, extracted)
+        book = load_workbook(BytesIO(workbook(self.data, 'summary', self.edition, 'Full edition')))
+        self.assertEqual(book['Other income']['E8'].value, source_ref)
+        self.assertEqual(book['Other income']['E9'].value, other_ref)
+        self.assertEqual(book['Paid expenses']['D8'].value, 'Donation · ' + source_ref)
+        self.assertEqual(book['Paid expenses']['E8'].value, expense_ref)
+        book.close()
+
     def test_pdf_many_rows_and_long_notes_paginate(self):
         original = self.data['entries'][1]
         self.data['entries'] = [
