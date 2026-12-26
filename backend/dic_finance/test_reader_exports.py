@@ -130,6 +130,42 @@ class ReaderExportTests(SimpleTestCase):
                                      '=private <note> & wording', 'Earlier sponsorship', '950.00'):
                         self.assertIn(expected, ' '.join(extracted.split()))
 
+    def test_pdf_summary_uses_compact_first_page_and_accounting_note(self):
+        doc = PdfReader(BytesIO(pdf(self.data, 'summary', self.edition, 'Full edition')))
+        self.assertEqual(len(doc.pages), 1)
+        text = ' '.join(doc.pages[0].extract_text().split())
+        for label, amount in [('Total income', '1,250.75'), ('Total expenditure', '100.25'),
+                              ('Closing balance', '2,150.50'), ('Opening balance', '1,000.00'),
+                              ('Registration revenue (net)', '1,000.50'), ('Other income', '250.25'),
+                              ('Approved unpaid expenses (excluded)', '50.00')]:
+            self.assertIn(label, text)
+            self.assertIn(amount, text)
+        # All four ledger schedules must share the first page for this small
+        # report rather than forcing separate pages, and the reconciliation
+        # qualification follows the detailed figures instead of the masthead.
+        for heading in ('Registration revenue', 'Other income', 'Paid expenses', 'Linked income allocations'):
+            self.assertIn(heading, text)
+        self.assertLess(text.index('Closing balance'), text.index('Accounting notes'))
+        self.assertIn('Recorded balance, not bank cash', text)
+        self.assertIn('Page 1', text)
+
+    def test_pdf_long_summary_flows_after_overview(self):
+        self.data['payments'] = [
+            dict(self.data['payments'][0], order=f'SYNTHETIC-{i:03}') for i in range(100)
+        ]
+        doc = PdfReader(BytesIO(pdf(self.data, 'summary', self.edition, 'Full edition')))
+        self.assertGreater(len(doc.pages), 2)
+        first = doc.pages[0].extract_text()
+        self.assertIn('SYNTHETIC-000', first)
+        self.assertIn('SYNTHETIC-010', first)
+        text = ' '.join(' '.join(p.extract_text() for p in doc.pages).split())
+        for i in range(100):
+            self.assertEqual(text.count(f'SYNTHETIC-{i:03}'), 1)
+        self.assertIn('100,050.00', text)
+        for i, page in enumerate(doc.pages, 1):
+            self.assertIn(f'Page {i}', page.extract_text())
+        self.assertIn('Accounting notes', doc.pages[-1].extract_text())
+
     def test_pdf_compact_manual_refs_unique_and_consistent_without_changing_workbook(self):
         from .reader_exports import _pdf_sections
 

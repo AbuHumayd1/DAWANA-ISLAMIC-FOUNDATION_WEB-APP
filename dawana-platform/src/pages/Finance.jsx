@@ -39,6 +39,15 @@ function Field({ label, name, optional, children }) {
 function Amount({ name = 'amount', ...props }) {
   return <input name={name} type="text" inputMode="decimal" maxLength={18} pattern="[0-9]+([.][0-9]{1,2})?" placeholder="0.00" required {...props} />
 }
+// Use a native editable date rather than a disguised text value. Chrome/Edge
+// can open the picker anywhere on the control; Safari retains its native wheel.
+function ReceivedDate({ value, onChange }) {
+  return <label className="finance-field finance-received-date">
+    <span>Date received <small className="finance-date-hint" aria-hidden="true">Change date</small></span>
+    <input name="date" type="date" aria-label="Date received" required value={value} onChange={onChange}
+      onClick={event => { try { event.currentTarget.showPicker?.() } catch { /* Native control remains editable. */ } }} />
+  </label>
+}
 function IncomeCategory({ value, onChange }) {
   return <Field label="Income source"><select name="source_category" value={value} onChange={onChange} required>{incomeCategories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
 }
@@ -118,10 +127,8 @@ export function FinanceEntryForm({ kind, busy = false, sources = [], onSubmit, o
     <div className="finance-form-body">
       {kind === 'income' ? <>
         <Field label="Amount received (₦)"><Amount className="finance-large-input" value={amount} onChange={e => setAmount(e.target.value)} /></Field>
-        <div className="finance-form-row">
-          <Field label="Date received"><input name="date" type="date" required value={date} onChange={e => setDate(e.target.value)} /></Field>
-          <IncomeCategory value={sourceCategory} onChange={e => setSourceCategory(e.target.value)} />
-        </div>
+        <ReceivedDate value={date} onChange={e => setDate(e.target.value)} />
+        <IncomeCategory value={sourceCategory} onChange={e => setSourceCategory(e.target.value)} />
         <Field label="Received from" optional><input name="payee" maxLength="160" value={payee} onChange={e => setPayee(e.target.value)} /></Field>
         <Field label="Notes" optional><textarea name="description" rows="3" maxLength="10000" value={description} onChange={e => setDescription(e.target.value)} /></Field>
       </> : <>
@@ -184,7 +191,8 @@ export function FinanceEditForm({ entry, sources = [], busy, onSubmit, onDelete,
       <div className="finance-context"><span>{transactionStatus(entry)} {income ? 'income' : 'expense'} · {entry.reference}</span><strong>{naira(entry.amount_kobo)}</strong></div>
       <Field label={income ? 'Description' : 'What was it spent on?'}><input name="title" value={values.title} onChange={e => update('title', e.target.value)} required maxLength="160" /></Field>
       <Field label="Amount (₦)"><Amount className="finance-large-input" value={values.amount} onChange={e => update('amount', e.target.value)} /></Field>
-      <Field label={income ? 'Date received' : 'Expense date'}><input name="date" type="date" value={values.date} onChange={e => update('date', e.target.value)} required /></Field>
+      {income ? <ReceivedDate value={values.date} onChange={e => update('date', e.target.value)} />
+        : <Field label="Expense date"><input name="date" type="date" value={values.date} onChange={e => update('date', e.target.value)} required /></Field>}
       {income ? <IncomeCategory value={values.source_category} onChange={e => update('source_category', e.target.value)} /> : canAllocate ? <Funds sources={sources} value={values.funding_income_id} onChange={e => update('funding_income_id', e.target.value)} /> : null}
       <Field label={income ? 'Received from' : 'Paid to'} optional><input name="payee" maxLength="160" value={values.payee} onChange={e => update('payee', e.target.value)} /></Field>
       <Field label="Notes" optional><textarea name="description" rows="3" value={values.description} maxLength="10000" onChange={e => update('description', e.target.value)} /></Field>
@@ -325,7 +333,7 @@ export function TransactionDetail({ entry, edition, permissions, busy, onEdit, o
   const actions = manual && !entry.manual_final && !entry.is_deleted ? entryActions(entry, permissions).filter(action => action !== 'reverse' || !available) : []
   return <section className="finance-form"><div className="finance-form-body">
     <h2>{transactionTitle(entry)}</h2>
-    <dl className="finance-detail-list">{values.map(([key, value]) => <div key={key}><dt>{financeColumnLabel(key)}</dt><dd>{key.endsWith('_kobo') ? naira(value) : String(value)}</dd></div>)}</dl>
+    <dl className="finance-detail-list">{values.map(([key, value]) => <div key={key}><dt>{key === 'date' && entry.kind === 'income' ? 'Date received' : financeColumnLabel(key)}</dt><dd>{key.endsWith('_kobo') ? naira(value) : String(value)}</dd></div>)}</dl>
     {additional.length > 0 && <details className="finance-optional-fields"><summary>More record information</summary><dl className="finance-detail-list">{additional.map(([key, value]) => <div key={key}><dt>{financeColumnLabel(key)}</dt><dd>{key.endsWith('_kobo') ? naira(value) : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)}</dd></div>)}</dl></details>}
     {entry.kind === 'registration' && <p className="finance-note">Registration receipts are read-only. Reconciliation cannot verify payments or alter registration status.</p>}
     {canFinalize && <div className="finance-legacy-finalise">
