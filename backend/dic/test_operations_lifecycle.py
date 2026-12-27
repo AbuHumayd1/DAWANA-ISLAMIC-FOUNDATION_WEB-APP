@@ -111,6 +111,42 @@ class OperationsLifecycleTests(LifecycleFixture, TestCase):
         self.assertEqual(CampCheckIn.objects.get(pk=self.arrival.pk).checked_in_at, self.arrival.checked_in_at)
         self.assertEqual(CampCheckIn.objects.get(pk=self.historical_arrival.pk).checked_in_by_id, self.actor.pk)
 
+    def test_checkin_bootstrap_matches_existing_list_and_never_writes(self):
+        url = reverse('dic:operations-me')
+        for query in ({}, {'search': 'Active', 'page': 1}, {'page': 2}, {'view': 'history'}):
+            with self.subTest(query=query):
+                expected = self.get('operations-check-in', **query)
+                response = self.client.get(url, {'bootstrap': 'check-in', 'edition': self.edition.pk, **query})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['id'], self.actor.pk)
+                self.assertEqual(response.json()['check_in_bootstrap'], expected)
+                self.assertIn('no-store', response['Cache-Control'])
+        self.assertNotIn('check_in_bootstrap', self.client.get(url).json())
+        self.assertEqual(CampCheckIn.objects.count(), 2)
+
+    def test_checkin_bootstrap_keeps_permission_and_print_checks(self):
+        from django.contrib.auth.models import Permission
+        staff = get_user_model().objects.create_user('bootstrap-staff', password='synthetic', is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(content_type__app_label='dic', codename='can_view_dic_operations'))
+        self.client.force_login(staff)
+        url = reverse('dic:operations-me')
+        params = {'bootstrap': 'check-in', 'edition': self.edition.pk}
+        response = self.client.get(url, {**params, 'print': '1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['check_in_bootstrap']['count'], 2)
+        self.assertFalse(response.json()['permissions']['check_in'])
+        response = self.client.get(url, {**params, 'view': 'history'})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('check_in_bootstrap', response.json())
+        staff.is_staff = False
+        staff.save(update_fields=['is_staff'])
+        response = self.client.get(url, params)
+        self.assertNotIn('check_in_bootstrap', response.json())
+        self.client.logout()
+        response = self.client.get(url, params)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('check_in_bootstrap', response.json())
+
     def test_id_candidates_and_commands_obey_active_scope_without_revoking_issued_records(self):
         data = self.get('operations-enrollments')
         self.assertEqual(data['registration_candidates'], [])

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { getOperationsData, postOperationsData, getCheckInPrintUrl, pageCacheGeneration } from '../services/operationsApi'
+import { getOperationsData, postOperationsData, getCheckInPrintUrl, pageCacheGeneration, peekCheckInBootstrap, takeCheckInBootstrap } from '../services/operationsApi'
 import { applyConfirmedCheckIn, checkInPath, checkInTime } from '../services/checkIn'
 import { createCheckInPageReader, sameCheckInScope } from '../services/checkInPages'
 import CamperScanner from '../components/operations/CamperScanner'
@@ -18,6 +18,14 @@ export function CheckInResults({ rows, canCheckIn, busy, onCheckIn, canViewMovem
   </article>)}</div>
 }
 
+export function CheckInPlaceholder() {
+  return <div className="checkin-placeholder" role="status" aria-label="Preparing check-in" aria-busy="true">
+    <div className="ops-panel checkin-controls" aria-hidden="true"><span className="ops-skeleton checkin-placeholder-search" /><span className="ops-skeleton checkin-placeholder-button" /></div>
+    <div className="ops-metric-grid" aria-hidden="true">{Array.from({ length: 4 }, (_, i) => <div className="ops-skeleton checkin-placeholder-metric" key={i} />)}</div>
+    <div className="ops-skeleton-list" aria-hidden="true">{Array.from({ length: 7 }, (_, i) => <div className="ops-skeleton checkin-placeholder-row" key={i} />)}</div>
+  </div>
+}
+
 export default function CampCheckIn({ user }) {
   const [params, setParams] = useSearchParams()
   const view = params.get('view') || 'active'
@@ -26,9 +34,14 @@ export default function CampCheckIn({ user }) {
   const page = Number(params.get('page') || 1)
   const [draftState, setDraft] = useState({ search, value: search })
   const draft = draftState.search === search ? draftState.value : search
-  const [state, setState] = useState({ path: '', data: null, error: '' })
+  let path, pathError
+  try { path = checkInPath(edition, search, page, view) } catch (error) { pathError = error.message }
+  const [state, setState] = useState(() => {
+    const data = path && peekCheckInBootstrap(path)
+    return { path: data ? path : '', data: data || null, error: '' }
+  })
   const [refresh, setRefresh] = useState(0)
-  const [reader] = useState(() => createCheckInPageReader(getOperationsData, pageCacheGeneration))
+  const [reader] = useState(() => createCheckInPageReader((path, options) => Promise.resolve(takeCheckInBootstrap(path) || getOperationsData(path, options)), pageCacheGeneration))
   const [busy, setBusy] = useState('')
   const [scanner, setScanner] = useState(null)
   const [notice, setNotice] = useState({ path: '', message: '' })
@@ -36,8 +49,6 @@ export default function CampCheckIn({ user }) {
   const submitting = useRef(false)
   const currentPath = useRef('')
   const readVersion = useRef(0)
-  let path, pathError
-  try { path = checkInPath(edition, search, page, view) } catch (error) { pathError = error.message }
   useEffect(() => {
     currentPath.current = path
     return () => { currentPath.current = '' }
@@ -136,7 +147,7 @@ export default function CampCheckIn({ user }) {
     {view === 'history' && <p>Historical arrivals · Read only</p>}
     <p className={notice.row || !notice.message ? 'sr-only' : undefined} role="status" aria-live="polite">{notice.path === path ? notice.message : ''}</p>
     {error ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button" onClick={reload}>Retry</button><button className="ops-button" onClick={() => setParams({})}>Use current edition</button></section>
-      : !data ? <p role="status" aria-busy="true">Loading check-in list…</p> : <>
+      : !data ? <CheckInPlaceholder /> : <>
         <form className="ops-panel checkin-controls" onSubmit={event => { event.preventDefault(); query(data.edition?.id, draft.trim()) }}>
           {view === 'history' && <label>Historical edition<select value={data.edition?.id || ''} onChange={event => query(event.target.value, search)}>{data.editions.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
           <label>Participant name or registration number<input type="search" value={draft} maxLength={200} onChange={event => setDraft({ search, value: event.target.value })} /></label>

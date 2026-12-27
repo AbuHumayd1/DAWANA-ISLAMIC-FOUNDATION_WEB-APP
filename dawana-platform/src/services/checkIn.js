@@ -27,3 +27,13 @@ export function applyConfirmedCheckIn(data, participantId, checkIn) {
   return { ...data, totals, results: data.results.map(item =>
     item === row ? { ...item, check_in: checkIn } : item) }
 }
+
+// Only a direct visit to this route may request a check-in bootstrap.
+export function initialCheckInPath(pathname, params) {
+  if (pathname.replace(/\/$/, '') !== '/dic/operations/check-in') return null
+  const query = new URLSearchParams(params)
+  const view = query.get('view') || 'active'
+  try {
+    return checkInPath(view === 'history' ? query.get('edition') || '' : '', query.get('search') || '', Number(query.get('page') || 1), view)
+  } catch { return null }
+}
