@@ -14,9 +14,13 @@ from .checkin_services import (require_checkin_staff, require_checkin_storage,
 
 class CampCheckInView(OperationsBaseView):
     def get(self, request):
+        return self.read_list(request)
+
+    @staticmethod
+    def read_list(request, *, allow_print=True):
         require_campsite_staff(request.user)
         view = operations_view(request.query_params, request.user)
-        printing = request.query_params.get('print') == '1'
+        printing = allow_print and request.query_params.get('print') == '1'
         if printing and not request.user.has_perm('dic.can_export_dic_reports'):
             raise PermissionDenied('Report export permission is required to print the check-in list.')
         require_checkin_storage()

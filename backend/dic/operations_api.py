@@ -18,7 +18,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied, ValidationError, NotFound
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError, NotFound
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -696,7 +696,19 @@ class OperationsLogoutView(OperationsBaseView):
 
 class OperationsMeView(OperationsBaseView):
     def get(self, request):
-        return Response(_user_data(request.user))
+        profile = _user_data(request.user)
+        # Direct check-in visits normally pay two authenticated round trips.
+        # Bootstrap only this opt-in list using the same permission-checked
+        # read as its regular GET and the exact same authenticated principal.
+        if request.query_params.get("bootstrap") == "check-in" and profile["can_access_campsite"]:
+            from .checkin_api import CampCheckInView
+            try:
+                profile["check_in_bootstrap"] = CampCheckInView.read_list(request, allow_print=False).data
+            except APIException:
+                # Keep the authenticated workspace reachable when the list
+                # is unavailable. Its normal GET provides the exact error.
+                pass
+        return Response(profile)
 
 
 class OperationsFiltersView(OperationsBaseView):

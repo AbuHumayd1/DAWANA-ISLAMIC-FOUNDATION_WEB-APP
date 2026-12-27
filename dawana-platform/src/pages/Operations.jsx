@@ -23,7 +23,8 @@ import { backendUrl } from '../services/productionContract.js'
 import LatePaymentResolution from '../components/operations/LatePaymentResolution'
 import AccountRecovery from '../components/operations/AccountRecovery'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
-import CampCheckIn from './CampCheckIn'
+import CampCheckIn, { CheckInPlaceholder } from './CampCheckIn'
+import { initialCheckInPath } from '../services/checkIn'
 import CampHeadcount from './CampHeadcount'
 import { campsiteModules } from '../services/campsiteModules'
 import { useNewComplaintCount } from '../services/welfareNotifications'
@@ -173,6 +174,8 @@ function Operations() {
   const [checking, setChecking] = useState(true)
   const [error, setError] = useState(null)
   const navigate = useNavigate()
+  const location = useLocation()
+  const initialCheckIn = useRef(initialCheckInPath(location.pathname, location.search))
 
   useEffect(() => {
     const expire = () => {
@@ -194,11 +197,12 @@ function Operations() {
 
   useEffect(() => {
     let live = true
-    getOperationsUser()
+    const controller = new AbortController()
+    getOperationsUser({ checkIn: initialCheckIn.current, signal: controller.signal })
       .then((profile) => { if (live) setUser(profile) })
       .catch(() => { if (live) setUser(null) })
       .finally(() => { if (live) setChecking(false) })
-    return () => { live = false }
+    return () => { live = false; controller.abort() }
   }, [])
 
   const handleLogin = async (username, password) => {
@@ -222,7 +226,9 @@ function Operations() {
     }
   }
 
-  if (checking) return <div className="ops-full-state"><div className="ops-loading-mark" /><p>Securing your operations workspace…</p></div>
+  if (checking) return initialCheckIn.current
+    ? <main className="ops-app ops-executive ops-checkin-opening"><section className="executive-checkin-page"><div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1></div></div><CheckInPlaceholder /></section></main>
+    : <div className="ops-full-state"><div className="ops-loading-mark" /><p>Securing your operations workspace…</p></div>
   if (!user) return <LoginPage onSubmit={handleLogin} error={error} />
 
   return (

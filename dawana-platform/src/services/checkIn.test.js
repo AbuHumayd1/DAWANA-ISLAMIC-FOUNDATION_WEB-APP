@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { applyConfirmedCheckIn, checkInPath, checkInTime } from './checkIn.js'
+import { applyConfirmedCheckIn, checkInPath, checkInTime, initialCheckInPath } from './checkIn.js'
 import { visibleOperationsGroups } from './operationsNavigation.js'
 
 let server, Results
@@ -26,6 +26,13 @@ test('check-in search and pagination encode values and reject invalid edition/pa
   for (const edition of ['../', '0', '-1', 'a&b']) assert.throws(() => checkInPath(edition))
   for (const page of [0, -1, NaN, 1.5]) assert.throws(() => checkInPath('41', '', page))
   assert.throws(() => checkInPath('41', 'a'.repeat(201)))
+})
+
+test('initial bootstrap is scoped to an exact check-in route, view, search and page', () => {
+  assert.equal(initialCheckInPath('/dic/operations/check-in', '?view=history&edition=41&search=A+B&page=2'), checkInPath('41','A B',2,'history'))
+  assert.equal(initialCheckInPath('/dic/operations/check-in/', '?edition=99&page=2'), checkInPath('','',2))
+  for (const route of ['/dic/operations/finance','/dic/operations/check-in/other']) assert.equal(initialCheckInPath(route,''),null)
+  for (const query of ['?page=0','?view=invalid','?view=history&edition=NaN']) assert.equal(initialCheckInPath('/dic/operations/check-in',query),null)
 })
 
 test('Camp Check-in navigation appears once only for campsite staff', () => {

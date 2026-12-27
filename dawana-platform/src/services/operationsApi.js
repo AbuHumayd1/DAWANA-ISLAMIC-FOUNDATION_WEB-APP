@@ -13,15 +13,25 @@ function clearCsrfToken() { csrfToken = undefined; competitionCsrfPrime = null; 
 // Memory only: emptied on sign-in, sign-out, any change and any refused request.
 const pages = new Map()
 let pageGeneration = 0
+let checkInBootstrap = null
 export const pageCacheGeneration = () => pageGeneration
 export const recallPage = path => pages.get(path) || null
+export function peekCheckInBootstrap(path) {
+  if (checkInBootstrap && Date.now() - checkInBootstrap.at >= 15_000) checkInBootstrap = null
+  return checkInBootstrap?.path === path ? checkInBootstrap.data : null
+}
+export function takeCheckInBootstrap(path) {
+  const data = peekCheckInBootstrap(path)
+  if (data) checkInBootstrap = null
+  return data
+}
 export function rememberPage(path, data, generation = pageGeneration) {
   if (generation !== pageGeneration) return
   pages.delete(path)
   pages.set(path, data)
   if (pages.size > 30) pages.delete(pages.keys().next().value)
 }
-export const forgetPages = () => { pages.clear(); pageGeneration += 1 }
+export const forgetPages = () => { pages.clear(); checkInBootstrap = null; pageGeneration += 1 }
 
 export function getReportingExportUrl(values, format) {
   return operationsBase + reportingPath(values, format)
@@ -130,10 +140,27 @@ export async function changeOperationsPassword(current_password, new_password, c
   return readApiResponse(response)
 }
 
-export async function getOperationsUser() {
+export async function getOperationsUser({ checkIn, signal } = {}) {
   forgetPages()
-  const response = await request('/auth/me/', { notifySessionExpiry: false })
-  return readApiResponse(response)
+  const generation = pageCacheGeneration()
+  const query = checkIn ? '?bootstrap=check-in&' + checkIn.split('?')[1] : ''
+  const options = { notifySessionExpiry: false, cache: 'no-store', signal }
+  let payload
+  try {
+    payload = await readApiResponse(await request('/auth/me/' + query, options))
+  } catch (error) {
+    // A failing list must not prevent authentication of the rest of Operations.
+    // Never retry a denied/aborted session as though it were a server failure.
+    if (!checkIn || signal?.aborted || (error.status && error.status < 500)) throw error
+    payload = await readApiResponse(await request('/auth/me/', options))
+  }
+  const { check_in_bootstrap: bootstrap, ...profile } = payload
+  // Consume the bootstrap only once and only in the same session generation.
+  // Older backends will simply return the profile, triggering the ordinary GET.
+  if (checkIn && !signal?.aborted && generation === pageGeneration && profile.can_access_campsite && Array.isArray(bootstrap?.results)) {
+    checkInBootstrap = { path: checkIn, data: bootstrap, at: Date.now() }
+  }
+  return profile
 }
 
 export async function signIn(username, password) {

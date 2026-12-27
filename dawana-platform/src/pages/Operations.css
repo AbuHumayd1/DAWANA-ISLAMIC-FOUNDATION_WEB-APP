@@ -1063,3 +1063,11 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 /* Arrival acknowledgements replace the action in place, not the whole list. */
 .ops-app.ops-executive .compact-checkin-list .checkin-arrival { min-height: 44px; }
 .ops-app.ops-executive .compact-checkin-list .checkin-person .ops-form-error { margin: 4px 0 0; }
+
+/* The first load displays the shape of the workspace, never private cached rows. */
+.ops-checkin-opening { min-height:100vh; padding:clamp(16px,4vw,48px); }
+.checkin-placeholder-search { flex:1 1 200px; min-width:0; }
+.checkin-placeholder-button { flex:0 0 100px; }
+.checkin-placeholder .checkin-placeholder-metric { height:72px; }
+.checkin-placeholder .checkin-placeholder-row { height:54px; }
+@media (prefers-reduced-motion:reduce) { .checkin-placeholder .ops-skeleton { animation:none; } }
