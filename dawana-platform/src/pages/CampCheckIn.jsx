@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { getOperationsData, postOperationsData, getCheckInPrintUrl } from '../services/operationsApi'
+import { getOperationsData, postOperationsData, getCheckInPrintUrl, pageCacheGeneration } from '../services/operationsApi'
 import { applyConfirmedCheckIn, checkInPath, checkInTime } from '../services/checkIn'
+import { createCheckInPageReader, sameCheckInScope } from '../services/checkInPages'
 import CamperScanner from '../components/operations/CamperScanner'
 
 export function CheckInResults({ rows, canCheckIn, busy, onCheckIn, canViewMovements = false, onMovement, historical = false, actionError = null }) {
@@ -27,6 +28,7 @@ export default function CampCheckIn({ user }) {
   const draft = draftState.search === search ? draftState.value : search
   const [state, setState] = useState({ path: '', data: null, error: '' })
   const [refresh, setRefresh] = useState(0)
+  const [reader] = useState(() => createCheckInPageReader(getOperationsData, pageCacheGeneration))
   const [busy, setBusy] = useState('')
   const [scanner, setScanner] = useState(null)
   const [notice, setNotice] = useState({ path: '', message: '' })
@@ -40,37 +42,61 @@ export default function CampCheckIn({ user }) {
     currentPath.current = path
     return () => { currentPath.current = '' }
   }, [path])
+  useEffect(() => () => reader.clear(), [reader])
   useEffect(() => {
-    if (!path) return
+    if (!path) { reader.cancel(); return }
     let live = true
     const version = readVersion.current
-    const controller = new AbortController()
-    getOperationsData(path, { signal: controller.signal, cache: 'no-store' }).then(data => {
-      if (live && version === readVersion.current) setState({ path, data, error: '' })
-    }).catch(error => {
-      if (live && version === readVersion.current) {
-        setState(previous => ({ path, data: previous.path === path && ![401, 403].includes(error.status) ? previous.data : null, error: error.message }))
+    const denied = failure => {
+      if (currentPath.current && [401, 403].includes(failure.status)) {
+        reader.clear()
+        readVersion.current += 1
+        setState({ path: currentPath.current, data: null, error: failure.message })
       }
+    }
+    reader.read(path).then(data => {
+      if (!live || version !== readVersion.current) return
+      setState({ path, data, error: '' })
+      // Warm only the next page, while keeping previous snapshots in RAM.
+      // No prefetch for historical records or inactive browser tabs.
+      if (view === 'active' && !document.hidden && !submitting.current && page * data.page_size < data.count) {
+        const nextPath = checkInPath(edition, search, page + 1, view)
+        if (!reader.peek(nextPath)) reader.read(nextPath).catch(denied)
+      }
+    }).catch(failure => {
+      if ([401, 403].includes(failure.status)) { denied(failure); return }
+      if (!live || version !== readVersion.current) return
+      if (failure.name === 'AbortError') return
+      setState(previous => ({ path, data: previous.path === path ? previous.data : null, error: failure.message }))
     })
-    return () => { live = false; controller.abort() }
-  }, [path, refresh])
-  const data = !pathError && state.path === path ? state.data : null
+    return () => { live = false }
+  }, [path, refresh, reader, page, edition, search, view])
+  const cached = !pathError && state.path !== path ? reader.peek(path) : null
+  const transitioning = !pathError && !cached && state.path !== path && state.data && sameCheckInScope(state.path, path)
+  const data = !pathError ? (state.path === path ? state.data : cached || (transitioning ? state.data : null)) : null
+  const displayedPage = transitioning ? Number(new URLSearchParams(state.path.split('?')[1]).get('page')) : page
   const error = pathError || (state.path === path && !data ? state.error : '')
-  const refreshError = data && state.error
+  const refreshError = data && state.path === path && state.error
   // Keep the mounted list, search, page and scroll position while reconciling.
   // Invalidate synchronous callbacks immediately; an older GET must never
   // overwrite a newer POST acknowledgement before the next effect runs.
-  const reload = () => { readVersion.current += 1; setRefresh(value => value + 1) }
+  const reload = useCallback(() => { reader.clear(); readVersion.current += 1; setRefresh(value => value + 1) }, [reader, setRefresh])
+  useEffect(() => {
+    const resume = () => { if (!document.hidden && !submitting.current) reload() }
+    window.addEventListener('focus', resume)
+    return () => window.removeEventListener('focus', resume)
+  }, [reload])
   const query = (nextEdition, nextSearch, nextPage = 1) => {
     setScanner(null)
     setParams({ ...(view === 'history' ? { view } : {}), ...(view === 'history' && nextEdition ? { edition: String(nextEdition) } : {}), ...(nextSearch ? { search: nextSearch } : {}), page: String(nextPage) })
   }
   async function arrive(row) {
-    if (submitting.current || !data?.edition || row.check_in || !row.eligibility.eligible || !user.permissions.check_in || view !== 'active') return
+    if (transitioning || submitting.current || !data?.edition || row.check_in || !row.eligibility.eligible || !user.permissions.check_in || view !== 'active') return
     // The explicit Check In button records the physically present camper.
     // The backend still checks permissions, CSRF, eligibility and duplicates.
     submitting.current = true
     readVersion.current += 1
+    reader.clear()
     const submittedPath = path
     const submittedEdition = data.edition.id
     setBusy(row.participant_id); setNotice({ path: '', message: '' }); setActionError(null)
@@ -93,6 +119,7 @@ export default function CampCheckIn({ user }) {
       if (currentPath.current) {
         if ([401, 403].includes(failure.status)) {
           readVersion.current += 1
+          reader.clear()
           setState({ path: currentPath.current, data: null, error: failure.message })
         } else {
           if (currentPath.current === submittedPath) setActionError({ path: submittedPath, participantId: row.participant_id, message: failure.message })
@@ -104,7 +131,7 @@ export default function CampCheckIn({ user }) {
     } finally { submitting.current = false; setBusy('') }
   }
   return <section className="executive-checkin-page">
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1><p>Verify tickets and record physical arrivals. Unverified registrations needing review are listed under Registrations.</p></div>{view === 'active' && data?.edition && user.permissions.ids && (user.permissions.check_in || user.permissions.movement_view) && <button type="button" className="ops-button ops-button-primary" disabled={Boolean(busy)} onClick={() => setScanner({ edition: data.edition.id, participant: null })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan ID or ticket</button>}</div>
+    <div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1><p>Verify tickets and record physical arrivals. Unverified registrations needing review are listed under Registrations.</p></div>{view === 'active' && data?.edition && user.permissions.ids && (user.permissions.check_in || user.permissions.movement_view) && <button type="button" className="ops-button ops-button-primary" disabled={Boolean(transitioning) || Boolean(busy)} onClick={() => setScanner({ edition: data.edition.id, participant: null })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan ID or ticket</button>}</div>
     <nav aria-label="Check-in record scope"><Link to="?view=active" aria-current={view === 'active' ? 'page' : undefined}>Active check-in</Link>{user.permissions.audit && <> · <Link to="?view=history" aria-current={view === 'history' ? 'page' : undefined}>Administrative check-in history</Link></>}</nav>
     {view === 'history' && <p>Historical arrivals · Read only</p>}
     <p className={notice.row || !notice.message ? 'sr-only' : undefined} role="status" aria-live="polite">{notice.path === path ? notice.message : ''}</p>
@@ -123,9 +150,9 @@ export default function CampCheckIn({ user }) {
         {data.edition && <p className="campsite-context">{data.edition.name}</p>}
         {data.totals && <section className="ops-metric-grid" aria-label="Check-in totals">{[['registered',view==='active'?'Gate list':'Registered'],['checked_in','Checked In'],['not_yet_arrived','Not Yet Arrived'],['needs_attention','Needs Review']].map(([key,label]) => <article className="ops-metric-card" key={key}><div className="ops-metric-copy"><span>{label}</span><strong>{data.totals[key]}</strong></div></article>)}</section>}
         {!user.permissions.check_in && <p className="ops-small-note">You can view arrivals. An administrator must explicitly grant Camp Check-in permission before you can check participants in.</p>}
-        <CheckInResults rows={data.results} historical={view === 'history'} canCheckIn={view === 'active' && user.permissions.check_in} busy={busy} actionError={actionError?.path === path ? actionError : null} onCheckIn={arrive} canViewMovements={user.permissions.movement_view} onMovement={row => setScanner({ edition: data.edition.id, participant: row })} />
+        <CheckInResults rows={data.results} historical={view === 'history'} canCheckIn={view === 'active' && user.permissions.check_in} busy={transitioning ? 'page-navigation' : busy} actionError={actionError?.path === path ? actionError : null} onCheckIn={arrive} canViewMovements={user.permissions.movement_view} onMovement={row => setScanner({ edition: data.edition.id, participant: row })} />
         {!data.results.length && <section className="ops-panel"><p>{data.edition ? 'No participants match this search.' : 'No camp edition configured.'}</p></section>}
-        {data.count > 0 && <div className="checkin-pagination"><button className="ops-button ops-button-secondary" disabled={page <= 1 || Boolean(busy)} onClick={() => query(data.edition.id, search, page-1)}>Previous</button><span>Page {page} of {Math.ceil(data.count / data.page_size)} · {data.count} participants</span><button className="ops-button ops-button-secondary" disabled={page * data.page_size >= data.count || Boolean(busy)} onClick={() => query(data.edition.id, search, page+1)}>Next</button></div>}
+        {data.count > 0 && <div className="checkin-pagination"><button className="ops-button ops-button-secondary" disabled={Boolean(transitioning) || displayedPage <= 1 || Boolean(busy)} onClick={() => query(data.edition.id, search, displayedPage-1)}>Previous</button><span aria-live="polite">Page {displayedPage} of {Math.ceil(data.count / data.page_size)} · {data.count} participants{transitioning && <small className="ops-small-note"> · Opening page {page}…</small>}</span><button className="ops-button ops-button-secondary" disabled={Boolean(transitioning) || displayedPage * data.page_size >= data.count || Boolean(busy)} onClick={() => query(data.edition.id, search, displayedPage+1)}>Next</button></div>}
       </>}
   </section>
 }
