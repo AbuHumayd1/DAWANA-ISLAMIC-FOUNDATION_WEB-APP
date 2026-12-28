@@ -138,6 +138,8 @@ class HostVoiceMicView(CompetitionOfficial):
     def authorized(self, request, pk):
         require_perm(request.user, 'host_event')
         event = get_object_or_404(Event, pk=pk, edition=edition(request), kind='quran')
+        if event.state.get('live_practice') and event.created_by_id != request.user.pk:
+            raise Http404
         current, _ = passage_scope(event)
         access = get_object_or_404(Access, event=event, role='participant', label=current)
         return event, access

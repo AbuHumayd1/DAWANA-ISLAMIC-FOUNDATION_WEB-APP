@@ -55,6 +55,8 @@ def export_results(event, category, format_name):
     title = "DAWANA Islamic Foundation | DIC 2026"
     subtitle = "Qur’an Competition — " + (category or 'All categories')
     status = 'Official published results' if event.state['phase'] == 'finished' and not event.state.get('ended_early') else 'Private provisional results — not for publication'
+    if event.state.get('rehearsal'):
+        status = 'PRACTICE ONLY — not an official competition result'
     audit_headings = ['Date', 'Official ID', 'Contestant', 'Judge', 'Reason', 'Before', 'After']
     buffer = io.BytesIO()
     if format_name == 'xlsx':

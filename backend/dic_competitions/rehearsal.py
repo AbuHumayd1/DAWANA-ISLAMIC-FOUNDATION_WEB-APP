@@ -40,3 +40,18 @@ def make_open_play_state(kind, official):
         # A delayed marks submission from a previous run must not match the new contestant.
         state['private_projection'] = True
     return state
+
+def make_live_hifz_practice():
+    """Synthetic, resumable standalone event using the actual Hifz engine.
+
+    The three named seats are event-local identities, not staff accounts.
+    No real camper is enrolled and no official question allocation is changed.
+    """
+    state = recitation.setup([-1, -2, -3])
+    state.update(rehearsal=True, open_play=True, live_practice=True,
+                 private_projection=True, question_scoring=True,
+                 judge_slots={str(-n): f'Judge {n}' for n in range(1, 4)},
+                 last_judge_slot=-3)
+    recitation.register(state, str(uuid4()), 'Practice contestant', [30])
+    state['registration'] = False
+    return state

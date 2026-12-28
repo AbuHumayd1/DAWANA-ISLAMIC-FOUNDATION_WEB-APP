@@ -11,7 +11,7 @@ export function ParticipantBoard({ game, connected, busy, select, microphone }) 
   const active = phase === 'reciting' && !game?.closed && slot >= 0 && used.includes(slot)
   return <main className="qr-participant">
     <img src="/dawana-official-logo.png" alt="Dawana"/>
-    <p className="cc-kicker">QUR’AN MEMORISATION</p>
+    <p className="cc-kicker">{game?.rehearsal?'QUR’AN PRACTICE · NOT OFFICIAL':'QUR’AN MEMORISATION'}</p>
     <h1>{current?.name || 'Waiting for the next contestant'}</h1>
     {current && <p>{current.category}</p>}
     {current && <><p role="status">{selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :

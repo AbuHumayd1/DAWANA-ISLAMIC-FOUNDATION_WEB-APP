@@ -43,7 +43,7 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   </section>
 }
 
-export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic,getLocalTracking,allowVoice=game.rehearsal===true,manualStopRef}){
+export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic,getLocalTracking,allowVoice=game.rehearsal===true&&Boolean(getLocalTracking),manualStopRef}){
   const localManualStop=useRef(()=>{})
   const manualStop=manualStopRef||localManualStop
   if(!game.tracking||game.closed)return null
@@ -219,7 +219,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
 }
 
 export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
-  const [practiceParts,setPracticeParts] = useState([30])
+  const [practiceParts,setPracticeParts] = useState(()=>g.entries?.[0]?.parts||[30])
   const [selectedWord,setSelectedWord] = useState(null)
   const manualStop=useRef(()=>{})
   if(!g.guided)return null
@@ -234,17 +234,14 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   const cursor = selectedWord?.passageKey === passageKey ? selectedWord.index : g.cursor
   return <section className="cc-card qr-desk">
     {host&&<VoiceTrackingPermission game={g} action={action} busy={busy}/>}
-    {host&&g.rehearsal&&g.phase==='ready'&&<form onSubmit={event=>{
+    {host&&g.rehearsal&&g.phase==='ready'&&<details><summary>Change sample contestant’s ajzā’</summary><form onSubmit={event=>{
       event.preventDefault()
       action('rehearsal_register',{parts:practiceParts})
     }}>
-      <h3>Sample contestant’s memorised ajzā’</h3>
-      <div className="cc-actions">{[1,2,30].map(part=><label key={part}>
-        <input type="checkbox" checked={practiceParts.includes(part)}
-          onChange={event=>setPracticeParts(previous=>event.target.checked ? [...previous,part] : previous.filter(p=>p!==part))}/> Juz {part}
-      </label>)}</div>
-      <button className="cc-button" disabled={busy||!practiceParts.length}>Update selection</button>
-    </form>}
+      <p>Select one, two or three ajzā’.</p>
+      <div className="cc-actions">{(g.live_practice?Array.from({length:30},(_,i)=>i+1):[1,2,30]).map(part=><button type="button" className={practiceParts.includes(part)?"cc-primary":"cc-button"} key={part} aria-pressed={practiceParts.includes(part)} disabled={busy||(!practiceParts.includes(part)&&practiceParts.length===3)} onClick={()=>setPracticeParts(previous=>toggleMemorisedJuz(previous,part,3))}>{part}</button>)}</div>
+      <button className="cc-button" disabled={busy||!validMemorisedSelection(practiceParts,practiceParts.length)}>Update selection</button>
+    </form></details>}
     {host&&!g.rehearsal&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
     {host&&!g.rehearsal&&g.phase==='ready'&&g.question_scoring&&![3,4].includes(g.judges)&&<p role="status">Assign three or four judges before starting recitation.</p>}
