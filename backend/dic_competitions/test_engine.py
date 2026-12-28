@@ -68,6 +68,27 @@ class CompetitionRulesTests(unittest.TestCase):
                 with self.assertRaises(RuleError):
                     quest_action(state, 'resolve', {}, 311)
 
+    def test_custom_quest_timing_survives_class_defaults(self):
+        state = tournament()
+        state.update(instant=True, class_label='Tahdheeb Upper')
+        quest_action(state, 'configure_timing', {'direct_seconds': 95, 'steal_seconds': 45}, 100)
+        quest_action(state, 'select', {'tile': 0}, 101)
+        self.assertEqual(state['deadline'], 196)
+        with self.assertRaises(RuleError):
+            quest_action(state, 'configure_timing', {'direct_seconds': 10, 'steal_seconds': 10}, 102)
+        quest_action(state, 'submit', {'option': 0}, 103)
+        quest_action(state, 'resolve', {}, 104)
+        self.assertEqual(state['deadline'], 149)
+        self.assertEqual(state['phase'], 'steal')
+
+    def test_custom_quest_timing_validation_is_atomic(self):
+        state = tournament()
+        before = deepcopy(state)
+        for direct, steal in ((0, 30), (30, 3601), (True, 30), (30, '20')):
+            with self.assertRaises(RuleError):
+                quest_action(state, 'configure_timing', {'direct_seconds': direct, 'steal_seconds': steal}, 100)
+            self.assertEqual(state, before)
+
     def test_active_legacy_deadline_is_not_replaced(self):
         from .engine import advance_arena
         state = tournament()
