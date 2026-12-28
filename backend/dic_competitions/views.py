@@ -1036,6 +1036,16 @@ class EventView(CompetitionOfficial):
                     recitation.revoke_automatic_tracking(s)
                     persist(event, a, request.user, {'entry': s['current'], 'slot': current[-1]['slot']})
                 return self.get(request, pk)
+            if a == 'finish_contestant_early':
+                require_perm(request.user, 'host_event')
+                if transition(recitation.finish_contestant_early, s, d.get('entry')):
+                    recitation.revoke_automatic_tracking(s)
+                    persist(event, a, request.user, {
+                        'entry': s['current'],
+                        'answered': s['early_finished'][s['current']],
+                        'allocated': len(s['decks'][s['current']]),
+                    })
+                return self.get(request, pk)
             if a == 'select_question':
                 require_perm(request.user, 'host_event')
                 if transition(recitation.choose_question, s, d.get('entry'), d.get('slot')):

@@ -8,19 +8,19 @@ import './recitation.css'
 
 export function ParticipantBoard({ game, connected, busy, select, microphone }) {
   const { current, count = 0, used = [], selected_slot: selected, slot, phase } = game || {}
-  const active = phase === 'reciting' && !game?.closed && slot >= 0 && used.includes(slot)
+  const active = phase === 'reciting' && !game?.early_finished && !game?.closed && slot >= 0 && used.includes(slot)
   return <main className="qr-participant">
     <img src="/dawana-official-logo.png" alt="Dawana"/>
     <p className="cc-kicker">{game?.rehearsal?'QUR’AN PRACTICE · NOT OFFICIAL':'QUR’AN MEMORISATION'}</p>
     <h1>{current?.name || 'Waiting for the next contestant'}</h1>
     {current && <p>{current.category}</p>}
-    {current && <><p role="status">{selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :
+    {current && <><p role="status">{game.early_finished ? 'Recitation complete. Thank you.' : selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :
       active ? 'Question '+(slot+1)+' is open.' : game.can_select === false ? 'Waiting for the judges.' : 'Choose an available question.'}</p>
       <div className="qr-question-grid" aria-label="Question numbers">
         {Array.from({length:count}, (_, index) => {
-          const status = selected === index ? 'selected' : used.includes(index) ? (active && index === slot ? 'open' : 'completed') : 'available'
+          const status = selected === index ? 'selected' : used.includes(index) ? (active && index === slot ? 'open' : 'completed') : game.early_finished ? 'skipped' : 'available'
           return <button type="button" className="cc-button" data-status={status} key={index} aria-label={'Question '+(index+1)+', '+status}
-            disabled={!connected || busy || game.can_select === false || game.paused || selected != null || status !== 'available'} onClick={() => select(index)}>{index+1}</button>
+            disabled={!connected || busy || game.early_finished || game.can_select === false || game.paused || selected != null || status !== 'available'} onClick={() => select(index)}>{index+1}</button>
         })}
       </div></>}
     {active && connected && !game.paused ? microphone : null}

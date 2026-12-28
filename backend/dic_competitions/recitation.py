@@ -212,7 +212,40 @@ def validate_decks(s):
 
 def ready_to_mark(s, pid):
     rounds = s['rounds'][pid]
-    return len(rounds)==len(s['decks'][pid]) and all(r['closed'] for r in rounds)
+    return bool(rounds) and (len(rounds)==len(s['decks'][pid]) or
+                             pid in s.get('early_finished', {})) and all(r['closed'] for r in rounds)
+
+
+def all_questions_saved(s, pid):
+    return bool(s['rounds'][pid]) and all(
+        r['closed'] and set(r.get('submissions', {})) == set(map(str, s['judge_ids']))
+        for r in s['rounds'][pid]
+    )
+
+
+def can_finish_early(s, pid):
+    return bool(pid and s.get('question_scoring') and s['phase'] == 'reciting' and
+                not s.get('paused') and not s['marks'].get(pid) and
+                pid not in s.get('early_finished', {}) and
+                0 < len(s['rounds'][pid]) < len(s['decks'][pid]) and
+                all_questions_saved(s, pid))
+
+
+def finish_contestant_early(s, pid):
+    require(pid and pid == s.get('current'), 'The contestant changed.')
+    if pid in s.get('early_finished', {}):
+        return False
+    require(can_finish_early(s, pid),
+            'Finish the passage and wait for all assigned judges to save their marks first.')
+    s.setdefault('early_finished', {})[pid] = len(s['rounds'][pid])
+    s['selected_slot'] = None
+    # Make the final independent submissions explicit, including older live
+    # sessions whose normal full-deck aggregation was automatic.
+    required = s.setdefault('assessment_required', [])
+    if pid not in required:
+        required.append(pid)
+    s['results_finalized'] = False
+    return True
 
 
 def remaining_units(r, count):
@@ -435,12 +468,13 @@ def configure_deductions(s, values):
 def choose_question(s, pid, slot):
     require(s['current'] == pid and not s.get('paused') and s['phase'] == 'reciting',
             'No active contestant.')
+    require(pid not in s.get('early_finished', {}), 'This contestant’s question round has ended.')
     slot = integer(slot, 0, len(s['decks'][pid])-1)
     rounds = s['rounds'][pid]
     if s.get('selected_slot') == slot or (rounds and rounds[-1]['slot'] == slot and not rounds[-1]['closed']):
         return False
     require(s.get('selected_slot') is None, 'A question has already been selected.')
-    require(not rounds or len(rounds[-1]['submissions']) == s['judges'],
+    require(not rounds or all_questions_saved(s, pid),
             'Wait for all judges to submit this question.')
     require(not any(r['slot'] == slot for r in rounds), 'Choose an unused number.')
     s['selected_slot'] = slot
@@ -450,6 +484,7 @@ def choose_question(s, pid, slot):
 def open_selection(s, d):
     pid = s['current']
     require(pid and pid == d.get('entry'), 'The contestant changed.')
+    require(pid not in s.get('early_finished', {}), 'This contestant’s question round has ended.')
     slot = s.get('selected_slot')
     require(slot is not None, 'Wait for the contestant to select a question.')
     apply(s, 'pick', {'entry': pid, 'slot': slot})
@@ -490,7 +525,14 @@ def aggregate_assessment(s, pid, judge):
                        else live_scores(s, row, judge)[criterion] for row in rounds) / len(rounds)
         for criterion in CRITERIA
     }
-    if any(row.get('private_scoring') for row in rounds):
+    if pid in s.get('early_finished', {}):
+        # Only actual assessed passages contribute. Convert their earned
+        # memorisation fraction to the usual /50 scale for a /100 result;
+        # never assign marks or deductions to unopened passages.
+        assessed_max = 50 * len(rounds) / len(s['decks'][pid])
+        earned = sum(live_scores(s, row, judge)['Memorisation'] for row in rounds)
+        panel['Memorisation'] = min(50, round(earned / assessed_max * 50, 6))
+    elif any(row.get('private_scoring') for row in rounds):
         panel['Memorisation'] = min(50, round(sum(
             live_scores(s, row, judge)['Memorisation'] for row in rounds), 6))
     return panel
@@ -716,12 +758,17 @@ def live_projection(s, role, *, judge=None):
         return info
     rounds = s['rounds'][pid]
     if role in ('host', 'judge', 'participant'):
-        info['selected_slot'] = s.get('selected_slot')
+        info.update(selected_slot=s.get('selected_slot'),
+                    answered_count=sum(row['closed'] for row in rounds),
+                    early_finished=pid in s.get('early_finished', {}),
+                    can_select=pid not in s.get('early_finished', {}) and
+                    not s.get('paused') and (not rounds or all_questions_saved(s, pid)) and
+                    len(rounds) < len(s['decks'][pid]))
+    if role == 'host':
+        info['can_finish_early'] = can_finish_early(s, pid)
     if not rounds:
         return info
     r = rounds[-1]
-    if role in ('host', 'judge', 'participant'):
-        info['can_select'] = len(r['submissions']) == s['judges'] and len(rounds) < len(s['decks'][pid])
     if role in ('host', 'judge'):
         info.update(interventions=official_interventions(r),
                     self_corrections=sum(a['kind'] == 'self_correction' for a in r['actions']),

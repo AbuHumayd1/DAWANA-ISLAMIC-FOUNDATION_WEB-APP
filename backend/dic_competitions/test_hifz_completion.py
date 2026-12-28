@@ -105,3 +105,122 @@ class HifzCompletionTests(PortalFixtures, TestCase):
                 post(staff,path,'publish')
                 self.assertEqual(projector.get(play).data['results'][0]['score'],99.75)
                 self.assertEqual(participant.get(play).status_code,404)
+
+    def test_two_answered_questions_can_end_early_without_fabricating_unplayed_marks(self):
+        host = get_user_model().objects.create_superuser(username='early-host', password='test-only')
+        staff = APIClient()
+        staff.force_login(host)
+        state = recitation.setup([])
+        state['question_scoring'] = True
+        recitation.register(state, 'sample', 'Synthetic contestant', [30])
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Early completion test',
+                                     created_by=host, state=state)
+        path = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        desk = f'/api/v1/dic/competitions/judges/{event.pk}/'
+        play = f'/api/v1/dic/competitions/play/{event.pk}/'
+
+        def post(client, url, action, expected=200, **fields):
+            response = client.post(url, dict(action=action, version=Event.objects.get(pk=event.pk).version,
+                                             entry='sample', **fields), format='json')
+            self.assertEqual(response.status_code, expected, getattr(response, 'data', None))
+            return response.data
+
+        post(staff, path, 'save_judge_panel', judges=[dict(name=f'Judge {i+1}') for i in range(3)], lead_index=0)
+        shared = post(staff, path, 'issue_shared_judges')
+        joiner = APIClient()
+        joiner.credentials(HTTP_AUTHORIZATION='Bearer '+shared['token'])
+        judges = []
+        for code in shared['codes'].values():
+            claimed = joiner.post(desk+'join/', {'code':code}, format='json')
+            self.assertEqual(claimed.status_code, 201)
+            judge = APIClient()
+            judge.credentials(HTTP_AUTHORIZATION='Bearer '+claimed.data['token'])
+            judges.append(judge)
+
+        post(staff, path, 'call')
+        participant = APIClient()
+        participant.credentials(HTTP_AUTHORIZATION='Bearer '+post(staff,path,'issue',role='participant')['token'])
+        projector = APIClient()
+        projector.credentials(HTTP_AUTHORIZATION='Bearer '+post(staff,path,'issue',role='display')['token'])
+        self.assertTrue(staff.get(path).data['can_select'])
+        post(staff,path,'finish_contestant_early',expected=400)
+        for slot in (0, 1):
+            post(participant,play,'select',slot=slot)
+            post(staff,path,'open_selected',slot=slot)
+            post(judges[0],desk,'mark_question',slot=slot,kind='self_correction',cursor=1,
+                 action_id=f'early-private-{slot:04}')
+            self.assertEqual(judges[0].get(desk).data['my_question']['scores']['Memorisation'],11.5)
+            self.assertEqual(judges[1].get(desk).data['my_question']['scores']['Memorisation'],12.5)
+            event.refresh_from_db()
+            self.assertEqual(len(event.state['rounds']['sample'][slot]['private_actions']),1)
+            export = f'/api/v1/dic/operations/competitions/events/{event.pk}/results/?edition={self.edition.pk}&export=xlsx'
+            report = staff.get(export)
+            self.assertEqual(report.status_code, 200)
+            book = load_workbook(BytesIO(report.content))
+            self.assertIsNone(book['Results']['H5'].value)
+            self.assertIn('Recorded deductions', book.sheetnames)
+            self.assertEqual(book['Recorded deductions'].max_row, slot + 3)
+            self.assertIn('Provisional', book['Question review'].cell(slot * 3 + 3, 5).value)
+            self.assertIn(judges[0].get(export).status_code, (401, 403))
+            post(staff,path,'finish_contestant_early',expected=400)
+            post(staff,path,'finish_passage',slot=slot)
+            self.assertFalse(staff.get(path).data['can_select'])
+            post(participant,play,'select',expected=400,slot=2)
+            for judge in judges[:-1]:
+                post(judge,desk,'submit_question',slot=slot,voice=10)
+            post(staff,path,'finish_contestant_early',expected=400)
+            post(judges[-1],desk,'submit_question',slot=slot,voice=10)
+            self.assertTrue(staff.get(path).data['can_select'])
+            self.assertTrue(participant.get(play).data['can_select'])
+            self.assertTrue(staff.get(path).data['can_finish_early'])
+            self.assertEqual(staff.get(path).data['answered_count'],slot+1)
+
+        post(participant,play,'select',slot=2)
+        post(judges[0],desk,'finish_contestant_early',expected=403)
+        ended = post(staff,path,'finish_contestant_early')
+        self.assertTrue(ended['early_finished'])
+        self.assertFalse(ended['can_select'])
+        self.assertIsNone(ended['selected_slot'])
+        self.assertFalse(ended['can_finish_early'])
+        post(staff,path,'finish_contestant_early')  # idempotent
+        self.assertEqual(Audit.objects.filter(event=event,action='finish_contestant_early').count(),1)
+        post(staff,path,'open_selected',expected=400)
+        post(participant,play,'select',expected=400,slot=3)
+        self.assertNotIn('passage',participant.get(play).data)
+        self.assertNotIn('results',projector.get(play).data)
+        self.assertNotIn('early_finished',projector.get(play).data)
+        self.assertEqual(judges[0].get(desk).data['my_assessment']['Memorisation'],46)
+        self.assertEqual(judges[1].get(desk).data['my_assessment']['Memorisation'],50)
+        post(staff,path,'finalize_results',expected=400)
+        for judge in judges:
+            self.assertEqual(len(judge.get(desk).data['my_review']),2)
+            post(judge,desk,'submit_assessment')
+        event.refresh_from_db()
+        self.assertEqual(len(event.state['rounds']['sample']),2)
+        self.assertEqual(event.state['early_finished']['sample'],2)
+        post(staff,path,'finalize_results')
+        post(staff,path,'publish')
+        result = projector.get(play).data['results'][0]
+        self.assertEqual(result['score'],98.67)
+        self.assertEqual((result['questions_answered'],result['questions_allocated']),(2,4))
+        self.assertNotIn('private_actions',result)
+
+    def test_report_includes_house_for_real_uuid_participant(self):
+        from dic.models import House, HouseAllocation
+        host = get_user_model().objects.create_superuser(username='house-export-host', password='test-only')
+        staff = APIClient()
+        staff.force_login(host)
+        camper = self.item.participant
+        house = House.objects.create(edition=self.edition, name='Synthetic House',
+                                     gender=camper.sex.lower(), capacity=20)
+        HouseAllocation.objects.create(edition=self.edition, participant=camper, house=house,
+                                       status='allocated', allocated_by=host)
+        state = recitation.setup([])
+        state['question_scoring'] = True
+        recitation.register(state, str(camper.pk), camper.full_name, [30])
+        event = Event.objects.create(edition=self.edition, kind='quran', name='House report',
+                                     created_by=host, state=state)
+        url = f'/api/v1/dic/operations/competitions/events/{event.pk}/results/?edition={self.edition.pk}&export=xlsx'
+        response = staff.get(url)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(load_workbook(BytesIO(response.content))['Results']['D5'].value, 'Synthetic House')

@@ -106,6 +106,29 @@ class LivePracticeBrowser(LiveServerTestCase):
                 judge.get_by_label('Voice (0–10)').fill('8')
                 judge.get_by_role('button',name='Save question marks').click()
                 judge.get_by_text('Your question marks are saved.',exact=False).wait_for()
+            # The host can see the pending panel and two unused slots; only
+            # after the required saves does the next question become selectable.
+            participant.get_by_role('button',name='Question 2, available').click()
+            host.get_by_role('button',name='Open question 2').click()
+            participant.get_by_text('Question 2 is open.').wait_for()
+            for judge in judges:
+                judge.get_by_text('Question 2 of 4',exact=True).wait_for()
+            host.get_by_role('button',name='Signal bell',exact=True).click()
+            host.get_by_role('button',name='Finish passage',exact=True).click()
+            for judge in judges:
+                judge.get_by_label('Voice (0–10)').fill('8')
+                judge.get_by_role('button',name='Save question marks').click()
+                judge.get_by_text('Your question marks are saved.',exact=False).wait_for()
+            host.get_by_role('button',name='Finish contestant early').wait_for()
+            host.once('dialog', lambda dialog: dialog.accept())
+            host.get_by_role('button',name='Finish contestant early').click()
+            participant.get_by_text('Recitation complete. Thank you.').wait_for()
+            self.assertEqual(participant.locator('[dir=rtl]').count(),0)
+            for judge in judges:
+                judge.get_by_role('button',name='Submit Assessment to Host').click()
+                judge.get_by_text('Assessment submitted privately to the host.',exact=False).wait_for()
+            host.get_by_role('button',name='Finalise reviewed results').click()
+            host.get_by_role('button',name='Results finalised').wait_for()
             host.get_by_role('button',name='Disable automatic tracking').click()
             # All state changes are confined to this newly created rehearsal.
             browser.close()

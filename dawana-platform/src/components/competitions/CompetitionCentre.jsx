@@ -447,7 +447,7 @@ export function QuranResults({game,roster}) {
     <label className="cc-field">Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>{(game.categories||[]).map(c=><option key={c}>{c}</option>)}</select></label>
     <p>{rows.length}/{selected.length} contestants assessed</p>
     <div className="qr-result-scroll"><table><thead><tr><th>Rank</th><th>Contestant</th><th>House</th><th>Category</th><th>Score</th><th>Submission</th></tr></thead><tbody>{allRows.map(r=><tr key={r.id}>
-      <td>{r.rank??'—'}</td><td>{r.name}</td><td>{roster?.campers?.find(c=>c.id===r.id)?.house_name||'—'}</td><td>{r.category}</td><td>{r.score==null?'Pending':r.score+'/100'}</td><td>{game.absent?.includes(r.id)?'Absent':Object.keys(game.marks?.[r.id]||{}).length+'/'+game.judges}</td>
+      <td>{r.rank??'—'}</td><td>{r.name}</td><td>{roster?.campers?.find(c=>c.id===r.id)?.house_name||'—'}</td><td>{r.category}</td><td>{r.score==null?'Pending':r.score+'/100'}{r.questions_answered!=null&&<small> · {r.questions_answered}/{r.questions_allocated} questions</small>}</td><td>{game.absent?.includes(r.id)?'Absent':Object.keys(game.marks?.[r.id]||{}).length+'/'+game.judges}</td>
     </tr>)}</tbody></table></div>
     {roster?.edition&&<div className="cc-actions"><a className="cc-button" href={hifzReportUrl(game.id,roster.edition,'xlsx',category)}>Download Excel</a>
       <a className="cc-button" href={hifzReportUrl(game.id,roster.edition,'pdf',category)}>Download PDF</a>

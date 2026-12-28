@@ -4,13 +4,13 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations, QuestFixturePicker, judgingWord
+let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations, QuestFixturePicker, judgingWord, QuestionProgress
 before(async () => {
   // Match the browser build's ESM handling for ZXing when SSR loads the host panel.
   // Node 22 cannot infer all named exports from ZXing's CommonJS entry point.
   server = await createServer({ configFile: false, ssr: { noExternal: ['@zxing/library'] }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
-  ;({ Passage, RecitationDesk, judgingWord } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
+  ;({ Passage, RecitationDesk, judgingWord, QuestionProgress } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
   ;({ JudgeInvitations, QuestFixturePicker } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
 })
 after(async () => { await server?.close() })
@@ -164,4 +164,50 @@ test('compact marking controls display current target and score scales; lead pri
   assert.match(render({tracking:{position:0,revision:0}}),/Tap the word to mark a correction/)
   assert.match(render({tracking:{position:0,revision:0}}),/<button[^>]*qr-deduct[^>]*disabled=""[^>]*>Self-correction/)
   assert.doesNotMatch(render({closed:true,my_question:{submitted:true,voice:8,scores:game.my_question.scores}}),/qr-deduct|Finish passage|Save question marks/)
+})
+
+test('host sees named judges blocking next question; completed questions remain visible and early finish requires server permission', () => {
+  const game={id:'q',kind:'quran',phase:'reciting',count:4,used:[0],slot:0,closed:true,passage:{lines:[['word']]},judges:3,
+    judge_ids:[-1,-2,-3],judge_slots:{'-1':'Amina','-2':'Bilal','-3':'Zayd'},judge_submissions:[-1,-3],question_submissions:2,
+    can_select:false,can_finish_early:false,answered_count:1}
+  const render=(overrides={})=>renderToStaticMarkup(createElement(QuestionProgress,{game:{...game,...overrides},busy:false}))
+  const waiting=render()
+  assert.match(waiting,/Waiting for judges to save this question/)
+  assert.match(waiting,/Amina<\/b><small data-saved="true">Saved/)
+  assert.match(waiting,/Bilal<\/b><small data-saved="false">Save pending/)
+  assert.match(waiting,/aria-label="Question 2, available"[^>]*disabled/)
+  assert.doesNotMatch(waiting,/Finish contestant early/)
+  const ready=render({can_select:true,can_finish_early:true,judge_submissions:[-1,-2,-3],question_submissions:3})
+  assert.match(ready,/Finish contestant early/)
+  assert.match(ready,/aria-label="Question 1, completed"[^>]*disabled/)
+  assert.doesNotMatch(ready,/aria-label="Question 2, available"[^>]*disabled/)
+  const active=render({closed:false,question_submissions:0,judge_submissions:[],can_finish_early:false})
+  assert.match(active,/Signal bell/)
+  assert.match(active,/Finish passage/)
+  const early=render({early_finished:true,can_select:false,can_finish_early:false,assessment_submissions:[-1]})
+  assert.match(early,/Waiting for final assessments/)
+  assert.match(early,/Bilal<\/b><small data-saved="false">Final pending/)
+  assert.match(early,/aria-label="Question 2, skipped"[^>]*disabled/)
+  assert.doesNotMatch(early,/Finish contestant early|Open question/)
+})
+test('early finish participant view does not expose passage and cannot pick unused number',()=>{
+  const game={current:{name:'Synthetic contestant'},count:4,used:[0],selected_slot:null,slot:0,phase:'reciting',closed:true,early_finished:true,
+    can_select:false,passage:{lines:[['PRIVATE_TEXT']]}}
+  const html=renderToStaticMarkup(createElement(ParticipantBoard,{game,connected:true}))
+  assert.match(html,/Recitation complete\. Thank you/)
+  assert.match(html,/aria-label="Question 2, skipped"[^>]*disabled/)
+  assert.doesNotMatch(html,/PRIVATE_TEXT/)
+})
+test('judge receives visible configured guide and explicitly chooses voice before saving',()=>{
+  const game={id:'q',guided:true,question_scoring:true,private_scoring:true,phase:'reciting',current_id:'entry',
+    current:{name:'Contestant'},count:4,slot:0,judges:3,passage:{lines:[['word']]},my_question:{scores:{Memorisation:12.5,Tajweed:30,Fluency:10}},deductions:{hesitation:1}}
+  const render=(overrides={})=>renderToStaticMarkup(createElement(RecitationDesk,{game:{...game,...overrides},host:false,busy:false,markFeedback:'Deduction saved.'}))
+  assert.match(render(),/Deductions save with each tap/)
+  assert.match(render(),/Hesitation<\/dt><dd>−1/)
+  assert.match(render(),/Deduction saved\./)
+  const closed=render({closed:true})
+  assert.match(closed,/Rate the contestant’s voice/)
+  assert.match(closed,/aria-label="Quick voice scores"/)
+  assert.match(closed,/<button type="submit" disabled="" class="cc-primary">Save question marks/)
+  assert.match(render({closed:true,my_question:{submitted:true,voice:7}}),/Waiting for the next question/)
 })

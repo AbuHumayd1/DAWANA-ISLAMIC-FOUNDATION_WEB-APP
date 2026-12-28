@@ -438,7 +438,12 @@ def quran_results(state):
                 from .recitation import memory_units
                 count = len(state['decks'][entry['id']])
                 total = (memory_units(state,entry['id'])*len(scores)+sum(scores)*count)/(count*len(scores))
-            rows.append(dict(id=entry['id'], name=entry['name'], category=entry['category'], score=round(total, 2)))
+            row = dict(id=entry['id'], name=entry['name'], category=entry['category'], score=round(total, 2))
+            answered = state.get('early_finished', {}).get(entry['id'])
+            if answered is not None:
+                row.update(questions_answered=answered,
+                           questions_allocated=len(state['decks'][entry['id']]))
+            rows.append(row)
     rows.sort(key=lambda r: (r['category'], -r['score'], r['name']))
     category = None
     position = rank = 0
