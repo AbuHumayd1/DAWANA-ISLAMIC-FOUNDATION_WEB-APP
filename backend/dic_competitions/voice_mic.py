@@ -6,7 +6,7 @@ The existing one-worker Render service needs no new infrastructure. A worker
 restart expires all signalling; clients reconnect or use the host microphone.
 """
 from threading import RLock
-from time import monotonic
+from time import monotonic, time
 from uuid import uuid4
 
 from django.core.cache.backends.locmem import LocMemCache
@@ -31,7 +31,7 @@ def passage_scope(event):
     rounds = state.get('rounds', {}).get(current, [])
     if (event.kind != 'quran' or not state.get('question_scoring') or
             state.get('automatic_tracking_enabled') is not True or state.get('phase') != 'reciting' or state.get('paused') or not current or
-            not rounds or rounds[-1].get('closed') or rounds[-1].get('tracking', {}).get('paused')):
+            not rounds or (state.get('deadline') is not None and state['deadline'] <= time()) or rounds[-1].get('closed') or rounds[-1].get('tracking', {}).get('paused')):
         raise Http404('An open recitation passage is required.')
     return str(current), rounds[-1]['slot']
 
@@ -59,7 +59,9 @@ def description(data, expected):
 
 
 def context(event, access):
-    return (str(event.pk), *passage_scope(event), access.pk)
+    entry, slot = passage_scope(event)
+    revision = event.state['rounds'][entry][-1].get('revision')
+    return (str(event.pk), entry, slot, revision, access.pk)
 
 
 def get_record(key, scope):
@@ -141,7 +143,7 @@ class HostVoiceMicView(CompetitionOfficial):
         if event.state.get('live_practice') and event.created_by_id != request.user.pk:
             raise Http404
         current, _ = passage_scope(event)
-        access = get_object_or_404(Access, event=event, role='participant', label=current)
+        access = get_object_or_404(Access, event=event, role='participant', label__in=[current, 'session'])
         return event, access
 
     def get(self, request, pk):
@@ -162,7 +164,7 @@ class ParticipantVoiceMicView(PublicCompetition):
                                    role='participant', digest=digest(auth[7:]))
         event = access.event
         current, _ = passage_scope(event)
-        if access.label != current:
+        if access.label not in (current, 'session'):
             raise Http404
         return event, access
 

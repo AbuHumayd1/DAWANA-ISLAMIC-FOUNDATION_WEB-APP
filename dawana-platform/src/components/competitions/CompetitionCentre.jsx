@@ -167,6 +167,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const [format,setFormat]=useState('classic')
   function chooseFormat(choice) {
     setFormat(choice)
+    setCount(choice==='sprint'?12:15)
     setSeconds(choice==='sprint' ? 10 : 20)
   }
   const [count,setCount]=useState(15)
@@ -732,7 +733,7 @@ export default function CompetitionCentre({user}){
       if(action==='track_position'&&['move','pause','resume','manual','stop_auto'].includes(extra.mode)&&ack?.id===id&&ack.entry===extra.entry&&ack.slot===extra.slot&&ack.version>=game.version&&ack.tracking.revision>extra.tracking_revision){
         extra={...extra,tracking_revision:ack.tracking.revision}
       }
-      const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra},{reuseCsrf:true})
+      const next=await postOfficial(eventPath(id),{action,version:Math.max(game.version,ack?.id===id?ack.version:0),phase:game.phase,index:game.index,generation:game.generation,...extra},{reuseCsrf:true})
       if(competitionSignal.current!==signal)return
       if(next.id){
         latestVersion.current=Math.max(latestVersion.current,next.version)
@@ -805,7 +806,7 @@ export default function CompetitionCentre({user}){
     await load()
   })
   const playNow = () => run(async()=>{
-    const next = await postOfficial('/events/',{kind:tab,name:'Qur’an practice',open_play:true,live_practice:true})
+    const next = await postOfficial('/events/',{kind:tab,name:'Qur’an practice',open_play:true,live_practice:true,earned:true})
     openEvent(next.id)
   })
   return <div className="cc-centre">

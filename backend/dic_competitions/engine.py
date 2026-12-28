@@ -272,6 +272,7 @@ def quest_action(state, action, data, now):
         state.update(direct_seconds=direct, steal_seconds=steal, custom_timing=True)
         return
     if action == 'pause':
+        require(state.get('deadline') is None or now < state['deadline'], 'Time elapsed. Check the latest attempt before pausing.')
         return pause(state, now)
     if action == 'resume':
         return resume(state, now)
@@ -392,7 +393,7 @@ def live_answer(state, player, option, now):
         return
     points = 0
     if option == state['question']['correct']:
-        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now-state.get('speed_offset', 0))/state['seconds'])))
+        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now-state.get('speed_offset', 0))/state.get('round_seconds',state['seconds']))))
     state['answers'][player] = dict(option=option, points=points)
 
 
@@ -418,7 +419,8 @@ def live_action(state, action, now):
         else:
             state.update(phase='question', question=state['bank'][state['index']], answers={}, speed_offset=0)
             state.setdefault('question_presentations', {})[str(state['question']['id'])] = now
-            start_clock(state, state['seconds'], now)
+            state['round_seconds'] = state.get('schedule', {}).get(str(state['index']), state['seconds'])
+            start_clock(state, state['round_seconds'], now)
     elif action == 'resolve':
         require(state['phase'] == 'question' and (now >= state['deadline'] or
                 state.get('format') == 'classic' and state['players'] and len(state['answers']) == len(state['players'])),
@@ -472,6 +474,10 @@ def projection(state, kind, role, now, access=None):
     result = dict(ended_early=state.get('ended_early', False), single_match=state.get('single_match', False),
                   phase=state['phase'], paused=state.get('paused', False), deadline=state.get('deadline'),
                   server_time=now, remaining=state.get('remaining'))
+    if kind in ('quest','live'):
+        result.update(warning=state.get('warning', 10), urgent=state.get('urgent', 5))
+        if role=='host' and kind=='live':
+            result.update(round_seconds=state.get('round_seconds'), schedule=state.get('schedule', {}))
     if kind == 'quest':
         result.update(preliminaries=state.get('preliminaries', False), teams=state['pairs'][state['match']], match=state['match'], scores=state['scores'],
                       active=active_seat(state), tiles=len(state['board']), used=state['used'], selected=state['selected'],

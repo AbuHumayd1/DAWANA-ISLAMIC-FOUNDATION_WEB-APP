@@ -777,6 +777,8 @@ def live_projection(s, role, *, judge=None):
                     question_submissions=len(r['submissions']))
     if s.get('earned'):
         info.update(round_seconds=r['seconds'], warning=r['warning'], urgent=r['urgent'])
+        if role == 'participant':
+            info['mic_epoch'] = r['revision']
         if role in ('host','judge'):
             info.update(round_id=r['revision'], close_reason=r.get('close_reason'))
         if role == 'host':

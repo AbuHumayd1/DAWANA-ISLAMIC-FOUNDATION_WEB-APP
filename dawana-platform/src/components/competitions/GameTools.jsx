@@ -27,10 +27,22 @@ export function GameTools({game:g,action,busy}){
     {g.kind!=='quran'&&configure.includes(g.phase)&&<details><summary>Question timing</summary>
       <form key={g.phase} onSubmit={e=>{
         e.preventDefault()
-        action('configure_timing',Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,Number(v)])))
+        const values=quest?{}:{schedule:{}}
+        for(const [key,value] of new FormData(e.currentTarget)){
+          if(key.startsWith('q-')){
+            if(value!=='')values.schedule[key.slice(2)]=Number(value)
+          }else values[key]=Number(value)
+        }
+        action('configure_timing',values)
       }}>
         {(quest?['direct_seconds','steal_seconds']:['seconds']).map(k=><label key={k} className="cc-field">{k.replace('_',' ')}
           <input name={k} defaultValue={g[k]} type="number" min="5" max="3600" required/></label>)}
+        {['warning','urgent'].map(k=><label className="cc-field" key={k}>{k==='warning'?'First':'Final'} warning (seconds)
+          <input name={k} type="number" min="0" max="3600" defaultValue={g[k]} required/></label>)}
+        {!quest&&<details><summary>Individual question durations</summary>
+          {Array.from({length:g.count},(_,i)=>i>g.index&&<label className="cc-field" key={i}>Q{i+1}
+            <input name={'q-'+i} type="number" min="5" max="3600" placeholder="Use default" defaultValue={g.schedule?.[i]??''}/></label>)}
+        </details>}
         <button className="cc-primary" disabled={busy}>Apply to upcoming questions</button>
       </form></details>}
     {(g.deadline!=null||g.paused&&g.remaining!=null)&&<form className="cc-actions" onSubmit={e=>{

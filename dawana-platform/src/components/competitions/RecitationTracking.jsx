@@ -7,9 +7,9 @@ import {streamingMovementInterval} from '../../services/quranStreamingAlignment'
 import {createMovementDispatcher} from '../../services/continuousTrackingDispatch'
 import {useParticipantMic} from './participantMic'
 
-const AUTO_INTERVAL=900
+const AUTO_INTERVAL=400
 
-const passageIdentity=g=>JSON.stringify([g.id,g.current_id,g.slot,g.passage?.start,g.passage?.end])
+const passageIdentity=g=>JSON.stringify([g.id,g.current_id,g.slot,g.round_id,g.passage?.start,g.passage?.end])
 const trackingDetails=(g,mode,extra={})=>({entry:g.current_id,slot:g.slot,
   tracking_revision:g.tracking.revision,mode,...extra})
 
@@ -32,7 +32,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const [source,setSource]=useState('host')
   const [remoteArmed,setRemoteArmed]=useState(false)
   const remoteSourceSelected=!localRehearsal&&source==='participant'&&remoteArmed
-  const remote=useParticipantMic({eventId:game.id,entry:game.current_id||game.current?.id,slot:game.slot,
+  const remote=useParticipantMic({eventId:game.id,entry:game.round_id||game.current_id||game.current?.id,slot:game.slot,
     enabled:remoteSourceSelected&&connected&&!game.closed&&game.phase==='reciting'&&!game.paused&&!game.tracking?.paused})
   const remoteSelected=!localRehearsal&&source==='participant'
   const micTest=useRef(null)
@@ -205,7 +205,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
           state?.epoch===running.epoch&&!state?.paused&&!now.game.closed&&!now.busy?state:null
       }
       running.dispatcher=createMovementDispatcher({isActive,getState,clock:()=>performance.now(),
-        interval:provider==='quran'?streamingMovementInterval(localRehearsal):AUTO_INTERVAL,
+        interval:provider==='quran'?streamingMovementInterval(localRehearsal,current.game.earned):AUTO_INTERVAL,
         allowRelocalization:provider==='quran',
         send:async(position,state,diagnostic)=>{
           const now=latest.current

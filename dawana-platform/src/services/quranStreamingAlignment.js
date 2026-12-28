@@ -98,8 +98,20 @@ export function recognitionTiming(firstAudioAt,eventMs,callbackAt){
 }
 
 // Keep official requests bounded; a local rehearsal has no server traffic.
-export function streamingMovementInterval(rehearsal){
-  return rehearsal===true?0:500
+export function streamingMovementInterval(rehearsal,earned=false){
+  return rehearsal===true?0:earned===true?250:500
+}
+
+// A common invocation is weak evidence on its own. Allow the same words
+// in a real passage after a nearby, recent match outside the invocation.
+const introductions=['اعوذ بالله من الشيطان الرجيم','بسم الله الرحمن الرحيم']
+export function holdOpening(words,pos,previous,timeMs){
+  const token=words[pos]
+  if(!token)return true
+  const contextual=previous&&timeMs>=previous.timeMs&&timeMs-previous.timeMs<1800&&
+    pos>=previous.position&&pos-previous.position<=1
+  if(contextual)return false
+  return introductions.some(phrase=>phrase.split(' ').includes(token))||token==='ابن'
 }
 
 // The SDK event clock is measured in delivered audio, not elapsed wall time.

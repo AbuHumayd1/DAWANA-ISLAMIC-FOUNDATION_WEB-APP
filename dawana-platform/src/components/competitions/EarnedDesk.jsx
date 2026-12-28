@@ -74,7 +74,7 @@ function Sheet({row,entry,busy,action}){
     <p>10 Excellent · 8 Minor slips · 6 Occasional slips · 4 Frequent slips · 2 Considerable difficulty · 0 No assessable recitation</p>
     {['fluency','tajweed'].map(k=><div key={k}><strong>{k==='fluency'?'Fluency':'Tajweed'} · {sheet[k]??'—'}/10</strong>
       <div className="cc-actions">{[0,2,4,6,8,10].map(n=>button(String(n),k,n,sheet.lines===0))}</div></div>)}
-    <div className="cc-actions">{button('Undo','undo',null,!sheet.version)}
+    <div className="cc-actions">{button('Undo','undo',null,!sheet.canUndo)}
       {scores?<strong>{Object.values(scores).reduce((a,b)=>a+b,0).toFixed(2)} / 100</strong>:<strong>Incomplete</strong>}
     </div>
     {scores&&<p>{Object.entries(scores).map(([k,v])=>k+' '+v.toFixed(2)).join(' · ')}</p>}

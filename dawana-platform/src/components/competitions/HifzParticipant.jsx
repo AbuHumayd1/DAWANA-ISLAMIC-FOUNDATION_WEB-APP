@@ -16,7 +16,7 @@ export function ParticipantBoard({ game, connected, busy, select, microphone }) 
     <p className="cc-kicker">{game?.rehearsal?'QUR’AN PRACTICE · NOT OFFICIAL':'QUR’AN MEMORISATION'}</p>
     <h1>{current?.name || 'Waiting for the next contestant'}</h1>
     {current && <><p>{current.category}</p><RecitationClock game={game}/></>}
-    {current && <><p role="status">{game.early_finished ? 'Recitation complete. Thank you.' : selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :
+    {current && <><p role="status">{game.early_finished||game.closed&&used.length===count ? 'Recitation complete. Thank you.' : selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :
       active ? 'Question '+(slot+1)+' is open.' : game.can_select === false ? 'Waiting for the judges.' : 'Choose an available question.'}</p>
       <div className="qr-question-grid" aria-label="Question numbers">
         {Array.from({length:count}, (_, index) => {
@@ -133,6 +133,6 @@ export default function HifzParticipant() {
   }
   return <div className="cc-public">
     {(!token || error || connectionError) && <p role="alert" className="cc-alert">{error || connectionError || 'Open a participant link from the games master.'}</p>}
-    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.turn+':'+game?.slot} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
+    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.turn+':'+game?.slot+':'+game?.mic_epoch} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
   </div>
 }

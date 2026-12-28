@@ -131,7 +131,7 @@ def desk(s, who):
         for r in rows:
             sheet = r['sheets'].get(who, blank())
             questions.append(dict(slot=r['slot'], revision=r['revision'], maximum=r['lines'],
-                                  sheet={k:v for k,v in sheet.items() if k!='history'},
+                                  sheet=dict({k:v for k,v in sheet.items() if k!='history'},canUndo=bool(sheet.get('history'))),
                                   scores=scores(r,sheet) if complete(sheet) else None))
         work.append(dict(entry=pid, name=e['name'], questions=questions, versions=versions(rows,who),
                          ready=recitation.ready_to_mark(s,pid)))
@@ -164,6 +164,8 @@ def control(s, d, now):
         return
     require(not r['closed'], 'Passage ended.')
     if action == 'prompt_given':
+        # Discard buffered recognition before the judge supplies words.
+        recitation.revoke_automatic_tracking(s)
         r['actions'].append(dict(cursor=r['cursor'],cost=0,kind='judge_correction'))
         if len(r['actions']) == 3:
             close(s,'interventions')

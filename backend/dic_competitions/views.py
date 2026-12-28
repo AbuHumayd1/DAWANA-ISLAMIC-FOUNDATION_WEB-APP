@@ -847,6 +847,8 @@ class EventsView(CompetitionOfficial):
                 if existing is not None:
                     return Response(valid_event_state(existing, 'host'))
                 state = make_live_hifz_practice() if live_practice else make_open_play_state(kind, request.user.pk)
+                if live_practice and d.get('earned') is True:
+                    state.update(earned=True, criteria=earned.LIMITS)
         elif d.get('rehearsal') is True:
             from .rehearsal import make_state
             valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
@@ -1096,6 +1098,7 @@ class EventView(CompetitionOfficial):
                     })
                 return self.get(request, pk)
             if a == 'select_question':
+                valid(s.get('current'), 'Call a contestant first.')
                 require_perm(request.user, 'host_event')
                 if transition(recitation.choose_question, s, d.get('entry'), d.get('slot')):
                     persist(event, a, request.user, {'entry': d['entry'], 'slot': d['slot']})
@@ -1259,6 +1262,9 @@ class EventView(CompetitionOfficial):
                 valid(event.kind == 'quran' and s.get('question_scoring') and s['phase']!='finished' and (s.get('current') or d.get('session') is True),
                       'Call a contestant before opening the participant screen.')
                 contestant = 'session' if d.get('session') is True else s['current']
+                if contestant == 'session' and s.get('current') and not s.get('turn'):
+                    s['turn'] = secrets.token_hex(12)
+                    persist(event, 'start_turn', request.user)
                 Access.objects.filter(event=event, role=role).delete()
                 token, _ = issue(event, role, label=contestant)
             elif role == 'display':
@@ -1280,6 +1286,9 @@ class EventView(CompetitionOfficial):
                              and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'configure_timing' and event.kind in ('quest','live'):
+            urgent = number(d.get('urgent', s.get('urgent',5)),0,3600)
+            s.update(urgent=urgent, warning=number(d.get('warning',s.get('warning',10)),urgent,3600))
         if a == 'restart_hifz':
             require_perm(request.user, 'correct_event')
             valid(event.kind=='quran' and s.get('question_scoring') and s['phase']!='finished'
@@ -1302,6 +1311,7 @@ class EventView(CompetitionOfficial):
             persist(event, a, request.user, details)
             return self.get(request, pk)
         if a == 'repair_quest':
+            valid(s.get('phase') in ('steal','steal_answer','board','reveal'), 'Correct within an active fixture.')
             require_perm(request.user, 'correct_event')
             valid(event.kind == 'quest', 'Choose a Quest match.')
             reason = string(d.get('reason'), 500)
@@ -1347,6 +1357,8 @@ class EventView(CompetitionOfficial):
             else:
                 event.state = make_live_hifz_practice() if s.get('live_practice') else make_open_play_state(event.kind, request.user.pk)
             if s.get('live_practice'):
+                if s.get('earned'):
+                    event.state.update(earned=True,criteria=earned.LIMITS)
                 Access.objects.filter(event=event, role__in=['participant', 'judge_join', 'judge_claim']).delete()
             Access.objects.filter(event=event, role='seat').delete()
             Access.objects.filter(event=event, role='judge').delete()
@@ -1410,6 +1422,11 @@ class EventView(CompetitionOfficial):
             if a == 'configure_timing':
                 valid(s['phase'] in ('leaderboard', 'lobby', 'reveal'), 'Set timing between questions.')
                 s['seconds'] = number(d.get('seconds'), 5, 3600)
+                if 'schedule' in d:
+                    schedule = d['schedule']
+                    allowed = {str(i) for i in range(s['index']+1, len(s['bank']))}
+                    valid(isinstance(schedule,dict) and set(schedule)<=allowed, 'Choose upcoming questions.')
+                    s['schedule'] = {k:number(v,5,3600) for k,v in schedule.items()}
             else:
                 transition(engine.live_command, s, a, now)
         else:
@@ -1576,7 +1593,7 @@ class EventView(CompetitionOfficial):
                 raise ValidationError('Unknown Quran competition action.')
         details = None
         if a == 'configure_timing':
-            details = {k:s[k] for k in ('seconds','direct_seconds','steal_seconds') if k in s}
+            details = {k:s[k] for k in ('seconds','direct_seconds','steal_seconds','schedule','urgent','warning') if k in s}
         if a in ('absent', 'restore', 'schedule_contestant'):
             details = {'entry': d['entry']}
         if a == 'save_contestant':
