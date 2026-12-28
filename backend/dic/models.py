@@ -104,6 +104,7 @@ class CampEdition(models.Model):
             ("can_export_dic_contact_information", "Can export DIC contact information"),
             ("can_view_dic_audit", "Can view DIC administrative audit events"),
             ("can_manage_registration_access", "Can revoke DIC registration access"),
+            ("can_recover_dic_camper_accounts", "Can recover DIC camper accounts"),
         ]
         constraints = [
             models.CheckConstraint(

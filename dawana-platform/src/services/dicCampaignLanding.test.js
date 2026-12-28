@@ -49,3 +49,18 @@ test('campaign polish distinguishes the edition and theme, and preserves both re
  assert.match(card,/onClick=\{onRetry\}/)
  assert.match(dic,/onClick=\{onRegister\} disabled=\{!canRegister\}/)
 })
+
+
+test('public DIC hero offers an audience join link independent of registration',()=>{
+ const dic=read('../pages/DIC.jsx')
+ const join=dic.indexOf('className="button dic-join-kahoot" to="/dic/competition/join"')
+ assert.ok(join>dic.indexOf('function DICLanding('))
+ assert.ok(join<dic.indexOf('className="dic-theme-panel"'))
+ assert.match(dic,/to="\/dic\/competition\/join">Join Kahoot/)
+ const stage=read('../components/competitions/CompetitionStage.jsx')
+ assert.match(stage,/game\.pin && game\.mode!=='classroom' && <div className="cc-qr-wrap">/)
+ assert.match(stage,/href=\{joinLink\(game\.pin\)\}>Join Kahoot/)
+ const centre=read('../components/competitions/CompetitionCentre.jsx')
+ assert.match(centre,/const \[ranked,setRanked\] = useState\(false\)/)
+ assert.match(centre,/Public audience \(anyone with the PIN\)/)
+})

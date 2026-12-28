@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
+import { findEligibleCampers, toggleMemorisedJuz, validMemorisedSelection } from '../../services/hifzRegistration.js'
 import {AutomaticTracking,ParticipantMicPreflight} from './RecitationTracking'
 
 export function OpenRegistration({roster,create,busy}){
@@ -42,8 +43,9 @@ export function Passage({game,follow,selectedIndex=game.cursor,publicView=false}
   </section>
 }
 
-export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic,getLocalTracking}){
-  const manualStop=useRef(()=>{})
+export function TrackingControls({game,action,busy,selectedWord,connected=true,onTrackingDiagnostic,getLocalTracking,allowVoice=game.rehearsal===true,manualStopRef}){
+  const localManualStop=useRef(()=>{})
+  const manualStop=manualStopRef||localManualStop
   if(!game.tracking||game.closed)return null
   const {position,paused,revision}=game.tracking
   const last=game.passage.lines.reduce((sum,row)=>sum+row.length,0)-1
@@ -60,7 +62,7 @@ export function TrackingControls({game,action,busy,selectedWord,connected=true,o
       {selectedWord!=null&&<button className="cc-button" type="button" disabled={busy||paused} onClick={()=>send('move',selectedWord)}>Move reading position here</button>}
       <button className="cc-button" type="button" disabled={busy} onClick={()=>send(paused?'resume':'pause')}>{paused?'Resume tracking':'Pause tracking'}</button>
     </div>
-    {game.question_scoring&&game.automatic_tracking_enabled===true&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop} onTrackingDiagnostic={onTrackingDiagnostic} getLocalTracking={getLocalTracking}/>}
+    {allowVoice&&game.question_scoring&&game.automatic_tracking_enabled===true&&<AutomaticTracking game={game} action={action} busy={busy} connected={connected} manualStop={manualStop} onTrackingDiagnostic={onTrackingDiagnostic} getLocalTracking={getLocalTracking}/>}
   </div>
 }
 
@@ -105,8 +107,10 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const [category,setCategory]=useState('')
   const [editing,setEditing]=useState(false)
   const [camper,setCamper]=useState('')
-  const [parts,setParts]=useState(['','',''])
+  const [parts,setParts]=useState([])
+  const [partCount,setPartCount]=useState(1)
   const [eligibleSearch,setEligibleSearch]=useState('')
+  const [saved,setSaved]=useState('')
   const categories=g.categories??[]
   const campers=roster?.campers??[]
   const entries=(g.entries??[]).map(entry=>{
@@ -120,37 +124,75 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const groups=allGroups.map((key,index)=>({key,label:CATEGORY_LABELS[index]&&index<categories.length?CATEGORY_LABELS[index]:key,
     rows:entries.filter(entry=>key==='Unassigned'?!categories.includes(entry.category):entry.category===key)}))
   const filtered=rows=>rows.filter(entry=>matchesText(entry,search)&&(!house||String(entry.house)===house)&&(!campClass||String(entry.academic_class)===campClass))
-  const ready=g.phase==='ready'&&!g.paused
+  const ready=g.phase==='ready'&&!g.paused&&!g.rehearsal
   const active=entries.some(entry=>entry.status==='Currently competing')
   const selectCamper=id=>{
     const existing=entries.find(entry=>entry.id===id)
-    setCamper(id);setParts([0,1,2].map(n=>String(existing?.parts?.[n]??'')));setEditing(true)
+    const assigned=(existing?.parts??[]).map(Number)
+    setCamper(id);setParts(assigned);setPartCount(assigned.length||1);setEditing(true);setSaved('')
   }
-  const eligible=campers.filter(c=>c.id===camper||matchesText(c,eligibleSearch))
+  const registeredIds=new Set(entries.map(entry=>entry.id))
+  const eligible=findEligibleCampers(campers,registeredIds,eligibleSearch)
+  const selected=campers.find(c=>c.id===camper)
+  const resetSelection=()=>{setCamper('');setParts([]);setPartCount(1);setEligibleSearch('')}
+  const cancelRegistration=()=>{setEditing(false);resetSelection()}
+  const chooseCount=count=>{setPartCount(count);setParts(previous=>previous.slice(0,count))}
+  const togglePart=part=>setParts(previous=>toggleMemorisedJuz(previous,part,partCount))
+  const beginRegistration=()=>{cancelRegistration();setSaved('');setEditing(true)}
   const houseOptions=[...new Map(campers.filter(c=>c.house!=null).map(c=>[c.house,c.house_name])).entries()]
   return <section className="qr-roster" aria-label="Contestant management">
-    <h2>Registered contestants</h2>
+    <div className="qr-roster-head"><h2>Registered contestants</h2>
+      {ready&&g.guided&&!editing&&<button type="button" className="cc-primary" disabled={busy} onClick={beginRegistration}>Register camper</button>}
+    </div>
+    {saved&&<p role="status" className="qr-registration-status">{saved}</p>}
     <div className="qr-roster-totals"><div><strong>{entries.length}</strong><small>Total registered</small></div>
       {groups.filter(group=>group.key!=='Unassigned'||group.rows.length).map(group=><div key={group.key}><strong>{group.rows.length}</strong><small>{group.label}</small></div>)}
     </div>
-    {ready&&g.question_scoring&&<details open={editing} onToggle={event=>setEditing(event.currentTarget.open)}>
-      <summary>Register or edit a camper</summary>
-      <form className="qr-roster-form" onSubmit={async event=>{
-        event.preventDefault()
-        if(await action('save_contestant',{entry:camper,parts:parts.filter(Boolean).map(Number)})){
-          setCamper('');setParts(['','','']);setEditing(false);setEligibleSearch('')
-        }
-      }}>
-        <label className="cc-field">Find eligible camper<input value={eligibleSearch} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
-        <label className="cc-field">Paid camper<select required value={camper} onChange={event=>selectCamper(event.target.value)}><option value="">Choose camper</option>
-          {eligible.map(c=><option key={c.id} value={c.id}>{c.name}{c.participant_number?' · '+c.participant_number:''}</option>)}</select></label>
-        <div className="cc-fields">{parts.map((part,index)=><label className="cc-field" key={index}>Juz {index+1}{index?' (optional)':''}
-          <select required={index===0} value={part} onChange={event=>setParts(previous=>previous.map((value,n)=>n===index?event.target.value:value))}><option value="">Choose Juz</option>
-          {Array.from({length:30},(_,n)=>String(n+1)).map(value=><option key={value} disabled={value!==part&&parts.includes(value)}>{value}</option>)}</select>
-        </label>)}</div>
-        <button className="cc-primary" disabled={busy||!camper||!parts[0]}>{entries.some(e=>e.id===camper)?'Save category correction':'Register contestant'}</button>
-      </form>
-    </details>}
+    {ready&&g.guided&&editing&&<form className="qr-roster-form qr-registration-form" aria-label="Register camper" onSubmit={async event=>{
+      event.preventDefault()
+      const name=selected?.name
+      if(!selected||!validMemorisedSelection(parts,partCount)||busy)return
+      const alreadyRegistered=registeredIds.has(camper)
+      if(await action('save_contestant',{entry:camper,parts})){
+        setSaved(name+(alreadyRegistered?' · Category updated':' · Registered'))
+        if(alreadyRegistered)cancelRegistration()
+        else resetSelection()
+      }
+    }}>
+      <div className="qr-roster-head"><h3>{registeredIds.has(camper)?'Edit category':'Register camper'}</h3>
+        <button type="button" className="cc-button" disabled={busy} onClick={cancelRegistration}>Cancel</button>
+      </div>
+      {selected?<div className="qr-roster-head qr-registration-selection">
+        <div className="qr-roster-identity"><strong>{selected.name}</strong>
+          <small>{[selected.house_name,selected.class_name].filter(Boolean).join(' · ')}</small>
+          <small className="qr-registrant-number">{selected.participant_number}</small></div>
+        <button type="button" className="cc-button" disabled={busy} onClick={resetSelection}>Change camper</button>
+      </div>:<>
+        <label className="cc-field"><span>Find a camper</span><input autoFocus type="search" value={eligibleSearch} disabled={busy} onChange={event=>setEligibleSearch(event.target.value)} placeholder="Name or participant number"/></label>
+        {eligibleSearch.trim()&&<div className="qr-registration-results" role="group" aria-label="Eligible campers">
+          {!eligible.length&&<p role="status">No matching unregistered campers.</p>}
+          {eligible.slice(0,8).map(candidate=><button key={candidate.id} type="button" className="cc-button qr-registration-candidate" disabled={busy}
+            onClick={()=>selectCamper(candidate.id)}><span className="qr-candidate-details">
+            <strong>{candidate.name}</strong>
+            <small>{[candidate.house_name,candidate.class_name].filter(Boolean).join(' · ')}</small>
+            <small className="qr-registrant-number">{candidate.participant_number}</small></span>
+            <span className="qr-candidate-arrow" aria-hidden="true">›</span></button>)}
+          {eligible.length>8&&<small>{eligible.length} matches · refine your search.</small>}
+        </div>}
+      </>}
+      {selected&&<fieldset disabled={busy} className="qr-registration-parts">
+        <legend>Category</legend>
+        <div className="qr-registration-categories" role="group" aria-label="Memorisation category">
+          {[1,2,3].map(count=><button type="button" key={count} className="cc-button qr-registration-choice" aria-pressed={partCount===count} onClick={()=>chooseCount(count)}>{count===1?'One Juz’':count===2?'Two Ajzā’':'Three Ajzā’'}</button>)}
+        </div>
+        <div className="qr-roster-head qr-juz-label"><strong>Memorised ajzā’</strong><small>{parts.length} of {partCount} selected</small></div>
+        <div className="qr-registration-juz" role="group" aria-label="Memorised Juz numbers">
+          {Array.from({length:30},(_,n)=>n+1).map(value=><button type="button" key={value} className="cc-button qr-registration-choice" aria-label={'Juz '+value}
+            aria-pressed={parts.includes(value)} disabled={busy||(partCount>1&&!parts.includes(value)&&parts.length>=partCount)} onClick={()=>togglePart(value)}>{value}</button>)}
+        </div>
+        <button className="cc-primary qr-registration-save" disabled={busy||!validMemorisedSelection(parts,partCount)}>{busy?'Saving…':registeredIds.has(camper)?'Save category':'Register camper'}</button>
+      </fieldset>}
+    </form>}
     <div className="cc-fields qr-roster-filters">
       <label className="cc-field">Search contestants<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Name or participant number"/></label>
       <label className="cc-field">Category<select value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{groups.map(group=><option key={group.key} value={group.key}>{group.label}</option>)}</select></label>
@@ -165,7 +207,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
         <div className="qr-roster-identity"><strong>{entry.name}</strong><small>{entry.participant_number||'Participant number not issued'} · {entry.house_name||'House not assigned'} · {entry.class_name||'Class not assigned'}</small>
         <small>{entry.status}{entry.parts?.length?' · Juz '+entry.parts.join(', '):''}</small></div>
         <div className="cc-actions">
-          {ready&&g.question_scoring&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
+          {ready&&g.guided&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
           {entry.status==='Absent'?<button className="cc-button" disabled={busy||g.paused||g.phase==='finished'} onClick={()=>action('restore',{entry:entry.id})}>Restore</button>:
             ['Registered','Awaiting turn'].includes(entry.status)&&group.key!=='Unassigned'&&<button className="cc-primary" disabled={busy||active||g.paused||g.phase==='finished'||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
               if(!g.registration||window.confirm('Close camper sign-up and start '+entry.name+'’s recitation?'))action('call',{entry:entry.id})
@@ -179,12 +221,13 @@ export function ContestantManagement({game:g,roster,action,busy}){
 export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   const [practiceParts,setPracticeParts] = useState([30])
   const [selectedWord,setSelectedWord] = useState(null)
+  const manualStop=useRef(()=>{})
   if(!g.guided)return null
   if(g.paused||g.phase==='finished')return host&&!g.rehearsal?<section className="cc-card qr-desk"><VoiceTrackingPermission game={g} action={action} busy={busy}/><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></section>:null
   const id=g.current_id
   const scored=g.scored?.[id]||0
   const finished=g.judges>0&&scored===g.judges
-  const send=(name,data={})=>action(name,{entry:id,...data})
+  const send=(name,data={})=>{if(name==='track_position'&&data.mode==='move')manualStop.current();return action(name,{entry:id,...data})}
   const pick=host&&id&&!finished&&!g.ready_to_mark&&(!g.passage||g.closed)&&!g.question_scoring
   const legacyMarking=!g.question_scoring&&!host&&g.can_judge&&g.passage&&!g.my_marks?.[id]
   const passageKey = JSON.stringify([g.id,id,g.slot,g.passage?.start,g.passage?.end])
@@ -211,13 +254,18 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {host&&g.question_scoring&&<>
         {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :
-          <p>{g.passage&&!g.closed ? 'Recitation in progress' : 'Waiting for the contestant to select a question.'}</p>}
-        {g.passage&&<><TrackingControls game={g} action={action} busy={busy} connected={connected}/><Passage game={g}
+          (g.passage&&!g.closed ? <BtnFinish busy={busy} finish={()=>send('finish_passage',{slot:g.slot})}/> :
+            (g.can_select!==false&&g.used?.length<g.count?<><p>Waiting for contestant. Select a number manually if needed.</p>
+              <div className="qr-question-grid">{Array.from({length:g.count},(_,slot)=><button className="cc-button" key={slot}
+                disabled={busy||g.used.includes(slot)} onClick={()=>send('select_question',{slot})}>{slot+1}</button>)}</div></> :
+              <p>{g.used?.length===g.count?'Recitation finished. Waiting for judges’ final assessments.':'Waiting for judges to save this question.'}</p>))}
+        {g.passage&&<><TrackingControls game={g} action={action} busy={busy} connected={connected} allowVoice={host} manualStopRef={manualStop}/><Passage game={g}
           follow={!g.closed&&!g.tracking?.paused&&g.tracking&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}
           selectedIndex={null}/></>}
-        {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} judges submitted</p>}
+        {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} question marks saved · {g.assessment_submissions?.length??0}/{g.judges} final assessments submitted</p>}
       </>}
-      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected}/>}
+      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy}/>}
+      {!host&&g.my_assessment&&<AssessmentReview game={g} action={action} busy={busy}/>}
       {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
         <TrackingControls game={g} action={action} busy={busy} connected={connected}/>
         <Passage game={g} selectedIndex={null} follow={g.tracking&&!g.tracking.paused&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}/>
@@ -247,6 +295,23 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
       {!g.question_scoring&&(g.ready_to_mark?<p>Memorisation {g.memory}/50 · {scored}/{g.judges} judges scored</p>:!pick&&!legacyMarking&&<p>{!g.passage||g.closed?'Waiting for the next number.':'The judges are following the recitation.'}</p>)}
     </>}
     <small>Ḥafṣ text and layout adapted from <a href="https://github.com/quran-ws/quran-text">quran-ws</a> · CC BY 4.0</small>
+  </section>
+}
+
+function BtnFinish({busy,finish}) {
+  return <div className="cc-actions"><strong>Recitation in progress</strong><button className="cc-primary" disabled={busy} onClick={finish}>Finish passage</button></div>
+}
+
+export function AssessmentReview({game,action,busy}) {
+  return <section className="cc-card qr-assessment-review">
+    <h2>Final assessment</h2>
+    <div className="qr-scores">{Object.entries(game.my_assessment).map(([name,points])=><div key={name}><span>{name}</span><strong>{Number(points.toFixed(2))}</strong></div>)}</div>
+    <p>Total: {Number(Object.values(game.my_assessment).reduce((a,b)=>a+b,0).toFixed(2))} / 100</p>
+    <details><summary>Review saved questions ({game.my_review?.length||0})</summary>
+      {(game.my_review||[]).map(({number,...marks})=><p key={number}>Question {number} · {Object.entries(marks).map(([name,value])=>name+' '+Number(value.toFixed(2))).join(' · ')}</p>)}
+    </details>
+    {game.my_assessment_submitted?<p role="status">✓ Assessment submitted privately to the host.</p>:
+      <button className="cc-primary" disabled={busy} onClick={()=>action('submit_assessment',{entry:game.current_id})}>Submit Assessment to Host</button>}
   </section>
 }
 
@@ -305,7 +370,7 @@ function QuestionMarking({game,action,busy,connected}) {
       <p>{independent?'Official interventions':'Judge-corrected mistakes'} {game.interventions??0} of 3 · {game.question_submissions??0}/{game.judges} marks submitted</p>
       {independent&&<h3>Private assessment</h3>}
       <div className="qr-scores">{Object.entries({...mark.scores,...(mark.voice==null?{}:{Voice:mark.voice})}).map(([name,points])=><div key={name}><span>{name}</span> <strong>{points}</strong></div>)}</div>
-      {mark.submitted ? <p role="status">Your marks are submitted.</p> : <>
+      {mark.submitted ? <p role="status">Your question marks are saved.</p> : <>
         <div className="cc-actions">
           {!game.closed&&questionMarks.map(([kind,label,value])=>{
             const wordCorrection=['self_correction','judge_correction'].includes(kind)
@@ -337,7 +402,7 @@ function QuestionMarking({game,action,busy,connected}) {
         {!game.closed&&sounded&&<span className="cc-sr-only" role="status">Signal bell sounded.</span>}
         {game.closed&&<form onSubmit={e=>{e.preventDefault();action('submit_question',{...details,voice:Number(voice.value)})}}>
           <label className="cc-field">Voice (0–10)<input value={voice?.key===key?voice.value:''} onChange={e=>setVoice({key,value:e.target.value})} required type="number" min="0" max="10" step=".5"/></label>
-          <button type="submit" disabled={busy} className="cc-primary">Submit marks</button>
+          <button type="submit" disabled={busy} className="cc-primary">Save question marks</button>
         </form>}
       </>}
     </div>

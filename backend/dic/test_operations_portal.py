@@ -153,6 +153,46 @@ class DICOperationsPortalTests(TestCase):
         self.client.force_login(no_permission)
         self.assertEqual(self.client.get(dashboard).status_code, 403)
 
+    def test_registration_summary_is_private_and_tracks_group_and_payment_changes(self):
+        url = reverse("dic:operations-dashboard")
+        summary = url + '?summary=1'
+        denied = self.client.get(summary)
+        self.assertIn(denied.status_code, (401, 403))
+        self.assertNotIn('registration_version', denied.json())
+        self.client.force_login(self.create_user('no-registration-view', 'synthetic-password',
+                                                 'can_view_dic_operations'))
+        denied = self.client.get(summary)
+        self.assertEqual(denied.status_code, 403)
+        self.assertNotIn('registration_version', denied.json())
+        self.client.force_login(self.operator)
+
+        def version():
+            result = self.client.get(summary)
+            self.assertEqual(result.status_code, 200)
+            self.assertIn('no-store', result['Cache-Control'])
+            self.assertEqual(set(result.json()), {'registration_version'})
+            return result.json()['registration_version']
+
+        initial = version()
+        self.assertEqual(len(initial), 64)
+        self.assertEqual(self.client.get(url).json()['registration_version'], initial)
+        item = self.unpaid_order.items.select_related('participant').get()
+        participant = item.participant
+        participant.pk = uuid.uuid4()
+        participant.full_name = 'Synthetic additional camper'
+        participant.save(force_insert=True)
+        RegistrationOrderItem.objects.create(order=self.unpaid_order, participant=participant,
+            category=self.category, category_name_snapshot=self.category.name,
+            fee_snapshot_ngn=self.category.fee_ngn, participant_snapshot={})
+        after_group = version()
+        self.assertNotEqual(initial, after_group)
+        self.assertEqual(self.client.get(url).json()['metrics']['participants'], 4)
+        paid_before = self.client.get(url).json()['metrics']['confirmed_participants']
+        self.make_order(('New verified camper',), paid=True)
+        self.assertNotEqual(after_group, version())
+        paid_after = self.client.get(url).json()['metrics']['confirmed_participants']
+        self.assertEqual(paid_after, paid_before + 1)
+
     def test_session_login_requires_csrf_and_shares_the_django_user(self):
         client = Client(enforce_csrf_checks=True)
         csrf_url = reverse("dic:operations-csrf")

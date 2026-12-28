@@ -43,3 +43,26 @@ export function participationPreview(members, attendees, exemptions) {
   const denominator = eligible.size - excluded.size
   return { numerator, denominator, percentage: denominator ? numerator * 100 / denominator : null }
 }
+
+// The UI projects active claims only; the authoritative edition mutex still
+// decides each award and protects against stale screens and concurrent officials.
+export function dailyAwardState(awards, activity) {
+  const rows = awards.filter(row => row.activity === activity)
+  return { taken: new Set(rows.map(row => row.participant).filter(Boolean)), houseTaken: rows.some(row => row.kind === 'collective') }
+}
+
+export function dailyAwardPayload(values, rule, members, houses, awards) {
+  if (!rule || rule.mode !== 'daily_award' || !values.date) throw new Error('Choose an activity and date.')
+  const { taken, houseTaken } = dailyAwardState(awards, rule.code)
+  const payload = { activity: rule.code, date: values.date, verified: true, note: values.note.trim() }
+  if (rule.kind === 'individual') {
+    const people = [...new Set(values.participants)].sort()
+    if (!people.length || people.length !== values.participants.length || people.length > 50 || people.some(id => taken.has(id) || !members.some(row => row.id === id))) throw new Error('Choose distinct eligible campers who have not received this award.')
+    if (people.length === 1) payload.participant = people[0]
+    else payload.participants = people
+  } else {
+    if (houseTaken || !houses.some(row => row.id === Number(values.house))) throw new Error('Choose an eligible house for an unawarded activity.')
+    payload.house = Number(values.house)
+  }
+  return payload
+}

@@ -117,3 +117,56 @@ def catalogue_options():
     return dict(ready=policy_ready(), message='' if policy_ready() else POLICY_PENDING,
         individual=[asdict(row) for row in INDIVIDUAL_ACTIVITIES],
         collective=[asdict(row) for row in COLLECTIVE_ACTIVITIES], prayers=PRAYERS, rawatib=RAWATIB)
+
+
+# The historic catalogue remains immutable: its codes, point amounts and reversal
+# dependencies describe existing ledger entries. New routine DIC'26 awards use
+# distinct identifiers, never repurposing e.g. the old ten-point MIL03 milestone.
+DAILY_INDIVIDUAL = tuple(Activity(code, name, 'individual', 'Individual activities', 5,
+    mode='daily_award') for code, name in (
+    ('D26I01', 'Qur’an Consistency'),
+    ('D26I02', 'Academic Excellence'),
+    ('D26I03', 'Front-Row Consistency'),
+    ('D26I04', 'Exemplary Character (Akhlaaq)'),
+))
+DAILY_COLLECTIVE = tuple(Activity(code, name, 'collective', 'House activities', 10,
+    mode='daily_award') for code, name in (
+    ('D26H01', 'Cleanest House'),
+    ('D26H02', 'Most Organised House'),
+    ('D26H03', 'Most Punctual House'),
+    ('D26H04', 'Most Disciplined House'),
+))
+
+
+def daily_catalogue():
+    return DAILY_INDIVIDUAL + DAILY_COLLECTIVE
+
+
+def daily_policy_ready():
+    rows = daily_catalogue()
+    return (len(DAILY_INDIVIDUAL) == len(DAILY_COLLECTIVE) == 4
+        and len({row.code for row in rows}) == 8
+        and not ({row.code for row in rows} & {row.code for row in catalogue()})
+        and all(configured(row) and row.frequency == 'daily' and row.mode == 'daily_award'
+            and row.points == (5 if row.kind == 'individual' else 10) for row in rows))
+
+
+def active_activity_for(code):
+    if not daily_policy_ready():
+        raise ValidationError(POLICY_PENDING)
+    rule = next((row for row in daily_catalogue() if row.code == code), None)
+    if rule is None:
+        raise ValidationError('Choose one of the eight current daily activities. Previous categories are retired for new routine awards.')
+    return rule
+
+
+def legacy_competition_awards():
+    """Existing verified competition-result awards are not routine activities."""
+    return tuple(rule for rule in COLLECTIVE_ACTIVITIES if rule.mode == 'competition')
+
+
+def daily_catalogue_options():
+    return dict(ready=daily_policy_ready(), message='' if daily_policy_ready() else POLICY_PENDING,
+        individual=[asdict(row) for row in DAILY_INDIVIDUAL],
+        collective=[asdict(row) for row in DAILY_COLLECTIVE],
+        competition_awards=[asdict(row) for row in legacy_competition_awards()], prayers=[], rawatib=[])

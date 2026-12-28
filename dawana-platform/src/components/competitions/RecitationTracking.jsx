@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react'
 import {alignRecitedWords,installArabicPack,localSpeechAvailability,openLocalArabicRecognition} from '../../services/localRecitationTracking'
 
-import {listMicrophones,preferredMicrophone,rememberMicrophone,prepareParticipantMicrophone} from '../../services/participantMicrophone.js'
+import {listMicrophones,preferredMicrophone,rememberMicrophone,prepareParticipantMicrophone,prepareExternalRecitationStream} from '../../services/participantMicrophone.js'
 import {modelUrl} from '../../services/recognitionAssets.js'
 import {streamingMovementInterval} from '../../services/quranStreamingAlignment'
 import {createMovementDispatcher} from '../../services/continuousTrackingDispatch'
+import {useParticipantMic} from './participantMic'
 
 const AUTO_INTERVAL=900
 
@@ -26,7 +27,13 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const [testing,setTesting]=useState(false)
   const [cleanup,setCleanup]=useState(()=>{try{return localStorage.getItem('dic-mic-cleanup-v1')==='yes'}catch{return false}})
   const [tier,setTier]=useState(()=>{try{return localStorage.getItem('dic-quran-tier-v1')==='full'?'full':'lite'}catch{return 'lite'}})
-  const strategy=game.rehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'aligner':'hybrid'
+  const strategy=game.rehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'aligner':'aligner'
+  const [source,setSource]=useState('host')
+  const [remoteArmed,setRemoteArmed]=useState(false)
+  const remoteSourceSelected=!game.rehearsal&&source==='participant'&&remoteArmed
+  const remote=useParticipantMic({eventId:game.id,entry:game.current_id||game.current?.id,slot:game.slot,
+    enabled:remoteSourceSelected&&connected&&!game.closed&&game.phase==='reciting'&&!game.paused&&!game.tracking?.paused})
+  const remoteSelected=!game.rehearsal&&source==='participant'
   const micTest=useRef(null)
 
   const model=useRef(null)
@@ -35,15 +42,18 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const latest=useRef(null)
   const live=useRef(true)
   const identity=passageIdentity(game)
-  latest.current={game,action,busy,connected,identity,getLocalTracking}
+  latest.current={game,action,busy,connected,identity,getLocalTracking,remoteSelected,remoteStream:remote.stream,remoteStop:remote.stop}
 
   function release(running){
     const now=latest.current
-    if(running?.confirmed&&now?.connected&&!now.busy&&!running.inFlight&&
-       now.identity===running.identity&&!now.game.closed&&!now.game.paused&&
-       (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking)?.epoch===running.epoch){
+    if(running?.confirmed&&now?.connected&&!now.busy&&now.identity===running.identity&&!now.game.closed&&!now.game.paused){
       const tracking=now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking
-      void now.action('track_position',trackingDetails({...now.game,tracking},'stop_auto',{session:running.session}))
+      // The explicit start grant may arrive before React paints. A stop is
+      // still tied to this writer's session, exact question and revision.
+      // Official host action serializes behind the single pending move.
+      if(tracking?.epoch===running.epoch||tracking?.revision<running.epoch){
+        void now.action('track_position',trackingDetails({...now.game,tracking:{...tracking,revision:Math.max(tracking.revision,running.epoch)}},'stop_auto',{session:running.session}))
+      }
     }
   }
   function stop(reason='',revoke=false){
@@ -52,6 +62,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     running?.dispatcher?.stop()
     running?.recognizer?.stop()
     running?.prepared?.release()
+    if(latest.current.remoteSelected){latest.current.remoteStop?.();if(live.current)setRemoteArmed(false)}
     if(running&&!model.current)modelLoad.current?.abort()
     if(revoke)release(running)
     if(live.current){setActive(false);setStatus(reason)}
@@ -84,10 +95,11 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     const running=control.current
     if(!running)return
     if(!connected||running.identity!==identity||game.closed||game.paused||game.tracking?.paused||
+       (running.remoteStream&&remote.stream!==running.remoteStream)||
        (running.confirmed&&game.tracking?.revision>=running.epoch&&game.tracking?.epoch!==running.epoch)){
-      stop('Automatic tracking stopped. Select manual tracking or start again.')
+      stop('Automatic tracking stopped. Select manual tracking or start again.',Boolean(running.remoteStream&&remote.stream!==running.remoteStream))
     }
-  },[connected,identity,game.closed,game.paused,game.tracking?.revision,game.tracking?.epoch,game.tracking?.paused])
+  },[connected,identity,game.closed,game.paused,game.tracking?.revision,game.tracking?.epoch,game.tracking?.paused,remote.stream])
 
   async function prepareModel(modelFile=null){
     if(model.current)return model.current
@@ -158,19 +170,21 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   async function start(provider='native',sourceFile=null){
     const current=latest.current
     if(!current.connected||current.busy||current.game.tracking.paused||control.current||(sourceFile&&!current.game.rehearsal))return
+    if(provider==='native'&&!current.game.rehearsal)return
+    if(current.remoteSelected&&!current.remoteStream){setStatus('Wait for the participant’s microphone to connect.');return}
     if((provider==='native'&&availability!=='available')||document.hidden||!navigator.onLine)return
     // Safeguard: one explicit activation per browser and passage; no remembered
     // permission or background auto-start, even with a granted microphone.
     const session=crypto.randomUUID()
     const running={session,identity:current.identity,epoch:current.game.tracking.revision+1,
-      confirmed:false,inFlight:false,recognizer:null,dispatcher:null}
+      confirmed:false,inFlight:false,recognizer:null,dispatcher:null,remoteStream:current.remoteSelected?current.remoteStream:null}
     control.current=running
     stopMicTest()
     setFallbackInput(false);setActive(true);setStatus('Preparing voice tracking…')
     // Request microphone access in this gesture, concurrently with loading
     // cached model assets. No audio is processed until the engine is ready.
     if(provider==='quran'&&!sourceFile){
-      try{running.prepared=prepareParticipantMicrophone(deviceId,{cleanup});void navigator.storage?.persist?.().catch(()=>{})}
+      try{running.prepared=running.remoteStream?prepareExternalRecitationStream(running.remoteStream):prepareParticipantMicrophone(deviceId,{cleanup});void navigator.storage?.persist?.().catch(()=>{})}
       catch{stop('Microphone unavailable. Use manual tracking.');return}
     }
     try{
@@ -191,13 +205,13 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
       }
       running.dispatcher=createMovementDispatcher({isActive,getState,clock:()=>performance.now(),
         interval:provider==='quran'?streamingMovementInterval(current.game.rehearsal):AUTO_INTERVAL,
-        allowRelocalization:provider==='quran'&&current.game.rehearsal===true,
+        allowRelocalization:provider==='quran',
         send:async(position,state,diagnostic)=>{
           const now=latest.current
           running.inFlight=true
           try{return await now.action('track_position',{entry:now.game.current_id,slot:now.game.slot,
-            tracking_revision:state.revision,mode:now.game.rehearsal&&diagnostic?.relocalizedFrom===state.position?'auto_relocalize':'auto_move',position,session,
-            ...(now.game.rehearsal&&diagnostic?.relocalizedFrom===state.position?{relocalized_from:state.position}:{})})}
+            tracking_revision:state.revision,mode:diagnostic?.relocalizedFrom===state.position?'auto_relocalize':'auto_move',position,session,
+            ...(diagnostic?.relocalizedFrom===state.position?{relocalized_from:state.position}:{})})}
           finally{running.inFlight=false}
         },
         onEvent:(kind,item)=>{
@@ -233,7 +247,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
       // Request the microphone while the explicit button activation is fresh,
       // then acquire the authenticated writer. No result is sent before the grant.
       const now=latest.current
-      if(now.identity!==running.identity||!now.connected||now.game.tracking.revision!==current.game.tracking.revision){
+      if(now.identity!==running.identity||!now.connected||now.game.tracking.revision!==current.game.tracking.revision||(running.remoteStream&&now.remoteStream!==running.remoteStream)){
         stop('The passage changed. Start again or use manual tracking.');return
       }
       const ok=await now.action('track_position',trackingDetails(now.game,'start_auto',{session}))
@@ -246,38 +260,55 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     }
   }
   const remoteAutomatic=game.tracking?.mode==='automatic'&&!active
+  function chooseSource(value){
+    if(active||testing)return
+    setSource(value)
+    if(value==='participant'){setRemoteArmed(true);stopMicTest()}
+    else{remote.stop?.();setRemoteArmed(false)}
+  }
   return <section className="qr-auto-tracking" aria-label="Voice tracking">
+    {!game.rehearsal&&<div className="qr-voice-settings-grid">
+      <label className="cc-field">Microphone source<select value={source} disabled={active||testing||remoteAutomatic} onChange={e=>chooseSource(e.target.value)}>
+        <option value="host">Host / external microphone</option>
+        <option value="participant">Participant’s own device</option>
+      </select></label>
+      {remoteSelected&&<div role="status" className="qr-voice-status">
+        <strong>{remote.stream?'Participant microphone connected':'Participant microphone not connected'}</strong>
+        <span>{remote.error||remote.status||'Ask the participant to enable their microphone.'}</span>
+        {!active&&!remote.stream&&<button type="button" className="cc-button" onClick={()=>{if(remoteArmed)remote.retry?.();else setRemoteArmed(true)}}>Reconnect participant microphone</button>}
+      </div>}
+    </div>}
     <div className="qr-voice-control-row">
       <div className="qr-voice-status"><strong>{active&&modelStatus==='loading'?'Preparing voice tracking':active?'Voice tracking active':remoteAutomatic?'Voice tracking on another device':'Voice tracking off'}</strong>
         <span role="status">{status||modelMessage||'Manual following available'}</span>
         {active&&fallbackInput&&<small>Using system default microphone (preferred input unavailable)</small>}
         {(active||testing)&&<meter min="0" max="1" value={Number.isFinite(level)?Math.max(0,Math.min(1,(level+70)/70)):0} aria-label="Participant microphone level"/>}
       </div>
-      {!active&&!remoteAutomatic&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused||modelStatus==='loading'} onClick={()=>start('quran')}>Start voice tracking</button>}
+      {!active&&!remoteAutomatic&&<button className="cc-primary" type="button" disabled={busy||!connected||game.tracking.paused||modelStatus==='loading'||(remoteSelected&&!remote.stream)} onClick={()=>start('quran')}>Start voice tracking</button>}
       {(active||remoteAutomatic)&&<button type="button" className="cc-button" onClick={manual}>{active?'Pause voice tracking':'Take over manually'}</button>}
     </div>
     {modelStatus==='loading'&&<div role="status" className="qr-voice-preparing">{modelMessage}<button type="button" className="cc-button" onClick={()=>{cancelPrepare();stop('Preparation cancelled.')}}>Cancel</button></div>}
     <details className="qr-voice-settings"><summary>Microphone &amp; advanced settings</summary>
       <div className="qr-voice-settings-grid">
-        <label className="cc-field">Participant microphone<select value={deviceId} disabled={active||testing} onChange={e=>{setDeviceId(e.target.value);rememberMicrophone(e.target.value)}}>
+        <label className="cc-field">Host / external microphone<select value={deviceId} disabled={active||testing||remoteSelected} onChange={e=>{setDeviceId(e.target.value);rememberMicrophone(e.target.value)}}>
           <option value="">System default</option>{deviceId&&!devices.some(d=>d.id===deviceId)&&<option value={deviceId}>Previously selected input</option>}
           {devices.filter(d=>d.id).map(d=><option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
-        <button type="button" className="cc-button" disabled={active} onClick={testMic}>{testing?'Stop microphone test':'Test participant microphone'}</button>
+        <button type="button" className="cc-button" disabled={active||remoteSelected} onClick={testMic}>{testing?'Stop microphone test':'Test participant microphone'}</button>
         <label className="cc-field">Recognition model<select value={tier} disabled={active||modelStatus==='loading'} onChange={e=>chooseTier(e.target.value)}><option value="lite">Standard · 25 MB</option><option value="full">Enhanced · 68 MB</option></select></label>
       </div>
-      <label className="cc-check"><input type="checkbox" checked={cleanup} disabled={active||testing} onChange={e=>{setCleanup(e.target.checked);try{localStorage.setItem('dic-mic-cleanup-v1',e.target.checked?'yes':'no')}catch{}}}/> Browser room-noise and echo reduction (optional)</label>
-      <p>Use the participant’s close microphone or mixer feed, not the room speakers. Pause while judges intervene. Audio stays on this device and never changes scores. Model assets are verified and reused on this browser where storage permits.</p>
+      <label className="cc-check"><input type="checkbox" checked={cleanup} disabled={active||testing||remoteSelected} onChange={e=>{setCleanup(e.target.checked);try{localStorage.setItem('dic-mic-cleanup-v1',e.target.checked?'yes':'no')}catch{}}}/> Browser room-noise and echo reduction (optional)</label>
+      <p>Use the participant’s close microphone or mixer feed, not the room speakers. Pause while judges intervene. Recognition runs locally on the host and never changes scores. With a participant-device microphone, audio travels directly to this host and is not stored. Model assets are verified and reused on this browser where storage permits.</p>
       {game.rehearsal&&<p>The whole passage is searched; identical phrases may need more spoken context. Switch to manual immediately if the position is uncertain.</p>}
       {['idle','failed'].includes(modelStatus)&&<details><summary>Local model file (optional)</summary><p>Only needed when downloads are unavailable.</p><a href={modelUrl(tier)} target="_blank" rel="noreferrer">Download verified Tilawa model</a><label className="cc-field">Local model file<input type="file" accept=".onnx" disabled={active||!connected} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void prepareModel(file).catch(()=>{})}}/></label></details>}
       {game.rehearsal&&!active&&<details><summary>Test with a private recitation file</summary><p>Runs through the capture worklet and inference queue, not the physical microphone.</p><label className="cc-field">Choose recitation audio<input type="file" accept="audio/*,.wav,.mp3,.ogg" disabled={busy||!connected||game.tracking.paused} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void start('quran',file)}}/></label></details>}
-      <details><summary>Alternative device speech recognition</summary>
+      {game.rehearsal&&<details><summary>Alternative device speech recognition</summary>
         {!availability&&<button type="button" className="cc-button" disabled={checking||!connected} onClick={check}>Check local Arabic support</button>}
         {availability==='unsupported'&&<p role="status">Verified on-device Arabic recognition unavailable.</p>}
         {availability==='unavailable'&&<p role="status">Local Arabic language pack unavailable.</p>}
         {availability==='downloadable'&&<button type="button" className="cc-button" disabled={checking} onClick={install}>Install local Arabic pack</button>}
         {availability==='downloading'&&<button type="button" className="cc-button" disabled={checking} onClick={check}>Check pack again</button>}
         {availability==='available'&&!active&&<button className="cc-button" type="button" disabled={busy||!connected||game.tracking.paused} onClick={()=>start('native')}>Start experimental device recognition</button>}
-      </details>
+      </details>}
     </details>
   </section>
 }

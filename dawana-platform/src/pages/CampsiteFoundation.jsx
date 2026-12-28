@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { getOperationsData } from '../services/operationsApi'
 import { campsiteModules, campsiteMetricValue, campsiteOverviewPath } from '../services/campsiteModules'
 import { HelpDetails } from '../components/operations/OperationsControls'
+import FinanceSummaryPanel from '../components/operations/FinanceSummaryPanel'
 
 export function PlannedCampsiteModule({ moduleKey, user }) {
   const module = campsiteModules[moduleKey]
@@ -39,7 +40,7 @@ export function CampsiteMetrics({ metrics, definitions }) {
   </section>
 }
 
-export default function CampsiteFoundation() {
+export default function CampsiteFoundation({ user } = {}) {
   const edition = ''
   const [state, setState] = useState({ data: null, error: '', path: '' })
   const [refresh, setRefresh] = useState(0)
@@ -52,7 +53,7 @@ export default function CampsiteFoundation() {
     const controller = new AbortController()
     getOperationsData(path, { signal: controller.signal })
       .then(data => { if (live) setState({ data, path, error: '' }) })
-      .catch(error => { if (live) setState(old => ({ data: old.path === path ? old.data : null, path, error: error.message })) })
+      .catch(error => { if (live) setState(old => ({ data: old.path === path && ![401,403].includes(error.status) ? old.data : null, path, error: error.message })) })
     return () => { live = false; controller.abort() }
   }, [path, refresh])
   const loading = path && state.path !== path
@@ -62,12 +63,13 @@ export default function CampsiteFoundation() {
   const phase = clock?.stage || 'unknown'
   const guidance = {before:"Registration, verification and camper readiness",arrival:"Check-in, identification and house allocation",during:"Programme, announcements and house competition",final:"Final-day feedback, departures and reporting",after:"Review the edition’s records and reports"}[phase]
   return <div className="camp-command-centre" data-phase={phase}>
-    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div></div>
+    <div className="ops-page-heading"><div><span className="ops-eyebrow">DIC staff workspace</span><h1>Camp command centre</h1><p>{guidance || "Your camp information at a glance."}</p></div>{user?.can_access_campsite && user.permissions?.camper_account_recovery && <Link className="ops-button ops-button-secondary" to="/dic/operations/camper-account-recovery">Camper Account Recovery</Link>}</div>
     {error && !data ? <section className="ops-error" role="alert"><p>{error}</p><button className="ops-button ops-button-secondary" onClick={() => { setState({ data: null, error: '', path: '' }); setRefresh(value => value+1) }}>Retry overview</button></section>
       : loading || !data ? <section className="ops-panel" aria-busy="true" role="status">Loading authorised campsite information…</section>
         : <>
           {!data.edition ? <section className="ops-panel"><h2>No camp edition configured</h2><p>An authorised administrator must configure the camp before operational metrics are available.</p></section>
             : <><CampCountdown edition={data.edition} staff compact /><ArrivalMonitor edition={data.edition.id} data={data.arrival} error={error}/><h2 className="command-section-title">Other camp essentials</h2><CampsiteMetrics metrics={data.metrics} definitions={data.definitions} />
+              {user?.can_access_campsite && user?.permissions?.finance && <FinanceSummaryPanel key={user.id} edition={data.edition.id} allowed />}
               </>}
         </>}
   </div>

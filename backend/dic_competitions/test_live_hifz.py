@@ -157,7 +157,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 self.assertNotIn(session, str(projector.get(play).data))
                 self.assertNotIn(session, str(desks[1].get(desk_path).data))
                 movement = dict(slot=slot, mode='auto_move', session=session, tracking_revision=5, position=4)
-                post(desks[0], desk_path, 'track_position', expected=400, **movement)
+                post(desks[0], desk_path, 'track_position', expected=403, **movement)
                 post(staff, path, 'track_position', expected=400, **dict(movement, transcript='not allowed'))
                 post(staff, path, 'track_position', expected=400, **dict(movement, position=99))
                 projector_initial = projector.get(play + '?sync=full').data
@@ -187,19 +187,20 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 post(desks[0], desk_path, 'track_position', slot=slot, mode='move',
                      position=2, tracking_revision=6)
                 post(staff, path, 'track_position', expected=400, **dict(movement, tracking_revision=7))
-                post(desks[0], desk_path, 'track_position', **dict(auto, tracking_revision=7))
-                post(desks[0], desk_path, 'track_position', **dict(movement, tracking_revision=8, position=5))
+                post(desks[0], desk_path, 'track_position', expected=403, **dict(auto, tracking_revision=7))
+                post(staff, path, 'track_position', **dict(auto, tracking_revision=7))
+                post(staff, path, 'track_position', **dict(movement, tracking_revision=8, position=5))
                 post(staff, path, 'pause')
                 post(staff, path, 'resume')
                 after_pause = projector.get(play).data['tracking']
                 self.assertNotIn('mode', after_pause)
-                post(desks[0], desk_path, 'track_position', expected=400,
+                post(staff, path, 'track_position', expected=400,
                      **dict(movement, tracking_revision=after_pause['revision']))
                 self.assertEqual(projector.get(play).data['tracking']['position'], 5)
                 self.assertEqual(desks[0].get(desk_path).data['my_question']['scores'], before)
                 # Host disable is independent of scores and does not depend on a
                 # potentially stale game version from before a microphone write.
-                post(desks[0], desk_path, 'track_position',
+                post(staff, path, 'track_position',
                      **dict(auto, tracking_revision=after_pause['revision']))
                 state_before_disable = projector.get(play).data['tracking']
                 response = staff.post(path, {'action':'configure_auto_tracking','version':0,'enabled':False},
@@ -210,7 +211,7 @@ class LiveHifzTests(PortalFixtures, TestCase):
                 self.assertEqual(disabled['position'], state_before_disable['position'])
                 self.assertNotIn('mode', disabled)
                 self.assertFalse(desks[0].get(desk_path).data['automatic_tracking_enabled'])
-                post(desks[0], desk_path, 'track_position', expected=400,
+                post(staff, path, 'track_position', expected=400,
                      **dict(movement, tracking_revision=disabled['revision'], position=7))
                 post(desks[0], desk_path, 'track_position', slot=slot, mode='move',
                      position=6, tracking_revision=disabled['revision'])
@@ -272,6 +273,16 @@ class LiveHifzTests(PortalFixtures, TestCase):
             self.assertEqual(staff.get(path).data['question_submissions'], 3)
             self.assertNotIn('judge_submissions', desks[0].get(desk_path).data)
             self.assertNotIn('results', projector.get(play).data)
+        self.assertEqual(staff.get(path).data['assessment_submissions'], [])
+        post(staff, path, 'publish', expected=400)
+        for desk in desks[:3]:
+            self.assertEqual(len(desk.get(desk_path).data['my_review']), 4)
+            post(desk, desk_path, 'submit_assessment')
+            post(desk, desk_path, 'submit_assessment')
+        self.assertEqual(Audit.objects.filter(event_id=pk, action='submit_assessment').count(), 3)
+        post(staff, path, 'publish', expected=400)
+        post(staff, path, 'finalize_results')
+        self.assertNotIn('results', projector.get(play).data)
         post(staff, path, 'publish')
         self.assertEqual(participant.get(play).status_code, 404)
         self.assertEqual(projector.get(play).data['results'][0]['score'], 92.54)

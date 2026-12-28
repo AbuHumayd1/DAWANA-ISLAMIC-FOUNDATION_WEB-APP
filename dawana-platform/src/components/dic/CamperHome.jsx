@@ -44,6 +44,7 @@ const tiles = [
   { label: 'Meals', detail: 'Something good is coming', icon: 'meals', view: 'day', type: 'food', tone: 'amber' },
   { label: 'House Arena', detail: 'Together, every point matters', icon: 'arena', view: 'arena', tone: 'lavender' },
   { label: 'My Digital ID', detail: 'Your identity. Your camp.', icon: 'id', view: 'digital-id', tone: 'sky' },
+  { label: 'Learning Resources', detail: 'Slides & lecture recordings', icon: 'learning', view: 'learning', tone: 'mint' },
   { label: 'Discover', detail: 'Learn, connect & explore', icon: 'explore', view: 'explore', tone: 'coral' },
   { label: 'Feedback', detail: 'Your voice belongs here', icon: 'feedback', view: 'feedback', tone: 'yellow' },
 ]
@@ -69,10 +70,11 @@ export default function CamperHome({ participant, data, scoreState, onNavigate, 
   const tutor = participant.registration_basis === 'tutor'
   return <>
     <section className="cp-welcome"><div className="cw-hero-copy"><span className="cp-kicker">DIC CAMPER WORLD</span><h1>As-salāmu ʿalaykum,<br /><span>{participant.name}.</span></h1><p>Welcome to your DIC experience.</p></div>{camp?.camp_start_date && camp?.camp_end_date ? <CamperWelcomeClock camp={camp} /> : <div className="cw-hero-art" aria-hidden="true"><span>✦</span><Icon name="camp" /><span>☾</span></div>}<div className="cp-hero-status"><span><Icon name="day" /><small>Your journey</small><strong>{campDayLabel(published.data)}</strong></span>{!tutor && <span><Icon name="points" /><small>Verified points</small><strong>{data?.ready ? data.total : 'Not yet available'}</strong></span>}<span><Icon name={tutor ? 'explore' : 'arena'} /><small>{tutor ? 'Your role' : 'Your house'}</small><strong>{tutor ? 'Camp tutor' : house || 'Awaiting house allocation'}</strong></span></div></section>
-    {!tutor && <CamperQuran key={participant.registration_item_id} participant={participant} />}
-    {!tutor && <CamperKahoot participant={participant} />}
+    {!tutor && <button type="button" className="cp-card cp-link-card gratitude-home-link" onClick={() => onNavigate('gratitude')}><span className="gratitude-home-icon"><Icon name="feedback" /></span><span><strong>Night of Gratitude</strong><small>Every blessing has a story.</small></span><span aria-hidden="true">→</span></button>}
+    {!tutor && <CamperQuran key={"quran-"+participant.registration_item_id} participant={participant} />}
+    {!tutor && <CamperKahoot key={"kahoot-"+participant.registration_item_id} participant={participant} />}
     <FeatureTiles onNavigate={onNavigate} Icon={Icon} tutor={tutor} />
     <div className="cp-home-columns"><ProgrammePreview {...published} onRetry={published.retry} onNavigate={onNavigate} />{!tutor && <section className="cp-card cp-championship"><div className="cp-card-title"><div><span className="cp-kicker">THE SPIRIT OF TOGETHERNESS</span><h2>House championship</h2></div><button onClick={() => onNavigate('arena')}>View arena</button></div>{scoreState}<Arena data={data} house={house} compact /></section>}</div>
-    <CampUpdates key={participant.registration_item_id} item={participant.registration_item_id} compact onReadMore={() => onNavigate('announcements')} />
+    <CampUpdates key={"updates-"+participant.registration_item_id} item={participant.registration_item_id} compact onReadMore={() => onNavigate('announcements')} />
   </>
 }

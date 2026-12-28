@@ -139,3 +139,20 @@ test('mobile structure scopes controls tables history and readable previews to m
   assert.match(css, /white-space:pre-wrap/)
   assert.match(css, /:focus-visible/)
 })
+
+test('publish-eligible composer offers a direct review path while editors retain draft-only access', () => {
+  const props = { onSave() {}, onCancel() {} }
+  const editor = render('AnnouncementEditor', props)
+  const publisher = render('AnnouncementEditor', { ...props, canPublish:true })
+  assert.match(editor, /Schedule \(optional\)/)
+  assert.match(editor, /<details class="cm-announcement-options"/)
+  assert.doesNotMatch(editor, /Review &amp; publish/)
+  assert.match(publisher, /value="review"/)
+  assert.match(publisher, /Review &amp; publish/)
+  assert.match(publisher, /Save draft/)
+  const source = read('../pages/CampManagement.jsx')
+  assert.match(source, /saved\?\.id && saved\?\.version && saved\.status === 'draft'\) setPublication\(saved\)/)
+  assert.match(source, /<OperationsDialog key=\{publication/)
+  assert.match(source, /AnnouncementEditor[^\n]+canPublish=\{canPublish\}/)
+  assert.doesNotMatch(source, /Reload records \/ close editors/)
+})

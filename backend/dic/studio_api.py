@@ -53,7 +53,7 @@ LIBRARIES = {
     'appearances': (LecturerAppearance, 'lecturerappearance', 'topic'),
     'activities': (CampActivity, 'campactivity', 'title'),
 }
-VIEW_GRANTS = tuple('dic.view_' + model for _, model, _ in LIBRARIES.values())
+VIEW_GRANTS = tuple('dic.view_' + model for _, model, _ in LIBRARIES.values()) + ('dic_presentations.view_presentation',)
 ACTION_GRANTS = ('dic.publish_campphotograph', 'dic.publish_campvideo',
                  'dic.publish_lecturerecording', 'dic.publish_campflyer',
                  'dic.publish_promovideo', 'dic.publish_campactivity')
@@ -68,6 +68,7 @@ def profile(user):
     return {'display_name': user.get_full_name() or user.get_username(),
             'username': user.get_username(),
             'owner': bool(user.is_superuser),
+            'can_view_presentations': bool(user.has_perm('dic_presentations.view_presentation')),
             'can_manage_catalogue': bool(user.is_superuser or user.has_perm('dic.manage_studio_assets')),
             'can_publish_destinations': bool(user.is_superuser or user.has_perm('dic.publish_studio_placements')),
             'libraries': [key for key, (_, model, _) in LIBRARIES.items()

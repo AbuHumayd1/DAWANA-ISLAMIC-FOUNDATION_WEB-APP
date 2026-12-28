@@ -105,6 +105,9 @@ export default function ParticipantPortal() {
   const [loginOpen, setLoginOpen] = useState(false)
   const [rememberDevice, setRememberDevice] = useState(false)
   const [capabilities, setCapabilities] = useState(null)
+  const [capabilityFailed, setCapabilityFailed] = useState(false)
+  const [checkingCapabilities, setCheckingCapabilities] = useState(true)
+  const [capabilityAttempt, setCapabilityAttempt] = useState(0)
   const [contact, setContact] = useState('')
   const [challenge, setChallenge] = useState(null)
   const [code, setCode] = useState('')
@@ -184,11 +187,22 @@ export default function ParticipantPortal() {
   }
   useEffect(() => {
     const controller = new AbortController()
+    setCheckingCapabilities(true)
+    setCapabilityFailed(false)
     participantRequest('/auth/capabilities/', undefined, { signal: controller.signal, notifyExpiry: false })
-      .then(data => { if (!controller.signal.aborted) setCapabilities(data) })
-      .catch(() => { if (!controller.signal.aborted) setError('Could not load sign-in options. Please retry.') })
+      .then(data => {
+        if (controller.signal.aborted) return
+        if (typeof data?.accounts?.enabled !== 'boolean') throw new Error('Invalid sign-in options.')
+        setCapabilities(data)
+      })
+      .catch(failure => {
+        if (controller.signal.aborted) return
+        if (failure.status === 429) setRetryUntil(current => Math.max(current, failure.retryAt || Date.now() + 60000))
+        else setCapabilityFailed(true)
+      })
+      .finally(() => { if (!controller.signal.aborted) setCheckingCapabilities(false) })
     return () => controller.abort()
-  }, [sessionAttempt])
+  }, [capabilityAttempt])
   useEffect(() => {
     if (!loginOpen && !challenge) return undefined
     const options = new AbortController()
@@ -219,7 +233,9 @@ export default function ParticipantPortal() {
     // protected requests still publish expiry and clear all sensitive UI state.
     if (!participantSessionClosed() || oauthReturned) read(ticket, '/enrollments/', undefined, { notifyExpiry: false }).then((result) => {
       assertAccess(ticket)
-      if (participantSessionAbsent(result)) { clearSensitive(); setError(''); setNotice(''); return }
+      // An anonymous startup result is not a logout. Keep any sign-in or
+      // booking verification fields the camper entered while the check ran.
+      if (participantSessionAbsent(result)) { setError(''); return }
       deadline.current = participantExpiry(result)
       assertAccess(ticket)
       if (oauthReturned) reopenParticipantSession()
@@ -229,9 +245,10 @@ export default function ParticipantPortal() {
       setProfile(result); setOrders(orders); setCamperPhase('ready')
     }).catch((e) => { if (access.current(ticket) && e.status !== 403 && e.status !== 401) {
       if (e.status === 429) setRetryUntil(current => Math.max(current, e.retryAt || Date.now() + 60000))
-      else setError(e.message)
+      else setError('Could not check your existing session. You can still sign in.')
     } })
       .finally(() => { if (access.current(ticket)) setChecking(false) })
+    else setChecking(false)
     return () => { access.invalidate(); unsubscribe(); window.removeEventListener('participant-session-expired', expire) }
   }, [access, assertAccess, clearSensitive, read, sessionAttempt, oauthReturned, returnCamper])
   useEffect(() => {
@@ -244,8 +261,11 @@ export default function ParticipantPortal() {
   const perform = async (action) => {
     if (actionPending.current || Date.now() < retryUntil) return
     actionPending.current = true
+    // Intentional credential/recovery actions supersede the startup probe.
+    // The generation guard prevents a late anonymous or old-session response
+    // from replacing the new authorised state, even if transport ignores abort.
     const ticket = access.begin()
-    setBusy(true); setError(''); setRetryUntil(0)
+    setChecking(false); setBusy(true); setError(''); setRetryUntil(0)
     try { await action(ticket) } catch (e) { if (access.current(ticket) && e.name !== 'AbortError') {
       if (e.status === 429) { setRetryUntil(e.retryAt || Date.now() + 60000); setNotice('') }
       else setError(e.message)
@@ -275,8 +295,11 @@ export default function ParticipantPortal() {
       reopenParticipantSession(); setLogoutFailed(false)
       assertAccess(ticket)
       setCode(''); setChallenge(null); setContact(''); setReference(''); setNotice('')
-      await load(ticket)
-      assertAccess(ticket); setProfile(result)
+      // A verified session and enrolment retrieval are separate steps.
+      // A transient lookup failure can be retried without re-entering credentials.
+      if (capabilities?.accounts?.enabled !== true) setCapabilityAttempt(value => value + 1)
+      setProfile(result); await load(ticket)
+      assertAccess(ticket)
     })
   }
   const logout = () => {
@@ -303,29 +326,43 @@ export default function ParticipantPortal() {
     window.scrollTo(0, 0)
   })
 
+  const retryCapabilities = () => {
+    if (Date.now() < retryUntil || actionPending.current || checkingCapabilities) return
+    setCheckingCapabilities(true); setCapabilityAttempt(value => value + 1)
+  }
   const retryAccess = () => {
     if (Date.now() < retryUntil || actionPending.current) return
     setRetryUntil(0); setError('')
     if (deliveryPhase === 'error') { setDeliveryPhase('loading'); setDeliveryError(''); setDeliveryAttempt(value => value + 1) }
-    if (!profile) setSessionAttempt(value => value + 1)
+    if (!profile) {
+      retryCapabilities()
+      if (!checking) {
+        access.invalidate()
+        setChecking(true); setSessionAttempt(value => value + 1)
+      }
+    }
   }
   const recoverAccount = (intent) => {
     access.invalidate(); clearSensitive(); setLoginOpen(true); setError('')
     if (intent === 'setup') setChannel('email')
     setNotice(intent === 'reset' ? 'Verify the booking contact below, then set a new password in Sign-in settings.' : 'Verify the booking contact below, then create or link your sign-in account in Sign-in settings.')
   }
-  const passwordLogin = credentials => perform(async ticket => {
-    const result = await read(ticket, '/auth/password/login/', credentials, { notifyExpiry: false })
-    deadline.current = participantExpiry(result); reopenParticipantSession(); setLogoutFailed(false)
-    setNotice(''); await load(ticket); assertAccess(ticket); setProfile(result)
-  })
+  const passwordLogin = credentials => {
+    if (capabilities?.accounts?.enabled === false) return
+    return perform(async ticket => {
+      const result = await read(ticket, '/auth/password/login/', credentials, { notifyExpiry: false })
+      deadline.current = participantExpiry(result); reopenParticipantSession(); setLogoutFailed(false)
+      if (capabilities?.accounts?.enabled !== true) setCapabilityAttempt(value => value + 1)
+      setNotice(''); setProfile(result); await load(ticket); assertAccess(ticket)
+    })
+  }
   const transitionCredentials = credentials => perform(async ticket => {
     const result = await read(ticket, '/auth/credentials/transition/', credentials, { notifyExpiry: false })
     setNotice(result.detail)
   })
 
   const replyCount = useCamperReplyCount(profile ? selectedCamper(orders, selection)?.participant.registration_item_id : null)
-  if (!launchReady || checking || camperPhase === 'loading') return <LaunchSplash />
+  if (!launchReady || (profile && camperPhase === 'loading')) return <LaunchSplash />
   if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state"><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
   const noticeBanner = notice && !retryUntil && <div className="cp-auth-toast" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>
   return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : !profile ? authTheme : undefined}>
@@ -334,10 +371,11 @@ export default function ParticipantPortal() {
     <div className="cw-auth-content">
     <div className="participant-page-heading cw-auth-heading"><div className="cw-auth-utility"><Link to="/">← Dawana website</Link><button type="button" onClick={toggleAuthTheme} aria-label={authTheme==='dark'?'Switch to light mode':'Switch to dark mode'} aria-pressed={authTheme==='dark'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">{authTheme==='dark'?<><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></>:<path d="M20 15A8.5 8.5 0 0 1 9 4a9 9 0 1 0 11 11Z"/>}</svg></button></div><LaunchBrand/><div className="cp-auth-title"><h1>Your journey begins here.</h1><p>Reconnect with faith and step into your camp experience.</p></div></div>
     {(loginOpen || challenge || Boolean(error) || retryUntil > 0) && <ParticipantAuthStatus retryUntil={retryUntil} now={now} error={error} phase={deliveryPhase} channels={channels} deliveryError={deliveryError} onRetry={retryAccess} />}
+    {checking && !busy && !error && !retryUntil && <p role="status" className="participant-notice">Checking your existing session…</p>}
     {noticeBanner}
     {logoutFailed && <button className="button" disabled={loggingOut} onClick={logout}>{loggingOut?'Signing out…':'Retry server sign-out'}</button>}
     <div className="participant-access-panel">{challenge && <><h2>Check your inbox</h2><p>Enter the six-digit code sent through {channels.find(c => c.value === channel)?.label || 'your selected channel'} if your booking details match.</p></>}
-      {!challenge && <PortalCredentialLogin capabilities={capabilities} recoveryAvailable={deliveryPhase === 'ready' && channels.some(c => c.available)} recoveryLoading={loginOpen && deliveryPhase === 'loading'} onCheckRecovery={!loginOpen && deliveryPhase === 'loading' ? () => recoverAccount('reset') : undefined} busy={busy || loggingOut || now < retryUntil} onLogin={passwordLogin} onRecover={recoverAccount} onTransition={transitionCredentials} />}
+      {!challenge && <PortalCredentialLogin capabilities={capabilities} capabilityFailed={capabilityFailed && !error && !retryUntil} checkingCapabilities={checkingCapabilities} onRetryCapabilities={retryCapabilities} recoveryAvailable={deliveryPhase === 'ready' && channels.some(c => c.available)} recoveryLoading={loginOpen && deliveryPhase === 'loading'} onCheckRecovery={!loginOpen && deliveryPhase === 'loading' ? () => recoverAccount('reset') : undefined} busy={busy || loggingOut || now < retryUntil} onLogin={passwordLogin} onRecover={recoverAccount} onTransition={transitionCredentials} />}
       <PortalLoginChoices showGoogle={false} open={loginOpen || Boolean(challenge)} onVerify={() => { if (challenge) { setChallenge(null); setCode(''); setNotice(''); setLoginOpen(false) } else setLoginOpen(value => !value) }} />
       {(loginOpen || challenge) && <form id="cp-booking-verification" onSubmit={challenge ? verify : requestCode}>
         {!challenge ? <><label>Booking reference<input required value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" placeholder="Full reference from your registration" /></label><label>Contact channel<select required value={channel} onChange={(e) => setChannel(e.target.value)}><option value="" disabled>Select a configured channel</option>{channels.map((c) => <option key={c.value} value={c.value} disabled={!c.available}>{c.label}{!c.available ? ' — unavailable' : ''}</option>)}</select></label><label>Registered primary contact<input required maxLength={254} type={channel === 'email' ? 'email' : 'tel'} value={contact} onChange={(e) => setContact(e.target.value)} autoComplete={channel === 'email' ? 'email' : 'tel'} /></label></> : <label>Six-digit verification code<input required autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} /></label>}

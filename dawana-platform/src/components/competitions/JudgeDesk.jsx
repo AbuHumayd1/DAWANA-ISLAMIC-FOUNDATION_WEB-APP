@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { createStatePoll, competitionPollDelay, clearJudgeInvite, judgeRequest, readJudgeInvite } from './competitionApi'
+import { createStatePoll, competitionPollDelay, clearJudgeInvite, judgeRequest, readJudgeInvite, publicGame } from './competitionApi'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
 import { MarkForm, RecitationDesk } from './Recitation'
 import './competition.css'
 import './competitionRedesign.css'
@@ -8,7 +9,8 @@ import './competitionRedesign.css'
 export default function JudgeDesk() {
   const {id} = useParams()
   const path = id+'/'
-  const [invite,setInvite] = useState(()=>readJudgeInvite(id))
+  const [shared,setShared] = useState(()=>new URLSearchParams(window.location.hash.slice(1)).get('join'))
+  const [invite,setInvite] = useState(()=>shared ? null : readJudgeInvite(id))
   const [inviteRejected,setInviteRejected] = useState(false)
   const [game,setGame] = useState(null)
   const [loading,setLoading] = useState(true)
@@ -20,10 +22,23 @@ export default function JudgeDesk() {
   const inFlight = useRef(false)
   const acceptedVersion = useRef(-1)
   const inviteRef = useRef(invite)
+  const accessEpoch = useRef(0)
 
   useEffect(()=>{
     function changeLink() {
-      if (!new URLSearchParams(window.location.hash.slice(1)).has('token')) return
+      const params = new URLSearchParams(window.location.hash.slice(1))
+      if (params.has('join')) {
+        inviteRef.current=null
+        setShared(params.get('join'))
+        setInvite(null)
+        setGame(null)
+        setPending(null)
+        setError('')
+        setConnected(false)
+        return
+      }
+      if (!params.has('token')) return
+      setShared(null)
       const next = readJudgeInvite(id)
       inviteRef.current = next
       acceptedVersion.current = -1
@@ -50,49 +65,74 @@ export default function JudgeDesk() {
   }
 
   useEffect(()=>{
+    if(shared) {setLoading(false);return}
+    const epoch=++accessEpoch.current
     const controller = new AbortController()
     const fetchState=createStatePoll(suffix=>judgeRequest(suffix,null,controller.signal,invite))
-    let timer
     async function poll() {
-      timer=null
+      const started = performance.now()
       try {
         const next = await fetchState(path)
-        if (controller.signal.aborted || inviteRef.current!==invite) return
+        if (controller.signal.aborted || inviteRef.current!==invite) return null
         accept(next)
         setConnected(true)
-        timer = setTimeout(poll, competitionPollDelay(next.question_scoring ? 650 : 1200,next))
+        return competitionPollDelay(competitionRefreshDelay(next,"judge",next.question_scoring ? 650 : 1200,performance.now()-started),next)
       } catch (err) {
-        if (controller.signal.aborted || inviteRef.current!==invite) return
+        if (controller.signal.aborted || inviteRef.current!==invite) return null
         setConnected(false)
         if ([401,403,404,410].includes(err.status)) {
+          ++accessEpoch.current
           setGame(null)
           setPending(null)
           if (invite) {
             clearJudgeInvite(id)
             setInviteRejected(true)
           }
+          return null
         }
-        else timer = setTimeout(poll, 2400)
+        return 2400
       } finally {
         if (!controller.signal.aborted&&inviteRef.current===invite) setLoading(false)
       }
     }
-    function visible() {
-      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
-    }
+    const loop=createRefreshLoop(poll)
+    const signal=openCompetitionWakeup(id, version=>{if(version>acceptedVersion.current)loop.wake()})
+    function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
-    poll()
-    return ()=>{document.removeEventListener('visibilitychange',visible);controller.abort();clearTimeout(timer)}
-  },[id,path,retry,invite])
+    loop.start()
+    return ()=>{document.removeEventListener('visibilitychange',visible);controller.abort();loop.stop();signal.close();if(accessEpoch.current===epoch)++accessEpoch.current}
+  },[id,path,retry,invite,shared])
 
   async function run(work) {
-    if (inFlight.current) return false
+    if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setError('')
-    try { await work(); return true }
-    catch (err) { setError(err.message); return false }
+    try { await work() }
+    catch (err) { setError(err.message) }
     finally { inFlight.current=false;setBusy(false) }
+  }
+
+  function joinShared(event) {
+    event.preventDefault()
+    const code = new FormData(event.currentTarget).get('code').trim().toUpperCase()
+    return run(async()=>{
+      const joined = await publicGame('/judges/'+path+'join/',shared,{code})
+      // The one-time code isn't retained; only the assigned event capability.
+      let fragment=''
+      try {sessionStorage.setItem('dic-judge-invite:'+id,joined.token)} catch {
+        // Match existing invitation fallback: retain the secret in the fragment,
+        // which is not sent as part of HTTP requests, if storage is unavailable.
+        fragment='#token='+encodeURIComponent(joined.token)
+      }
+      inviteRef.current=joined.token
+      acceptedVersion.current=-1
+      window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search+fragment)
+      setInvite(joined.token)
+      setShared(null)
+      setLoading(true)
+      setRetry(value=>value+1)
+    })
   }
 
   function signIn(event) {
@@ -106,34 +146,20 @@ export default function JudgeDesk() {
     })
   }
 
-  async function action(action, details) {
-    if(action==='track_position'&&details.mode==='auto_move'){
-      // Automatic highlighting must not set the marking desk's busy lock.
-      // The server serializes the independent tracking and marking writes.
-      try{
-        const next=await judgeRequest(path,{action,version:game.version,...details},null,invite)
-        if(inviteRef.current!==invite||next.tracking_only!==true)return false
-        if(next.version>=acceptedVersion.current){
-          acceptedVersion.current=next.version
-          setGame(previous=>previous&&previous.id===next.id&&previous.current_id===next.entry&&
-            previous.slot===next.slot&&previous.version<=next.version?
-            {...previous,version:next.version,tracking:next.tracking}:previous)
-        }
-        return true
-      }catch{return false}
-    }
+  function action(action, details) {
+    const epoch=accessEpoch.current
     return run(async ()=>{
       if(['mark_question','official_intervention'].includes(action)) setPending({...details,_type:action})
       let next
       try {
         next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
       } catch (failure) {
-        if (inviteRef.current!==invite) throw failure
+        if (inviteRef.current!==invite || epoch!==accessEpoch.current) return
         if (failure.status && failure.status < 500) setPending(null)
         if (invite && [401,403,404,410].includes(failure.status)) setRetry(value=>value+1)
         throw failure
       }
-      if (inviteRef.current!==invite) throw new Error('Judging invitation changed.')
+      if (inviteRef.current!==invite || epoch!==accessEpoch.current) return
       if(['mark_question','official_intervention'].includes(action)) setPending(null)
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
@@ -150,7 +176,11 @@ export default function JudgeDesk() {
     </header>
     {error&&<p role="alert" className="cc-alert">{error}</p>}
     {pending&&<button className="cc-button" disabled={busy||!connected} onClick={()=>{const {_type,...details}=pending;action(_type||'mark_question',details)}}>Retry unconfirmed mark</button>}
-    {loading ? <p role="status">Opening the judging desk…</p> : !game && invite ?
+    {shared ? <form className="cc-card" onSubmit={joinShared}>
+      <h2>Join judging session</h2><p>Enter your private judge code from the host.</p>
+      <label className="cc-field">Judge code<input name="code" autoComplete="off" autoCapitalize="characters" maxLength={12} minLength={12} required/></label>
+      <button type="submit" className="cc-primary" disabled={busy}>Join judging session</button>
+    </form> : loading ? <p role="status">Opening the judging desk…</p> : !game && invite ?
       <p role="status">{inviteRejected ? "This judging invitation is no longer valid. Ask the host for a new link." : "Reconnecting to the judging desk…"}</p> : !game ?
       <form className="cc-card" onSubmit={signIn}>
         <h2>Sign in to judge</h2>
@@ -161,7 +191,7 @@ export default function JudgeDesk() {
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
           !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
-            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action} connected={connected}/>
+            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
         <button className="cc-button" disabled={busy} onClick={()=>run(async ()=>{

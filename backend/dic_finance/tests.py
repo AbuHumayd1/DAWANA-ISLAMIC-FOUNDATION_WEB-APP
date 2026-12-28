@@ -26,6 +26,13 @@ class FinancePolicyTests(SimpleTestCase):
         for name,item in changes.items(): setattr(value,name,item)
         return value
 
+    def test_manual_text_rejects_invalid_database_text_without_restricting_multilingual_names(self):
+        from .services import _text
+        for invalid in ('bad\x00note', '\ud800', '\udfff'):
+            with self.subTest(invalid=repr(invalid)), self.assertRaises(ValidationError):
+                _text(invalid,'notes',160)
+        self.assertEqual(_text('  Mu’aadh أحمد  ','received-from name',160),'Mu’aadh أحمد')
+
     def test_money_exact_minor_units(self):
         self.assertEqual(money('123.45'),12345)
         self.assertEqual(money('0.01'),1)
@@ -79,7 +86,9 @@ class FinancePolicyTests(SimpleTestCase):
         attempt=self.attempt(reference='ref',created_at=datetime(2026,1,1,tzinfo=timezone.utc),provider_paid_at=datetime(2026,1,1,tzinfo=timezone.utc))
         attempt.order.public_id='booking'
         query=MagicMock(); query.__iter__.return_value=iter([attempt,attempt]); query.filter.return_value.values_list.return_value=[]
-        payments.objects.filter.return_value.select_related.return_value.order_by.return_value=query
+        payments.objects.filter.return_value.select_related.return_value.only.return_value.order_by.return_value=query
+        # Prefetch returns an equivalent queryset, preserving the mocked rows.
+        query.prefetch_related.return_value=query
         reconciliation.objects.filter.return_value.order_by.return_value=[]
         with patch('dic_finance.services._revision_is_valid_at_payment',return_value=True):
             rows=registration_rows(NS(pk=1),{})
@@ -93,7 +102,9 @@ class FinancePolicyTests(SimpleTestCase):
         from datetime import datetime, timezone
         attempt=self.attempt(reference='ref',created_at=datetime(2026,1,1,tzinfo=timezone.utc),provider_paid_at=datetime(2026,1,1,tzinfo=timezone.utc)); attempt.order.public_id='booking'
         query=MagicMock(); query.__iter__.return_value=iter([attempt]); query.filter.return_value.values_list.return_value=[]
-        payments.objects.filter.return_value.select_related.return_value.order_by.return_value=query
+        payments.objects.filter.return_value.select_related.return_value.only.return_value.order_by.return_value=query
+        # Prefetch returns an equivalent queryset, preserving the mocked rows.
+        query.prefetch_related.return_value=query
         note=NS(attempt_id=attempt.pk,outcome='reversal',evidence='document',provider_amount_kobo=10000,reference='rev',reason='bank reversal',actor_id=8,created_at=datetime(2026,1,1,tzinfo=timezone.utc))
         reconciliation.objects.filter.return_value.order_by.return_value=[note]
         with patch('dic_finance.services._revision_is_valid_at_payment',return_value=True): rows=registration_rows(NS(pk=1),{})

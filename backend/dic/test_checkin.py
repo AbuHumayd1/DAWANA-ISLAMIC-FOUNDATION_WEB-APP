@@ -4,7 +4,7 @@ ORM calls are isolated; real transaction/unique-constraint checks require a
 separately approved isolated database. This suite never creates one.
 """
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 from django.contrib.auth.models import AnonymousUser
 from django.test import SimpleTestCase
@@ -61,7 +61,7 @@ class CampCheckInTests(SimpleTestCase):
             editions.order_by.return_value.values.return_value = []
             response = self.request(self.user(checkin=False), query='?edition=41&search=Person&page=2')
         self.assertEqual(response.status_code, 200)
-        directory.assert_called_once_with(edition, 'Person')
+        directory.assert_called_once_with(edition, 'Person', eligible_only=True)
         self.assertEqual(response.data['results'], rows[25:])
         self.assertEqual(response.data['totals'], totals)
         self.assertEqual(response.data['count'], 30)
@@ -183,7 +183,8 @@ class CampCheckInTests(SimpleTestCase):
              patch('dic.checkin_services.CampEnrollment.objects') as enrollments, \
              patch('dic.checkin_services.CampCheckIn.objects') as arrivals, \
              patch('dic.checkin_services.HouseAllocation.objects') as houses, \
-             patch('dic.checkin_services.eligibility', side_effect=[dict(eligible=True,code='verified_paid'), dict(eligible=False,code='registration_not_verified_paid')]):
+             patch('dic.checkin_services.batch_operational_eligibility') as batch:
+            batch.return_value = Mock(states={11: 'active', 12: 'active'}, side_effect=[dict(eligible=True,code='verified_paid'), dict(eligible=False,code='registration_not_verified_paid')])
             items.filter.return_value.select_related.return_value.order_by.return_value = [first, first, second]
             enrollments.filter.return_value = []
             arrivals.filter.return_value.select_related.return_value = [arrival]

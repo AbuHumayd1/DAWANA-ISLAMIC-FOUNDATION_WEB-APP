@@ -1,5 +1,6 @@
 """Approved housing policy. No inferred guardians, inventory or payment changes."""
-from datetime import date
+from datetime import date, timedelta
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from .house_configuration import house_capacity_limit
 
@@ -25,12 +26,24 @@ def age_on(participant, edition):
     return reference.year - birth.year - ((reference.month, reference.day) < (birth.month, birth.day))
 
 
-def age_band(participant, edition):
-    # DIC 2026 balances by age range, not exact age. A recorded adult
-    # self-declaration establishes the open-ended 17+ housing band only.
-    # Do not invent a DOB or relax exact-age/guardian checks elsewhere.
+def dic2026_asserted_adult_band(participant, edition):
+    """A recorded 18+ declaration during camp establishes 17+ at camp start.
+
+    This is only a coarse class/housing band, never an exact age or a
+    safeguarding assertion. Bound late declarations by today, camp end,
+    and less than one year after the reference date.
+    """
+    if edition.year != 2026 or participant.date_of_birth is not None:
+        return False
     from .registration_age import asserted_adult
-    if edition.year == 2026 and asserted_adult(participant, age_reference(edition)):
+    reference = age_reference(edition)
+    cutoff = min(edition.camp_end_date, timezone.localdate(),
+                 reference + timedelta(days=364))
+    return asserted_adult(participant, cutoff)
+
+
+def age_band(participant, edition):
+    if dic2026_asserted_adult_band(participant, edition):
         return len(AGE_BANDS) - 1
     age = age_on(participant, edition)
     return next(index for index, (low, high) in enumerate(AGE_BANDS) if age >= low and (high is None or age <= high))
@@ -68,9 +81,23 @@ def validate_inventory(edition):
 
 def validate_occupant(participant, edition, house):
     """Shared model/service validation; the caller locks the edition for writes."""
-    from .models import GuardianRelationship, HouseAllocation
     from .tutor_registration import is_tutor
-    if is_tutor(participant.pk, edition.pk):
+    return _validate_occupant_rules(participant, edition, house,
+                                    tutor_status=is_tutor(participant.pk, edition.pk))
+
+
+def validate_occupant_read_snapshot(participant, edition, house, *, tutor_status):
+    """Read-only directory helper; tutor_status must be server-derived.
+
+    Mutation paths must always use validate_occupant, which reloads the
+    authoritative tutor evidence under their existing lock protocol.
+    """
+    return _validate_occupant_rules(participant, edition, house, tutor_status=tutor_status)
+
+
+def _validate_occupant_rules(participant, edition, house, *, tutor_status):
+    from .models import GuardianRelationship, HouseAllocation
+    if tutor_status:
         raise ValidationError('Tutor accommodation is managed offline; camper housing is unavailable.')
     if participant.eligible_for_dedicated_accommodation or house.purpose != 'participants':
         raise ValidationError('Dedicated accommodation policy is pending committee confirmation; hold for review.')

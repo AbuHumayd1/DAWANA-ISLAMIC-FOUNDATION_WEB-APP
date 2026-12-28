@@ -5,8 +5,7 @@ from django.conf import settings
 from django.db import transaction, connection
 from django.core.exceptions import ValidationError
 from .models import AcademicClass, AcademicAssignment, CampEdition
-from .registration_age import asserted_adult
-from .housing_policy import age_on, age_reference
+from .housing_policy import age_on, age_reference, dic2026_asserted_adult_band
 from .allocation import paid_participants
 from .launch_management import save_academic
 
@@ -18,7 +17,7 @@ def class_name(participant, edition):
     if edition.year != 2026:
         return None
     try:
-        if asserted_adult(participant, age_reference(edition)):
+        if dic2026_asserted_adult_band(participant, edition):
             return "Da'wah"
         age = age_on(participant, edition)
     except ValidationError:

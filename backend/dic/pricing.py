@@ -59,7 +59,7 @@ def price_for_category(category, at):
     }
 
 
-def current_order_prices(order, at=None):
+def current_order_prices(order, at=None, *, items=None):
     if order.registration_basis == 'tutor':
         raise PricingConfigurationError('Complimentary tutor orders cannot be repriced or paid.')
     at = at or timezone.now()
@@ -68,8 +68,8 @@ def current_order_prices(order, at=None):
             "order_item": item,
             **price_for_category(item.category, at),
         }
-        for item in order.items.select_related("category", "category__edition")
-        .order_by("id")
+        for item in (order.items.select_related("category", "category__edition").order_by("id")
+                     if items is None else sorted(items, key=lambda row: row.pk))
     ]
 
 
@@ -85,13 +85,13 @@ def lock_order_pricing_configuration(order):
     return edition
 
 
-def revision_matches_current(revision, prices):
+def revision_matches_current(revision, prices, *, edition=None, lines=None):
     if (
         revision is None
-        or revision.early_bird_cutoff_at != revision.order.edition.early_bird_cutoff_at
+        or revision.early_bird_cutoff_at != (edition or revision.order.edition).early_bird_cutoff_at
     ):
         return False
-    existing = list(revision.items.order_by("order_item_id"))
+    existing = list(revision.items.order_by("order_item_id")) if lines is None else sorted(lines, key=lambda line: line.order_item_id)
     if len(existing) != len(prices):
         return False
     return all(

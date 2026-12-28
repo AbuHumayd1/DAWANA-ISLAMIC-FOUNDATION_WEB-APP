@@ -6,6 +6,32 @@ import { reportingPath } from './reporting.js'
 const apiBase = import.meta.env?.VITE_API_BASE_URL || '/api/v1'
 const operationsBase = `${apiBase.replace(/\/$/, '')}/dic/operations`
 let csrfToken
+let competitionCsrfPrime = null
+let csrfEpoch = 0
+function clearCsrfToken() { csrfToken = undefined; competitionCsrfPrime = null; csrfEpoch++ }
+
+// Memory only: emptied on sign-in, sign-out, any change and any refused request.
+const pages = new Map()
+let pageGeneration = 0
+let checkInBootstrap = null
+export const pageCacheGeneration = () => pageGeneration
+export const recallPage = path => pages.get(path) || null
+export function peekCheckInBootstrap(path) {
+  if (checkInBootstrap && Date.now() - checkInBootstrap.at >= 15_000) checkInBootstrap = null
+  return checkInBootstrap?.path === path ? checkInBootstrap.data : null
+}
+export function takeCheckInBootstrap(path) {
+  const data = peekCheckInBootstrap(path)
+  if (data) checkInBootstrap = null
+  return data
+}
+export function rememberPage(path, data, generation = pageGeneration) {
+  if (generation !== pageGeneration) return
+  pages.delete(path)
+  pages.set(path, data)
+  if (pages.size > 30) pages.delete(pages.keys().next().value)
+}
+export const forgetPages = () => { pages.clear(); checkInBootstrap = null; pageGeneration += 1 }
 
 export function getReportingExportUrl(values, format) {
   return operationsBase + reportingPath(values, format)
@@ -43,7 +69,11 @@ async function request(path, options = {}) {
     headers.set('Content-Type', 'application/json')
   }
   if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method)) {
-    if (!csrfToken) await getCsrfToken()
+    forgetPages()
+    if (!csrfToken) {
+      if (competitionCsrfPrime) await competitionCsrfPrime.catch(() => {})
+      if (!csrfToken) await getCsrfToken()
+    }
     headers.set('X-CSRFToken', csrfToken)
   }
 
@@ -53,6 +83,8 @@ async function request(path, options = {}) {
     headers,
     credentials: 'include',
   })
+  if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) || response.status === 401 || response.status === 403) forgetPages()
+  if (response.status === 401 || response.status === 403) clearCsrfToken()
   options.signal?.throwIfAborted()
   if (!response.ok) {
     let error
@@ -67,7 +99,28 @@ async function request(path, options = {}) {
   return response
 }
 
+// Warm the current session's CSRF token in parallel with the initial host
+// state read, not in the first click's critical path. If a click comes during
+// warming, request() waits for the same GET; failure falls back to the normal
+// fetch. Explicit refresh/sign-out invalidates any late warm-up response.
+export function primeCompetitionCsrf(signal) {
+  if (csrfToken) return Promise.resolve()
+  if (competitionCsrfPrime) return competitionCsrfPrime
+  const epoch = csrfEpoch
+  const pending = fetch(`${operationsBase}/auth/csrf/`, {
+    credentials: 'include', cache: 'no-store', signal,
+  }).then(readCsrfToken).then(token => {
+    if (epoch === csrfEpoch && !signal?.aborted && !csrfToken) csrfToken = token
+  }).finally(() => {
+    if (competitionCsrfPrime === pending) competitionCsrfPrime = null
+  })
+  competitionCsrfPrime = pending
+  return pending
+}
+
 export async function getCsrfToken() {
+  competitionCsrfPrime = null
+  csrfEpoch++
   const response = await fetch(`${operationsBase}/auth/csrf/`, {
     credentials: 'include',
     cache: 'no-store',
@@ -87,9 +140,27 @@ export async function changeOperationsPassword(current_password, new_password, c
   return readApiResponse(response)
 }
 
-export async function getOperationsUser() {
-  const response = await request('/auth/me/', { notifySessionExpiry: false })
-  return readApiResponse(response)
+export async function getOperationsUser({ checkIn, signal } = {}) {
+  forgetPages()
+  const generation = pageCacheGeneration()
+  const query = checkIn ? '?bootstrap=check-in&' + checkIn.split('?')[1] : ''
+  const options = { notifySessionExpiry: false, cache: 'no-store', signal }
+  let payload
+  try {
+    payload = await readApiResponse(await request('/auth/me/' + query, options))
+  } catch (error) {
+    // A failing list must not prevent authentication of the rest of Operations.
+    // Never retry a denied/aborted session as though it were a server failure.
+    if (!checkIn || signal?.aborted || (error.status && error.status < 500)) throw error
+    payload = await readApiResponse(await request('/auth/me/', options))
+  }
+  const { check_in_bootstrap: bootstrap, ...profile } = payload
+  // Consume the bootstrap only once and only in the same session generation.
+  // Older backends will simply return the profile, triggering the ordinary GET.
+  if (checkIn && !signal?.aborted && generation === pageGeneration && profile.can_access_campsite && Array.isArray(bootstrap?.results)) {
+    checkInBootstrap = { path: checkIn, data: bootstrap, at: Date.now() }
+  }
+  return profile
 }
 
 export async function signIn(username, password) {
@@ -105,7 +176,7 @@ export async function signIn(username, password) {
 
 export async function signOut() {
   await request('/auth/logout/', { method: 'POST' })
-  csrfToken = undefined
+  clearCsrfToken()
 }
 
 export async function getOperationsData(path, options = {}) {
@@ -114,9 +185,18 @@ export async function getOperationsData(path, options = {}) {
 }
 
 export async function postOperationsData(path, body, options = {}) {
-  await getCsrfToken()
-  const response = await request(path, { ...options, method: 'POST', body: JSON.stringify(body) })
-  return readApiResponse(response)
+  // High-frequency competition commands can reuse the current authenticated session's
+  // CSRF token. A missing token is still fetched by request(), and a rejected
+  // token is discarded. Never replay a potentially committed mutation.
+  const { reuseCsrf = false, ...requestOptions } = options
+  if (!reuseCsrf) await getCsrfToken()
+  try {
+    const response = await request(path, { ...requestOptions, method: 'POST', body: JSON.stringify(body) })
+    return readApiResponse(response)
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) clearCsrfToken()
+    throw error
+  }
 }
 
 export async function downloadIDBatch(enrollmentIds) {

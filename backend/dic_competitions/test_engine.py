@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from .engine import (RuleError, quest_state, quest_action, quest_submit, quest_select,
                      live_state, live_action, live_answer, projection, quran_results)
@@ -14,6 +15,73 @@ def tournament():
 
 
 class CompetitionRulesTests(unittest.TestCase):
+    def test_projector_readiness_never_consumes_the_answer_interval(self):
+        from .engine import advance_arena, quest_start_pending_clock
+        for label, seconds, steal_seconds in (("Ta'lim", 30, 15), ('Tahdheeb Lower', 30, 15),
+                               ('Tahdheeb Upper', 60, 30), ('Da’wah', 60, 30)):
+            with self.subTest(label=label):
+                state = tournament()
+                state.update(instant=True, class_label=label)
+                quest_action(state, 'select', {'tile': 0, 'await_projector': True}, 100)
+                pending = state['pending_clock']
+                self.assertEqual(pending['seconds'], seconds)
+                self.assertIsNone(state['deadline'])
+                self.assertFalse(advance_arena(state, 'quest', 180))
+                public = projection(state, 'quest', 'display', 180)
+                self.assertIn('prompt', public['question'])
+                self.assertNotIn('correct', public['question'])
+                self.assertEqual(public['pending_clock']['id'], pending['id'])
+                seat = projection(state, 'quest', 'seat', 180, SimpleNamespace(seat=0, match=0))
+                self.assertNotIn('id', seat['pending_clock'])
+                with self.assertRaises(RuleError):
+                    quest_submit(state, 1, 0, 180)
+                with self.assertRaises(RuleError):
+                    quest_action(state, 'resolve', {}, 180)
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, 'stale', 180)
+                quest_action(state, 'pause', {}, 181)
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, pending['id'], 182)
+                quest_action(state, 'resume', {}, 200)
+                self.assertTrue(quest_start_pending_clock(state, pending['id'], 203))
+                deadline = 203 + seconds
+                self.assertEqual(state['deadline'], deadline)
+                self.assertFalse(quest_start_pending_clock(state, pending['id'], 208))
+                self.assertEqual(state['deadline'], deadline)
+                quest_action(state, 'submit', {'option': 0}, 213)
+                quest_action(state, 'reopen_answer', {}, 300)
+                self.assertEqual(state['deadline'], 300 + seconds - 10)
+                quest_action(state, 'submit', {'option': 0}, 302)
+                quest_action(state, 'resolve', {}, 303)
+                self.assertEqual(state['phase'], 'steal')
+                steal = state['pending_clock']
+                self.assertEqual(steal['seconds'], steal_seconds)
+                self.assertNotEqual(steal['id'], pending['id'])
+                self.assertIsNone(state['deadline'])
+                with self.assertRaises(RuleError):
+                    quest_start_pending_clock(state, pending['id'], 305)
+                self.assertTrue(quest_start_pending_clock(state, steal['id'], 306))
+                self.assertEqual(state['deadline'], 306 + steal_seconds)
+                quest_action(state, 'submit', {'option': 1}, 307)
+                quest_action(state, 'resolve', {}, 309)
+                self.assertEqual(state['scores'], [0, 5])
+                with self.assertRaises(RuleError):
+                    quest_action(state, 'resolve', {}, 311)
+
+    def test_active_legacy_deadline_is_not_replaced(self):
+        from .engine import advance_arena
+        state = tournament()
+        state.update(instant=True, class_label='Tahdheeb Upper', deadline=130)
+        quest_select(state, 0, 0)
+        quest_action(state, 'reveal_question', {}, 100)
+        # Old client does not opt into readiness; next question uses new policy.
+        self.assertEqual(state['deadline'], 160)
+        self.assertNotIn('pending_clock', state)
+        self.assertFalse(advance_arena(state, 'quest', 159))
+        state['deadline'] = 130  # Existing in-progress legacy round.
+        self.assertTrue(advance_arena(state, 'quest', 130))
+        self.assertEqual(state['deadline'], 160)  # Newly opened steal receives 30s.
+
     def test_steal_has_no_public_answer_and_scores_once(self):
         s = tournament()
         quest_select(s, 0, 0)
@@ -146,6 +214,71 @@ class CompetitionRulesTests(unittest.TestCase):
         self.assertEqual(s['phase'], 'finished')
         self.assertIn('winner', s)
 
+    def test_switch_pending_fixtures_preserves_bracket_decks_and_results(self):
+        for preliminaries, order in (
+            (False, [2, 0, 3, 1, 5, 4, 6]),
+            (True, [2, 0, 3, 1, 7, 5, 4, 6, 9, 8, 10]),
+        ):
+            with self.subTest(preliminaries=preliminaries):
+                initial = tournament()
+                if preliminaries:
+                    initial = quest_state(initial['teams'], [dict(q(i), camp=i<33) for i in range(110)],
+                                          [q(i) for i in range(110,121)], 10, 5, 10, 30, 15, True,
+                                          fixed_pairings=True)
+                state = initial
+                bank = list(state['bank'])
+                original = deepcopy(state['pairs'])
+                results = {}
+                for index, fixture in enumerate(order):
+                    self.assertIn(fixture, projection(state, 'quest', 'host', 0)['available_fixtures'])
+                    self.assertNotIn('available_fixtures', projection(state, 'quest', 'display', 0))
+                    quest_action(state, 'switch_fixture', {'fixture': fixture}, 0)
+                    self.assertEqual(state['match'], fixture)
+                    self.assertEqual(state['board'], bank[fixture*10:(fixture+1)*10])
+                    self.assertEqual(state['pairs'][:4], original)
+                    if state['phase'] == 'between':
+                        quest_action(state, 'start_match', {}, 0)
+                    for tile in range(11):
+                        quest_action(state, 'select', {'tile': tile}, 1)
+                        quest_action(state, 'reveal_question', {}, 1)
+                        quest_submit(state, 1, state['active'], 2)
+                        quest_action(state, 'resolve', {}, 2)
+                        if tile == 0:
+                            before = deepcopy(state)
+                            with self.assertRaises(RuleError):
+                                quest_action(state, 'switch_fixture', {'fixture': fixture}, 2)
+                            self.assertEqual(state, before)
+                        quest_action(state, 'next', {}, 3)
+                    finished = state['matches'][-1]
+                    self.assertEqual(finished['fixture'], fixture)
+                    results[fixture] = finished['winner']
+                    if index < len(order)-1:
+                        with self.assertRaises(RuleError):
+                            quest_action(state, 'switch_fixture', {'fixture': fixture}, 4)
+                offset = 4 if preliminaries else 0
+                self.assertEqual(state['pairs'][offset+4:offset+6],
+                                 [[results[offset], results[offset+1]], [results[offset+2], results[offset+3]]])
+                self.assertEqual(state['pairs'][offset+6], [results[offset+4], results[offset+5]])
+                self.assertEqual(state['winner'], results[offset+6])
+                self.assertEqual(len({row['question'] for history in state['match_history'] for row in history}), len(order)*11)
+                self.assertEqual(state['phase'], 'finished')
+
+    def test_legacy_completed_fixture_without_slot_remains_compatible(self):
+        state = tournament()
+        for tile in range(11):
+            quest_action(state, 'select', {'tile': tile}, 0)
+            quest_action(state, 'reveal_question', {}, 0)
+            quest_submit(state, 1, state['active'], 1)
+            quest_action(state, 'resolve', {}, 1)
+            quest_action(state, 'next', {}, 1)
+        state['matches'][0].pop('fixture')  # saved events predating fixture switching
+        before = deepcopy(state['matches'])
+        quest_action(state, 'switch_fixture', {'fixture': 3}, 0)
+        self.assertEqual(state['match'], 3)
+        self.assertEqual(state['matches'], before)
+        with self.assertRaises(RuleError):
+            quest_action(state, 'switch_fixture', {'fixture': 0}, 0)
+
     def test_audience_deadlines_duplicate_and_authoritative_points(self):
         s = live_state([q(1)], 20)
         s['players']['1'] = dict(label='Guest', score=0)
@@ -191,3 +324,62 @@ class CompetitionRulesTests(unittest.TestCase):
         self.assertEqual(s['players']['1']['score'],875)
         live_action(s,'end',176)
         self.assertEqual(s['phase'],'finished')
+
+
+class QuestRotationTests(unittest.TestCase):
+    def pool(self, general=250):
+        return [dict(q(i), camp=False, subject=str(i % 6)) for i in range(general)] + [
+            dict(q(10000+i), camp=True, lesson_day=i//6+1) for i in range(42)]
+
+    def state(self, pool, **kwargs):
+        return quest_state([dict(id=i) for i in range(8)], pool, [q(20000+i) for i in range(11)],
+                           10, 5, 20, 30, 15, **kwargs)
+
+    def test_unplayed_refresh_freezes_completed_fixture_and_all_camp_slots(self):
+        import random
+        from .engine import refresh_quest_general
+        old = self.state(self.pool(98))
+        before = deepcopy(old)
+        # A completed previous fixture remains untouched.
+        old['matches'] = [{'fixture': 0}]
+        old['match'] = 1
+        old['board'] = old['bank'][20:40]
+        pool = self.pool()
+        self.assertTrue(refresh_quest_general(old, pool, {}, random.Random(321)))
+        self.assertEqual(old['bank'][:20], before['bank'][:20])
+        self.assertEqual(old['ties'], before['ties'])
+        self.assertEqual([q for q in old['bank'] if q['camp']], [q for q in before['bank'] if q['camp']])
+        self.assertTrue(any(q['id'] >= 98 and q['id'] < 10000 for q in old['bank'][20:]))
+        self.assertEqual(len({q['id'] for q in old['bank']}), 140)
+        self.assertTrue(all(sum(q['camp'] for q in old['bank'][i:i+20]) == 6 for i in range(0,140,20)))
+        self.assertEqual(old['board'], old['bank'][20:40])
+        self.assertFalse(refresh_quest_general(old, pool, {}, random.Random(321)))
+        # A newly approved question does not permit redrawing an opened fixture.
+        quest_select(old, 0, 0)
+        quest_action(old, 'reveal_question', {}, 42)
+        active = deepcopy(old)
+        self.assertFalse(refresh_quest_general(old, self.pool(251), {}, random.Random(321)))
+        self.assertEqual(old, active)
+
+    def test_rotation_prioritises_actual_exposure_and_retains_reset_history(self):
+        from .engine import quest_exposures
+        pool = self.pool(100)
+        first = self.state(pool, single_match=True, usage={})
+        for tile in range(8):
+            quest_action(first, 'select', {'tile':tile}, tile*40)
+            quest_action(first, 'reveal_question', {}, tile*40)
+            quest_submit(first, first['question']['correct'], first['active'], tile*40+1)
+            quest_action(first, 'resolve', {}, tile*40+2)
+            quest_action(first, 'next', {}, tile*40+3)
+        usage = quest_exposures(first, 0)
+        self.assertEqual(len(usage), 8)
+        ids = [q['id'] for q in first['board']]
+        second = self.state(pool, single_match=True, usage=usage, previous=ids)
+        second['quest_usage_archive'] = usage
+        self.assertTrue(set(ids).isdisjoint(q['id'] for q in second['board'] if not q['camp']))
+        self.assertEqual(quest_exposures(second, 0), usage)
+        quest_select(second, 0, 0)
+        quest_action(second, 'reveal_question', {}, 400)
+        latest = quest_exposures(second, 0)
+        self.assertEqual(sum(v[0] for v in latest.values()), 9)
+        self.assertEqual(latest[str(second['question']['id'])][1],400)

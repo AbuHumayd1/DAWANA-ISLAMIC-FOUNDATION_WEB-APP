@@ -524,3 +524,16 @@
   background:#e2efe5;
   color:#183c2c;
 }
+
+/* Family accounts: keep the branded row intact and give the full camper name room. */
+.cp-route .cw-header-switch[data-multiple] { flex:0 1 290px; width:290px; max-width:42%; }
+@media(max-width:699px) {
+  .cp-route .cp-header { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; }
+  .cp-route .cp-header .cp-brand { grid-column:1; grid-row:1; }
+  .cp-route .cp-header .cp-utility-menu { grid-column:2; grid-row:1; }
+  .cp-route .cp-header .cw-header-switch:not([data-multiple]) { display:none; }
+  .cp-route .cw-header-switch[data-multiple] { grid-column:1/-1; grid-row:2; width:100%; max-width:none; }
+  .cp-route .cw-header-switch[data-multiple] .camper-select { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:10px; }
+  .cp-route .cw-header-switch[data-multiple] .camper-select-label { margin:0; }
+  .cp-route .cw-header-switch[data-multiple] .camper-select-trigger { padding-inline:12px; }
+}

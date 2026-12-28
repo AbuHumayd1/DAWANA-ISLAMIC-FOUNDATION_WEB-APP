@@ -74,3 +74,18 @@
   :is(.dic-flow, .dic-summary) :is(input, button, a, .dic-radio-field label) { transition: none; }
 }
 .dic-field-validation { color: var(--danger-text, #b42318); font-size: .875rem; line-height: 1.5; font-weight: 500; display: block; }
+
+
+/* A failed registration stays on the same form; feedback stays beside Save. */
+.dic-summary .dic-primary-contact .dic-field-validation { color: var(--danger-text); }
+.dic-summary .dic-primary-contact input[aria-invalid=true] { border-color: var(--danger-text); }
+.dic-summary .dic-registration-save-error {
+  display: grid; gap: 4px; margin: 0 0 2px; padding: 12px;
+  border: 1px solid var(--danger-text); border-radius: 10px;
+  color: var(--danger-text); background: var(--panel);
+  font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+  scroll-margin-block: 16px;
+}
+.dic-summary .dic-registration-save-error p { display: block; color: inherit; margin: 0; }
+.dic-summary .dic-registration-save-error:focus { outline: 2px solid var(--focus); outline-offset: 3px; }
+.dic-summary .dic-registration-save-error + .button { margin-top: 10px; }

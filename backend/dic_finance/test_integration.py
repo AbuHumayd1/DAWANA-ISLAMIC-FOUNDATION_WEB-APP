@@ -1,11 +1,15 @@
 """Requires an explicitly approved disposable DB and migration plan excluding dic 0027."""
 from datetime import date
+from uuid import uuid4
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from rest_framework.exceptions import ValidationError, PermissionDenied
-from dic.models import CampEdition, DICAdminAuditEvent
-from .models import Entry, Category, BudgetRevision
-from .services import command, snapshot
+from dic.models import (CampEdition, DICAdminAuditEvent, PaymentAttempt, PrimaryRegistrant,
+    RegistrationCategory, RegistrationOrder, RegistrationOrderItem, Participant)
+from dic.testing_settlement import complete_settlement_fixture
+from .models import Entry, Category, BudgetRevision, Reconciliation
+from .services import command, snapshot, registration_rows
 
 
 class FinanceIntegrationTests(TestCase):
@@ -56,3 +60,52 @@ class FinanceIntegrationTests(TestCase):
         user=get_user_model().objects.create_user(username='finance-test-denied',is_staff=True)
         with self.assertRaises(PermissionDenied): self.transition(entry,'approve',user)
         entry.refresh_from_db(); self.assertEqual(entry.status,'submitted')
+
+    def verified_receipt(self):
+        category = RegistrationCategory.objects.create(edition=self.edition, name='Synthetic registration', fee_ngn=100)
+        registrant = PrimaryRegistrant.objects.create(full_name='Synthetic payer')
+        participant = Participant.objects.create(full_name='Synthetic camper', date_of_birth=date(2010, 1, 1),
+            sex='Male', academic_status='Secondary Student', occupation='None', marital_status='Single')
+        order = RegistrationOrder.objects.create(edition=self.edition, primary_registrant=registrant,
+            status='confirmed', payment_status='paid', idempotency_key_digest='receipt-regression',
+            request_fingerprint='test-record', access_token_digest='test-receipt')
+        RegistrationOrderItem.objects.create(order=order, participant=participant, category=category,
+            category_name_snapshot=category.name, fee_snapshot_ngn=100, participant_snapshot={})
+        attempt = PaymentAttempt.objects.create(order=order, reference='receipt-regression-1',
+            status='successful', amount_kobo=10000)
+        complete_settlement_fixture(order, attempt)
+        return attempt
+
+    def test_prefetched_receipts_deduplicate_order_and_enforce_provider_uniqueness(self):
+        first = self.verified_receipt()
+        # Two independently verified receipts may be present in historical storage.
+        # The read projection must never sum the same order twice.
+        second = PaymentAttempt.objects.get(pk=first.pk)
+        second.pk = uuid4()
+        second.reference = 'receipt-regression-2'
+        second.provider_transaction_id = 'distinct-provider-receipt'
+        second.save(force_insert=True)
+        # Database protection independently prevents a reused provider identifier.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PaymentAttempt.objects.filter(pk=second.pk).update(provider_transaction_id=first.provider_transaction_id)
+        for kwargs in ({}, {'report_timezone': 'Africa/Lagos'}):
+            rows = registration_rows(self.edition, {}, **kwargs)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(sum(row['verified_kobo'] for row in rows), 10000)
+            self.assertEqual(rows[1]['exception'], 'duplicate_receipt')
+
+    def test_prefetched_receipts_preserve_documented_reversal(self):
+        attempt = self.verified_receipt()
+        self.assertEqual(registration_rows(self.edition, {})[0]['verified_kobo'], 10000)
+        Reconciliation.objects.create(edition=self.edition, attempt=attempt, outcome='reversal',
+            provider_amount_kobo=10000, reference='synthetic-reversal', evidence='Synthetic provider reversal',
+            reason='Reversal regression', actor=self.approver)
+        for kwargs in ({}, {'report_timezone': 'Africa/Lagos'}):
+            row, = registration_rows(self.edition, {}, **kwargs)
+            self.assertEqual(row['verified_kobo'], 0)
+            self.assertEqual(row['gross_verified_kobo'], 10000)
+            self.assertEqual(row['adjustment_kobo'], 10000)
+            self.assertEqual(row['exception'], 'refund_or_reversal')
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, 'successful')
+        self.assertEqual(PaymentAttempt.objects.count(), 1)

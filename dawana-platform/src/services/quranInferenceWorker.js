@@ -13,8 +13,8 @@ let strategy='aligner'
 let tilawa=null,session=null,sessionId=null,unsubscribe=null,rehearsalTracker=null,referenceAsset=null,rehearsalPrepared=false
 async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy,requestedThreads){
   const asset=modelAsset(tier), MODEL_SHA=asset.sha,MODEL_BYTES=asset.bytes,MODEL_KEY=asset.id+'@1/model.onnx'
-  strategy=rehearsal&&['baseline','fifth','graph','hybrid','aligner'].includes(requestedStrategy)?requestedStrategy:rehearsal?'aligner':'hybrid'
-  rehearsalPrepared=rehearsal===true;referenceAsset=rehearsalPrepared?reference:null
+  strategy=rehearsal&&['baseline','fifth','graph','hybrid','aligner'].includes(requestedStrategy)?requestedStrategy:'aligner'
+  rehearsalPrepared=rehearsal===true;referenceAsset=reference
   const threads=recognitionThreads({rehearsal:rehearsalPrepared,singleThread:requestedThreads!==2})
   // The library validates downloads but only checks the size of cached bytes.
   // Independently verify every model load, including a local operator-selected file.
@@ -44,7 +44,7 @@ async function prepare(reference,modelFile,rehearsal,tier,requestedStrategy,requ
   }
   tilawa=await createTilawa({models:'v3',tier:asset.id===QURAN_MODELS.full.id?'full':'lite',providers:['wasm'],threads,reference,
     assetBase:'https://tilawa.dev/v3/',wasmPaths:{wasm:new URL(wasmUrl,self.location.origin).href,mjs:new URL(wasmModuleUrl,self.location.origin).href},
-    telemetry:false,wordVerifier:false,recordEvidence:rehearsalPrepared&&strategy!=='baseline',onProgress:p=>self.postMessage({type:'progress',value:p}),storage})
+    telemetry:false,wordVerifier:false,recordEvidence:strategy!=='baseline',onProgress:p=>self.postMessage({type:'progress',value:p}),storage})
   if(tilawa.model?.sha256!==MODEL_SHA){await tilawa.dispose();throw new Error('Model integrity or cancellation check failed.')}
   return {runtimeThreads:threads}
 }
@@ -61,7 +61,7 @@ function openSession(value){
   const declared=value.declared,current=session=declared?tilawa.startMemorization(declared):tilawa.startFreeRecitation()
   const key=sessionId
   const send=event=>{if(session===current)self.postMessage({type:'position',sessionId:key,value:event})}
-  if(rehearsalPrepared&&value.rehearsal===true&&strategy!=='baseline'){
+  if(strategy==='aligner'||rehearsalPrepared&&value.rehearsal===true&&strategy!=='baseline'){
     const map=value.map,words=localisationWords(referenceAsset,declared,map?.words?.length)
     if(!words||!Number.isSafeInteger(value.initialPosition)||value.initialPosition<0||value.initialPosition>=words.length)throw new Error('Passage localisation unavailable')
     const create=strategy==='aligner'?createPassageAligner:strategy==='fifth'?createRehearsalPassageTracking:createHybridPassageTracking

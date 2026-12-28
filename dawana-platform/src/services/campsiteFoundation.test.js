@@ -46,7 +46,8 @@ test('finance loads backend data without fabricating initial balances', () => {
   assert.match(markup, /Finance sections/)
   assert.doesNotMatch(markup, /Reconciliation|Budgets/)
   assert.match(markup, /Registration revenue/)
-  assert.doesNotMatch(markup, /₦0|Coming in a later phase/)
+  assert.doesNotMatch(markup, /₦0|Coming in a later phase|Unavailable/)
+  assert.match(markup, /Loading Finance/)
 })
 
 test('planning pages label incomplete capabilities without exposing confidential response forms', () => {

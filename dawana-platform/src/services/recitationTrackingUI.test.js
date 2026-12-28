@@ -17,21 +17,25 @@ const game={id:'event',kind:'quran',guided:true,question_scoring:true,phase:'rec
   my_question:{scores:{Memorisation:12.5,Tajweed:7.5,Fluency:2.5},actions:[]}}
 const render=(host,isLead=false,overrides={})=>renderToStaticMarkup(createElement(ui.RecitationDesk,
   {game:{...game,is_lead:isLead,...overrides},host,busy:false,action(){}}))
-test('host and lead see manual and explicitly off experimental controls; other judges do not',()=>{
-  for(const html of [render(true),render(false,true)]){
-    assert.match(html,/Voice tracking off/)
-    assert.match(html,/Check local Arabic support/)
-    assert.match(html,/Start voice tracking/)
-    assert.match(html,/Test participant microphone/)
-    assert.match(html,/Microphone &amp; advanced settings/)
-    assert.match(html,/Previous word/)
-    assert.match(html,/Next word/)
-    assert.match(html,/Pause tracking/)
-    assert.doesNotMatch(html,/Start experimental device recognition/)
-    assert.match(html,/Āyah 1:1/)
-  }
+test('only host sees official voice controls; lead keeps manual tracking',()=>{
+  const host=render(true)
+  assert.match(host,/Voice tracking off/)
+  assert.match(host,/Start voice tracking/)
+  assert.match(host,/Microphone source/)
+  assert.match(host,/Host \/ external microphone/)
+  assert.match(host,/Participant’s own device/)
+  assert.match(host,/Test participant microphone/)
+  assert.match(host,/Microphone &amp; advanced settings/)
+  assert.match(host,/Previous word/)
+  assert.match(host,/Next word/)
+  assert.match(host,/Pause tracking/)
+  assert.doesNotMatch(host,/Check local Arabic support|Start experimental device recognition/)
+  assert.match(host,/Āyah 1:1/)
+  const lead=render(false,true)
+  assert.match(lead,/Previous word/)
+  assert.doesNotMatch(lead,/Voice tracking off|Start voice tracking|Microphone source/)
   const privateDesk=render(false,false)
-  assert.doesNotMatch(privateDesk,/Voice tracking off|Start voice tracking|Check local Arabic support|Previous word/)
+  assert.doesNotMatch(privateDesk,/Voice tracking off|Start voice tracking|Microphone source|Previous word/)
   assert.match(privateDesk,/Private assessment/)
 })
 test('projector renders verified current word and ayah, never microphone controls',()=>{

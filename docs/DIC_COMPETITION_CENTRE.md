@@ -159,7 +159,7 @@ The host may use existing authorised staff judges or configure named judging slo
 
 The host or lead judge can move the shared manual reading position forward/backward, select an exact word, pause and resume tracking. Tracking is separate from marking: it never changes a score, counts an intervention, or closes a passage. All assigned judges retain equal private scoring controls; only the lead’s separate official intervention controls affect the shared count and passage closure. The independent audience display shows the current opened passage only and automatically follows the shared reading position; the contestant device still shows question numbers only. The displayed words and lines come from the existing verified dataset and its existing line metadata; the layout is Mushaf-inspired, not a claim of exact physical-page fidelity.
 
-Automated voice following is disabled for official events by default; contestant camera is not enabled. A reliable live speech-alignment model, actual audio/noise/repetition validation, privacy and consent controls would be required before introducing them; camp operation is deliberately independent of these experimental features. No new services or database migrations are needed for the manual workflow.
+Automated voice following and contestant camera are not enabled. A reliable live speech-alignment model, actual audio/noise/repetition validation, privacy and consent controls would be required before introducing them; camp operation is deliberately independent of these experimental features. No new services or database migrations are needed for the manual workflow.
 
 ### Camp bandwidth conservation
 
@@ -168,6 +168,48 @@ Competition screens keep the established active polling cadence. After a full au
 Homepage promotional/archive videos retain their existing posters and attach the playback source only on a deliberate play gesture. They no longer autoplay, prefetch video metadata or loop automatically. Current Render-mediated R2 delivery continues to verify the object's published status on each request. The existing private R2 buckets must not be made public: a separate, guarded direct-delivery design would need current publication checks, short-lived bearer URLs, byte-range and CORS testing, and withdrawal/revocation validation. Cloudflare's [presigned URL documentation](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) explains temporary bearer access and the separate S3 API host. Do not combine this change with a bucket, credential, or billing change.
 
 Isolated transfer measurement: `python manage.py test dic_competitions.test_arena dic_competitions.test_named_judges dic_competitions.test_sync` prints equal-count full-vs-conditional response-body bytes across Quest, Live Classic/Sprint, and the Hifz roles. This measures JSON payload bytes exclusive of HTTP/TLS overhead; it is not a hosted bill or production load test. Browser video measurements must use synthetic media and compare idle transfer before and after. Preserve active timing and treat a compact state heartbeat as a successful response, not a reason to slow visible gameplay.
+
+### Competition-day Hifz workflow
+
+1. Open the Qur’an Competition in Operations, configure three or four names, and save the panel.
+2. Create the **Judges’ link** and share the same URL with the panel. Privately give each judge only the one-time code beside their name. Opening the link alone grants no desk access. A code is redeemed once into that judge’s event-scoped session capability, without a camper/staff account. Existing individual invitations remain under Advanced. Renewing the common link invalidates unused codes, but does not invalidate a connected judge’s desk until another code for that judge is redeemed.
+3. Open the projector independently; call the current contestant and create/copy the **Contestant link**. It is valid only for the called contestant. The contestant chooses a number; alternatively the host can select a remaining number manually. The host opens it, revealing the passage only to the operator/judges/projector.
+4. Judges mark privately. The host or authorised lead judge can finish the passage, including automatic closure after the third official intervention. Each judge saves question marks (including voice); all judges must save before selecting the next question.
+5. After the final question a judge sees their own provisional assessment and question review; **Submit Assessment to Host** locks the final assessment. Only the approved existing scoring formula and averaging/ranking rules apply. Recitations already open before this release retain their historical automatic aggregation behavior.
+6. The host can see completed submissions, proceed to the next contestant after every assigned judge has submitted and download Excel/PDF or print the private results for a selected category or all categories. Downloads include judge totals and an audited correction register; private assessments never appear on the audience display. Select **Finalise reviewed results** after all required contestants are assessed, then publish. An audited correction or roster progression invalidates finalisation; review again.
+
+The shared link and codes expire after 24 hours. Individual codes are stored only as event-scoped hashes. Judge bearer credentials confer no administrative/Operations access; existing judge permission and event-assignment checks remain enforced. In case a device is lost or a code redemption response is interrupted, use the optional individual invitation regeneration controls for that judge. Do not distribute private codes in the general group chat.
+
+No migration or production record update is required for this release. The dedicated participant link and manual tracking fallback are maintained. The experimental voice-following PR is separate.
+
+### Quest fair question timing (separate projector)
+
+Refresh the host and projector pages together before a game. Opening the number
+now shows its question before the authoritative answer deadline starts. The
+authenticated projector acknowledges the current question after its visible
+render; the server then grants the full interval. Ta'lim and Tahdheeb Lower
+receive 30 seconds, Tahdheeb Upper and Da'wah receive 60 seconds, and every
+class's steal opportunity receives 30 seconds. Previously running timers are
+never reset when upgrading. Pausing, reopening an answer, disconnection, and
+duplicate/stale projector acknowledgements cannot extend a started interval.
+
+If the projector is unavailable, the games master can see **Waiting for
+projector** and deliberately choose **Start timer manually** once the question
+is visible to competitors. Without a projector link, the host display starts
+the timer automatically after painting. A hidden projector cannot acknowledge
+a question until it becomes visible. The separate projector carries no scoring
+permission and cannot start another question or extend a timer; only this
+specific outstanding clock acknowledgement is accepted.
+
+On the projector, click **Enable timer sound** once to unlock the optional
+mechanical tick sound; browser autoplay rules require that gesture. The sound
+is generated locally (no music or downloaded sound). The correct option
+receives a brief, slow green emphasis pulse after a correct confirmed answer;
+reduced-motion preferences retain the static green confirmation.
+
+
+## Voice-tracking development record
+Automated voice following is disabled for official events by default; contestant camera is not enabled. A reliable live speech-alignment model, actual audio/noise/repetition validation, privacy and consent controls would be required before introducing them; camp operation is deliberately independent of these experimental features. No new services or database migrations are needed for the manual workflow.
 
 ### Experimental on-device voice tracking (not yet accepted for official play)
 
@@ -556,3 +598,37 @@ Local verification: 558/558 frontend tests (including nine aligner
 tests), lint and both build modes passed. Normal production dist has no
 rehearsal document or COOP isolation headers. Native CI and hosted
 preview require their own exact-head verification before release.
+
+### Integrated voice tracking — host and participant microphone
+
+The production host may explicitly enable automatic tracking after rehearsal;
+the default is off. The host retains the **Open question** control after the
+participant selects a number. The number-only participant projection and all
+independent private judge assessment workflows are preserved. The accepted
+local CTC model is lazy-loaded by the host, pinned by integrity hash, and
+voice evidence updates the authorized reading position only. No speech
+recognition event can mark, deduct, close, submit or publish a score.
+
+The host may also select **Participant’s own device**. After the host opens
+the passage, chooses this source, and the participant explicitly starts
+their microphone, the existing authenticated API exchanges bounded
+one-way audio WebRTC session descriptions. Signalling is held only in
+bounded process memory, scoped to event, current contestant, open question,
+current participant access and receiving host, with short host-renewed
+expiry. No audio, SDP or microphone material is stored in the database or
+sent to an AI service. The participant never receives the passage, a
+model reference, answer text, tracking position or score. Audio is
+encrypted peer-to-peer; the host consumes the audio for local recognition
+without rendering it through speakers. Closing/pausing the passage,
+rotating access, turning off the feature, closing a browser or stopping
+the microphone invalidates recognition and the normal clients close tracks.
+
+Only Cloudflare's free public STUN endpoint is configured, with no TURN,
+new hosting service or recurring charge. Direct WebRTC can fail on
+restrictive NAT/firewall/mobile networks. In that case select the physical
+host/external microphone; manual tracking always remains available. The
+existing one-worker Render service keeps signal state in memory; a restart
+requires a new microphone connection, not a competition or scoring reset.
+STUN sees network discovery metadata, not the participant's audio.
+Physical phone/Windows microphone, separate-device camp networks, projector
+and hall noise remain acceptance checks, not guaranteed latency.

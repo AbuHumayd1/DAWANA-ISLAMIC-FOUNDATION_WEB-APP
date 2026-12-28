@@ -41,3 +41,16 @@ export function prepareParticipantMicrophone(deviceId='',{media=globalThis.navig
     enable(){for(const track of actual?.getAudioTracks()??[])track.enabled=true},
     release(){if(closed)return;closed=true;for(const track of actual?.getTracks()??[])track.stop();void context.close().catch(()=>{})}}
 }
+
+// A connected WebRTC stream is consumed by the same local AudioWorklet
+// graph. This helper never invokes getUserMedia and never enables or stops
+// a participant-owned track; signaling owns the stream lifetime.
+export function prepareExternalRecitationStream(stream,{Context=globalThis.AudioContext}={}){
+  if(!Context||!stream?.getAudioTracks?.().some(track=>track.readyState==='live'))throw new Error('Participant microphone unavailable')
+  const chromium=/Chrome|Chromium|Edg\//u.test(globalThis.navigator?.userAgent??'')&&!/iPhone|iPad|iPod/u.test(globalThis.navigator?.userAgent??'')
+  let context
+  try{context=chromium?new Context({sampleRate:16000}):new Context()}catch{context=new Context()}
+  void context.resume().catch(()=>{})
+  let closed=false
+  return {context,stream:Promise.resolve(stream),external:true,enable(){},release(){if(closed)return;closed=true;void context.close().catch(()=>{})}}
+}

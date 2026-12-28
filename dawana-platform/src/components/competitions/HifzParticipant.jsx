@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
+import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
+import ParticipantMic from './ParticipantMic'
 import './competition.css'
 import './recitation.css'
 
-export function ParticipantBoard({ game, connected, busy, select }) {
+export function ParticipantBoard({ game, connected, busy, select, microphone }) {
   const { current, count = 0, used = [], selected_slot: selected, slot, phase } = game || {}
   const active = phase === 'reciting' && !game?.closed && slot >= 0 && used.includes(slot)
   return <main className="qr-participant">
@@ -21,6 +23,7 @@ export function ParticipantBoard({ game, connected, busy, select }) {
             disabled={!connected || busy || game.can_select === false || game.paused || selected != null || status !== 'available'} onClick={() => select(index)}>{index+1}</button>
         })}
       </div></>}
+    {active && connected && !game.paused ? microphone : null}
     {game && !connected && <p role="status">Reconnecting. Selections are paused.</p>}
   </main>
 }
@@ -28,7 +31,7 @@ export function ParticipantBoard({ game, connected, busy, select }) {
 export default function HifzParticipant() {
   const {id} = useParams()
   const key = 'dic-hifz-participant:'+id
-  const [token] = useState(() => {
+  const [token,setToken] = useState(() => {
     try { return window.location.hash.slice(1) || sessionStorage.getItem(key) } catch { return window.location.hash.slice(1) }
   })
   const [game,setGame] = useState(null)
@@ -36,58 +39,98 @@ export default function HifzParticipant() {
   const [connected,setConnected] = useState(false)
   const [error,setError] = useState('')
   const [connectionError,setConnectionError] = useState('')
-  const requesting = useRef(false)
+  const requesting = useRef(null)
+  const tokenRef = useRef(token)
+  const acceptedVersion = useRef(-1)
+  const signalRef = useRef(null)
+  const closed = useRef(false)
   const url = '/play/'+id+'/'
-  function accept(next) {
+  function accept(next,sourceToken) {
+    if (sourceToken!==tokenRef.current) return
     if (next.kind !== 'quran' || next.role !== 'participant') throw new Error('Open a participant link from the games master.')
+    acceptedVersion.current=Math.max(acceptedVersion.current,next.version)
     setGame(previous => !previous || next.version >= previous.version ? next : previous)
   }
   useEffect(() => {
+    function changeLink() {
+      const next=window.location.hash.slice(1)
+      if (!next || next===tokenRef.current) return
+      // A renewed contestant link may change only the URL fragment.
+      // Immediately invalidate the old poll/answer generations before rendering.
+      tokenRef.current=next
+      requesting.current=null
+      acceptedVersion.current=-1
+      closed.current=false
+      setGame(null);setConnected(false);setBusy(false);setError('');setConnectionError('')
+      setToken(next)
+    }
+    window.addEventListener('hashchange',changeLink)
+    return ()=>window.removeEventListener('hashchange',changeLink)
+  },[])
+  useEffect(() => {
     if (!token) return
-    try { sessionStorage.setItem(key,token) } catch { /* Storage can be disabled. */ }
-    if (window.location.hash) window.history.replaceState(null,'',window.location.pathname)
+    try {
+      sessionStorage.setItem(key,token)
+      if (window.location.hash.slice(1)===token) window.history.replaceState(null,'',window.location.pathname)
+    } catch { /* Preserve the fragment if storage is unavailable. */ }
   },[key,token])
   useEffect(() => {
     if (!token) return
+    closed.current=false
     const controller = new AbortController()
     const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
-    let timer
     async function poll() {
-      timer=null
+      const started = performance.now()
       let delay = 650
       try {
         const next = await fetchState(url)
-        if (controller.signal.aborted) return
-        delay=competitionPollDelay(delay,next)
-        accept(next)
+        if (controller.signal.aborted || tokenRef.current!==token) return null
+        delay=competitionPollDelay(competitionRefreshDelay(next,"participant",delay,performance.now()-started),next)
+        accept(next,token)
         setConnected(true)
         setConnectionError('')
       } catch (failure) {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || tokenRef.current!==token) return null
         setConnected(false)
-        if ([401,403,404].includes(failure.status)) setGame(null)
+        if ([401,403,404,410].includes(failure.status)) {
+          closed.current=true
+          setGame(null)
+          setConnectionError(failure.message)
+          return null
+        }
         setConnectionError(failure.message)
         delay = 1600
       }
-      if (!controller.signal.aborted) timer = setTimeout(poll,delay)
+      return controller.signal.aborted ? null : delay
     }
-    function visible() {
-      if(!document.hidden && timer != null) { clearTimeout(timer); poll() }
-    }
+    const loop=createRefreshLoop(poll)
+    const signal=openCompetitionWakeup(id,version=>{if(version>acceptedVersion.current)loop.wake()})
+    signalRef.current=signal
+    function visible() { if(!document.hidden)loop.wake() }
     document.addEventListener('visibilitychange',visible)
-    poll()
-    return () => { document.removeEventListener('visibilitychange',visible); controller.abort(); clearTimeout(timer) }
+    loop.start()
+    return () => {
+      document.removeEventListener('visibilitychange',visible); controller.abort(); loop.stop(); signal.close()
+      if(signalRef.current===signal)signalRef.current=null
+    }
   },[token,url])
   async function select(slot) {
-    if (!game || !connected || requesting.current) return
-    requesting.current = true
+    if (!game || !connected || requesting.current || closed.current) return
+    const sourceToken=token
+    requesting.current=sourceToken
     setBusy(true); setError('')
-    try { accept(await publicGame(url,token,{action:'select',slot,version:game.version})) }
-    catch (failure) { setError(failure.message) }
-    finally { requesting.current=false; setBusy(false) }
+    const signal=signalRef.current
+    try {
+      const next=await publicGame(url,sourceToken,{action:'select',slot,version:game.version})
+      if(closed.current||signalRef.current!==signal)return
+      accept(next,sourceToken)
+      if(tokenRef.current===sourceToken)signal?.publish(next.version)
+    }
+    catch (failure) { if (tokenRef.current===sourceToken&&signalRef.current===signal) setError(failure.message) }
+    finally { if (requesting.current===sourceToken) {requesting.current=null;setBusy(false)} }
   }
   return <div className="cc-public">
     {(!token || error || connectionError) && <p role="alert" className="cc-alert">{error || connectionError || 'Open a participant link from the games master.'}</p>}
-    <ParticipantBoard game={game} connected={connected} busy={busy} select={select}/>
+    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.slot} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
   </div>
 }

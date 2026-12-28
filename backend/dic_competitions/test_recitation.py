@@ -84,6 +84,38 @@ class PassageTests(PureCase):
         self.assertEqual(rec.tracking_state(r), {'position': 1, 'paused': False, 'revision': 2})
         self.assertEqual(r['actions'], [])
 
+    def test_automatic_relocation_requires_exact_current_position_and_session(self):
+        s = rec.setup([1, 2, 3])
+        rec.register(s, 'a', 'Synthetic', [30])
+        rec.apply(s, 'call', {'entry': 'a'})
+        rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
+        s['question_scoring'] = True
+        rec.configure_automatic_tracking(s, True)
+        data = dict(entry='a', slot=0, session='12345678-1234-1234-1234-123456789abc')
+        rec.apply_tracking(s, dict(data, mode='start_auto', tracking_revision=0), 1)
+        r = s['rounds']['a'][-1]
+        count = sum(map(len, rec.passage(s['decks']['a'][0])['lines']))
+        self.assertGreater(count, 17)
+        jump = dict(data, mode='auto_relocalize', position=count-1,
+                    relocalized_from=0, tracking_revision=1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, relocalized_from=1), 1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, jump, 2)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, position=count), 1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(data, mode='start_auto', tracking_revision=1), 2)
+        rec.apply_tracking(s, jump, 1)
+        rec.apply_tracking(s, dict(jump, position=0, relocalized_from=count-1,
+                                   tracking_revision=2), 1)
+        self.assertEqual(rec.tracking_state(r)['position'], 0)
+        self.assertEqual(r['actions'], [])
+        rec.apply_tracking(s, dict(data, mode='move', tracking_revision=3, position=1), 2)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, tracking_revision=4, relocalized_from=1), 1)
+        self.assertEqual(rec.tracking_state(r), {'position': 1, 'paused': False, 'revision': 4})
+
     def test_microphone_rehearsal_is_fixed_verified_surah(self):
         rehearsal = rec.microphone_rehearsal_passage()
         self.assertEqual(rehearsal, rec.passage((0, 6)))

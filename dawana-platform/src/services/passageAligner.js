@@ -1,4 +1,4 @@
-// Private rehearsal only. One streaming Viterbi alignment of the model's actual
+// Local host/rehearsal only. One streaming Viterbi alignment of the model's actual
 // CTC frame posteriors against every word of the verified passage. Continuing,
 // repeating, skipping and jumping are competing paths with explicit costs, so
 // forward and backward following share one evidence-based decision. No timers,

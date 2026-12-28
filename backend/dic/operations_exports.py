@@ -47,6 +47,7 @@ def registration_export_rows(queryset, include_contacts=False):
             "current_price_revision",
         ).prefetch_related(
             "items__participant",
+            "items__category__edition",
             "items__participant__house_allocations__house",
             "items__participant__house_allocations__edition",
             "payment_attempts",
@@ -72,10 +73,10 @@ def registration_export_rows(queryset, include_contacts=False):
             }
         )
         try:
-            current_prices = current_order_prices(order)
+            revision = order.current_price_revision
             repricing_required = order.payment_status != RegistrationOrder.PaymentStatus.PAID and not revision_matches_current(
-                order.current_price_revision,
-                current_prices,
+                revision, current_order_prices(order, items=participants),
+                edition=order.edition, lines=revision.items.all() if revision else None,
             )
         except PricingConfigurationError:
             repricing_required = order.payment_status != RegistrationOrder.PaymentStatus.PAID
@@ -89,7 +90,7 @@ def registration_export_rows(queryset, include_contacts=False):
             order.get_status_display(),
             order.get_payment_status_display(),
             "not required (complimentary tutor)" if order.registration_basis == 'tutor' else "verified" if verified else "not verified",
-            order.total_amount_ngn,
+            (order.current_price_revision.total_amount_ngn if order.current_price_revision_id else sum(item.fee_snapshot_ngn for item in participants)),
             len(participants),
             ", ".join(sorted({item.category_name_snapshot for item in participants})),
             ", ".join(houses),

@@ -21,16 +21,17 @@ const user = { can_access_campsite: true, permissions: { finance: true, ids: tru
 const render = (Component, props = {}, route = '/dic/operations') => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [route] }, createElement(Component, props)))
 
 test('grouping preserves every allowed route once for all combinations of existing permissions', () => {
-  for (let mask = 0; mask < 16384; mask++) {
-    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements','check_in'].map((key,index) => [key, !!(mask & (1 << index))]))
-    const profile = { permissions, can_access_campsite: !!(mask & 8192) }
+  for (let mask = 0; mask < 65536; mask++) {
+    const permissions = Object.fromEntries(['finance','ids','manage_ids','export_reports','audit','scores','feedback','feedback_entry','welfare','timetables','classes','announcements','check_in','competitions','camper_account_recovery'].map((key,index) => [key, !!(mask & (1 << index))]))
+    const profile = { permissions, can_access_campsite: !!(mask & 32768) }
     const flat = visibleOperationsNavigation(profile).map(item => item.to).sort()
     const grouped = visibleOperationsGroups(profile).flatMap(group => group.items.map(item => item.to)).sort()
     assert.deepEqual(grouped, flat)
     assert.equal(new Set(grouped).size, grouped.length)
   }
   assert.deepEqual(visibleOperationsGroups(user).map(group => group.label), ['Camp Overview','Participants & Registration','Camp Activities','Finance & Reports','Administration'])
-  assert.equal(navigation.length, 22)
+  assert.equal(navigation.length, 24)
+  assert.equal(visibleOperationsGroups({...user,permissions:{...user.permissions,gratitude:true}}).flatMap(group=>group.items).filter(item=>item.to.endsWith('/gratitude')).length,1)
   assert.equal(visibleOperationsNavigation({can_access_campsite:true,permissions:{competitions:false}}).some(item=>item.to.endsWith('/competitions')),false)
   const competitionUser = {can_access_campsite:true,permissions:{competitions:true}}
   assert.equal(visibleOperationsGroups(competitionUser).flatMap(group=>group.items).filter(item=>item.to.endsWith('/competitions')).length,1)
@@ -60,6 +61,20 @@ test('executive sidebar renders semantic accordion headings, current-page state 
   assert.equal((markup.match(/class="campsite-planned"/g) || []).length, 0)
   const restricted = render(Nav, { user: { permissions: {}, can_access_campsite: true } })
   for (const path of ['/finance','/payments','/activity','/id-printing','/participant-ids','/reports','/scoring','/individual-scoring','/scoring-history','/feedback','/feedback-submit','/welfare']) assert.equal(restricted.includes(`href="/dic/operations${path}"`), false)
+})
+
+test('the actual sidebar exposes Night of Gratitude only to the designated profile', () => {
+  const route = '/dic/operations/gratitude'
+  const owner = {can_access_campsite:true, permissions:{gratitude:true}}
+  const markup = render(Nav,{user:owner,onSelect:()=>{}},route)
+  assert.match(markup,/Camp Management/)
+  assert.equal(markup.split('href="'+route+'"').length-1,1)
+  assert.match(markup,/aria-current="page"[^>]*href="\/dic\/operations\/gratitude"|href="\/dic\/operations\/gratitude"[^>]*aria-current="page"/)
+  assert.match(markup,/Night of Gratitude/)
+  for(const permissions of [{},{competitions:true},{scores:true,media:true}]){
+    const ordinary=render(Nav,{user:{can_access_campsite:true,permissions},onSelect:()=>{}},route)
+    assert.doesNotMatch(ordinary,/Night of Gratitude|href="\/dic\/operations\/gratitude"/)
+  }
 })
 
 test('overview shows only essential readiness cards with exact definitions and safe unavailable values', () => {
@@ -125,7 +140,14 @@ test('refined styles cover tablet and small mobile without body scroll locking o
 test('Operations overview distinguishes attempted registrations from confirmed eligible campers', () => {
   const backend = fs.readFileSync(new URL('../../../backend/dic/operations_api.py', import.meta.url), 'utf8')
   const ui = fs.readFileSync(new URL('../pages/Operations.jsx', import.meta.url), 'utf8')
-  assert.match(backend, /confirmed_participants = campsite_metrics\(edition\)\['eligible_participants'\]/)
+  const campsite = fs.readFileSync(new URL('../../../backend/dic/campsite_api.py', import.meta.url), 'utf8')
+  // Both endpoints must derive confirmed campers from the same distinct,
+  // authoritative eligibility snapshot, not the registration-attempt count.
+  assert.match(backend, /confirmed_participants = len\(campsite_registration_snapshot\(edition\)\['eligible'\]\) if edition else 0/)
+  assert.match(campsite, /def campsite_registration_snapshot\(edition\):[\s\S]*?eligibility = batch_operational_eligibility\(edition\)/)
+  assert.match(campsite, /result = eligibility\(candidate\)[\s\S]*?if result\['eligible'\]:\s*eligible\.add\(item\.participant_id\)/)
+  assert.match(campsite, /registration = campsite_registration_snapshot\(edition\)/)
+  assert.match(campsite, /registered_participants=len\(seen\), eligible_participants=len\(eligible\)/)
   assert.match(ui, /title="Confirmed campers" value=\{metrics\.confirmed_participants\}/)
   assert.match(ui, /title="Registration attempts" value=\{metrics\.participants\}/)
   assert.match(ui, /max-width: 900px/)
@@ -156,7 +178,7 @@ test('new scoring workspaces retain permission gates and never create a separate
   assert.match(scoring, /mode === 'history' && <section className="ops-panel"/)
   assert.match(form, /Choose a checked-in camper/)
   assert.match(form, /options\.members\.filter\(/)
-  assert.match(form, /disabled=\{beforeCamp \|\| !options\.ready \|\| !options\.storage_ready\}/)
+  assert.match(form, /disabled=\{beforeCamp \|\| !options\.ready \|\| !options\.storage_ready \|\| !awards/)
   assert.match(form, /activityScoringPath\(edition\)/)
   assert.match(scoring, /activityScoringPath\(data\.edition\.id\)/)
   assert.doesNotMatch(source, /import MediaManagement from/)
@@ -170,3 +192,15 @@ test('comprehensive camp report exposes a labelled section without adding a nest
   assert.doesNotMatch(source, /<\/?main\b/)
 })
 
+
+test('operations login defaults masked with a non-submitting, named password toggle and remasks on submit', () => {
+  const source = fs.readFileSync(new URL('../pages/Operations.jsx', import.meta.url), 'utf8')
+  const login = source.slice(source.indexOf('function LoginPage('), source.indexOf('function BrandLockup('))
+  assert.match(login,/\[passwordVisible, setPasswordVisible\] = useState\(false\)/)
+  assert.match(login,/type=\{passwordVisible \? 'text' : 'password'\}/)
+  assert.match(login,/autoComplete="current-password"/)
+  assert.match(login,/type="button" aria-label=\{passwordVisible \? 'Hide password' : 'Show password'\}/)
+  assert.match(login,/aria-pressed=\{passwordVisible\}/)
+  assert.match(login,/setPasswordVisible\(false\)\s+await onSubmit\(username, password\)/)
+  assert.doesNotMatch(login,/localStorage|sessionStorage|console\./)
+})

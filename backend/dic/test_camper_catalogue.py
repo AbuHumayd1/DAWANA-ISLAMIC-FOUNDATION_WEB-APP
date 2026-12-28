@@ -8,11 +8,12 @@ class CamperCatalogueTests(SimpleTestCase):
     def test_real_approved_policy_has_exact_counts_and_only_safe_fields(self):
         data = camper_catalogue(2026, True)
         self.assertTrue(data['ready'])
-        self.assertEqual(len(data['activities']), 55)
-        self.assertEqual(sum(row['kind'] == 'individual' for row in data['activities']), 38)
+        self.assertEqual(len(data['activities']), 8)
+        self.assertEqual(sum(row['kind'] == 'individual' for row in data['activities']), 4)
         for row in data['activities']:
             self.assertEqual(set(row), {'code','name','kind','category','points','frequency','mode','threshold'})
-            self.assertIsInstance(row['points'], int)
+            self.assertEqual(row['points'], 5 if row['kind'] == 'individual' else 10)
+            self.assertEqual(row['frequency'], 'daily')
 
     def test_wrong_edition_or_missing_storage_never_reads_policy(self):
         with patch('dic.camper_catalogue.catalogue_options') as policy:

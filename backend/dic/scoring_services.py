@@ -1,5 +1,6 @@
 """Simple combined house leaderboard and accountable, append-only corrections."""
 import re
+import unicodedata
 from django.db import connection, transaction
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from .campsite_api import require_campsite_staff
@@ -77,12 +78,23 @@ def append_score(edition, actor, request_id, values):
 @transaction.atomic
 def record_score(edition, actor, data):
     require_scoring_staff(actor, 'can_record_dic_scores')
-    from .scoring_catalogue import catalogue
-    reserved = {value.casefold() for rule in catalogue() for value in (rule.code, rule.name)}
-    if data['entry_type'] == 'award' and data['activity'].strip().casefold() in reserved:
+    from .scoring_catalogue import catalogue, daily_catalogue
+    def normalize(value):
+        return ''.join(character for character in unicodedata.normalize('NFKD', value.casefold())
+            if character.isalnum() and not unicodedata.combining(character))
+    simplified = getattr(edition, 'year', None) == 2026
+    key = normalize if simplified else lambda value: value.strip().casefold()
+    reserved = {key(value) for rule in catalogue() + (daily_catalogue() if simplified else ()) for value in (rule.code, rule.name)}
+    if data['entry_type'] == 'award' and key(data['activity']) in reserved:
         raise ValidationError('Use the approved activity selector for catalogue awards. Direct house awards are for other agreed adjustments.')
     # Serialise this small camp's writes, including idempotency checks/corrections.
     CampEdition.objects.select_for_update().get(pk=edition.pk)
+    # Direct positive adjustments are not routine awards. Require the existing
+    # correction authority in DIC'26 so a scorer cannot bypass fixed daily rules
+    # with an arbitrary free-text name/amount. Competition result services still
+    # append their own authorized, immutable ledger entries independently.
+    if simplified and data['entry_type'] == 'award':
+        require_scoring_staff(actor, 'can_correct_dic_scores')
     house = scoring_houses(edition).filter(pk=data['house']).first()
     if not house:
         raise ValidationError('Choose a participant house belonging to this camp edition.')

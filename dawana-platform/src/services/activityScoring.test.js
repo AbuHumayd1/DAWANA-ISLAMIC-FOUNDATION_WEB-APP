@@ -82,3 +82,17 @@ test('selection unmounts scoring and requests abort; portal styles use document 
   const scoringStyles = css.split('\n').filter(line => /camper-scoring|camper-score/.test(line)).join('\n')
   assert.doesNotMatch(scoringStyles, /overflow:\s*(auto|scroll)|position:\s*fixed|max-height:/)
 })
+
+test('daily award payload handles distinct eligible multi-selection and fixed house awards, rejects existing active claims', async () => {
+  const { dailyAwardPayload, dailyAwardState } = await import('./activityScoring.js')
+  const individual = { code:'D26I01', mode:'daily_award', kind:'individual' }
+  const collective = { code:'D26H01', mode:'daily_award', kind:'collective' }
+  const eligible = [{id:'a'}, {id:'b'}], homes = [{id:1},{id:2}]
+  const values = {date:'2026-12-25', participants:['b','a'], house:'1', note:'  ' }
+  assert.deepEqual(dailyAwardPayload(values, individual, eligible, homes, []), {activity:'D26I01',date:'2026-12-25',verified:true,note:'',participants:['a','b']})
+  assert.throws(() => dailyAwardPayload(values, individual, eligible, homes, [{activity:'D26I01',participant:'a'}]), /not received/)
+  assert.throws(() => dailyAwardPayload({...values,participants:['a','a']}, individual, eligible, homes, []))
+  assert.deepEqual(dailyAwardPayload(values, collective, eligible, homes, []), {activity:'D26H01',date:'2026-12-25',verified:true,note:'',house:1})
+  assert.equal(dailyAwardState([{activity:'D26H01',kind:'collective',house:2}], 'D26H01').houseTaken, true)
+  assert.throws(() => dailyAwardPayload(values, collective, eligible, homes, [{activity:'D26H01',kind:'collective'}]))
+})

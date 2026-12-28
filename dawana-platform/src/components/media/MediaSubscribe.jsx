@@ -14,7 +14,7 @@ export default function MediaSubscribe() {
     let active = true
     fetch(ROOT + '/dic/studio/public-notifications/', {credentials:'omit',cache:'no-store'})
       .then(r => {if (!r.ok) throw new Error('Push unavailable');return r.json()})
-      .then(data => {if (active) {setConfig(data);setStatus(data.enabled?'Choose to receive new DAWANA publications and live programme alerts.':'Website notifications are not configured yet.')}})
+      .then(data => {if (active) {setConfig(data);setStatus(data.enabled?'New publications and live programmes.':'Website notifications are not configured yet.')}})
       .catch(() => {if (active) setStatus('Website subscriptions are temporarily unavailable.')})
     return () => {active=false}
   }, [])
@@ -54,8 +54,8 @@ export default function MediaSubscribe() {
   }
 
   return <section className="media-subscribe" aria-label="Subscribe to DAWANA updates">
-    <div><strong>Stay informed</strong><p>{status}</p>
-      <small>Notifications are optional. You can change your choice in browser or device settings. On iPhone, add this website to your Home Screen before subscribing.</small></div>
+    <div><strong>Stay informed</strong><p role="status">{status}</p>
+      <details><summary>Notification help</summary><small>Notifications are optional. Change them in browser or device settings. On iPhone, add this website to your Home Screen before subscribing.</small></details></div>
     {config?.enabled && <button type="button" disabled={!sdk} onClick={subscribe}>{sdk?'Enable notifications':'Preparing notifications…'}</button>}
   </section>
 }

@@ -25,8 +25,8 @@ function lease(key,engine){
 // The SDK checks the immutable model asset's hash before inference. The reference
 // and ONNX runtime are packaged with this app; never download executable script
 // from the model publisher. Disable optional reporting, telemetry and verifier.
-export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy=rehearsal?'aligner':'hybrid',singleThread=false}={}){
-  if(!isSecureContext||!crypto.subtle||!navigator.mediaDevices?.getUserMedia||!window.AudioContext||!window.AudioWorkletNode)throw new Error('This browser cannot safely run local microphone tracking.')
+export async function prepareQuranStreaming({signal,onProgress,modelFile,rehearsal=false,tier='lite',strategy='aligner',singleThread=false}={}){
+  if(!isSecureContext||!crypto.subtle||!window.AudioContext||!window.AudioWorkletNode)throw new Error('This browser cannot safely run local microphone tracking.')
   const key=JSON.stringify([rehearsal,tier,strategy])
   const threads=recognitionThreads({rehearsal,singleThread})
   // Keep at most one idle initialized model; tier changes never retain
@@ -98,7 +98,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
   async function open({passage,isActive,onPosition,onStop,getPosition,onPipeline=()=>{},sourceFile=null,rehearsal=false,preparedMicrophone=null,deviceId=''}){
     if(disposed||active)throw new Error('Recognition engine is already in use.')
     const map=verifiedPassageMap(passage,reference.ayahs)
-    if(!map)throw new Error('This passage cannot be mapped safely to the speech model; use manual tracking.')
+    if(!map||!map.declared)throw new Error('This passage cannot be mapped safely to the speech model; use manual tracking.')
     // Obtain the microphone in the explicit user gesture, before any await.
     // Own the AudioWorklet lifecycle rather than the SDK's per-128-frame
     // implicit queue. Use a single continuous session and bounded batch pump.
@@ -128,7 +128,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
       if(tap){tap.port.onmessage=null;tap.port.close();try{tap.disconnect()}catch{}}
       try{if(sourceFile)source?.stop();source?.disconnect();mute?.disconnect()}catch{}
       pump?.stop('off')
-      for(const track of stream?.getTracks()??[])track.stop()
+      if(!prepared.external)for(const track of stream?.getTracks()??[])track.stop()
       prepared.release()
       void request('close',{sessionId}).catch(()=>{})
       active=null
@@ -141,11 +141,11 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
       // A single session receives every chunk, including silence. The SDK
       // emits actual inferred coordinates; never advance by time or checker.
       listener={id:sessionId,acoustics:value=>{if(rehearsal)onPipeline({kind:'acoustics',...value})},ended:()=>stop('Recognition ended. Manual tracking remains available.','inference-error'),position:event=>{
-        if(closed||!isActive()||!(event.type==='position'||rehearsal&&['rehearsal-position','rehearsal-observation'].includes(event.type)))return
+        if(closed||!isActive()||!(event.type==='position'||(strategy==='aligner'||rehearsal)&&['rehearsal-position','rehearsal-observation'].includes(event.type)))return
         const callbackAt=monotonicNow(),captured=pump?.snapshot()
         const timing=captureRecognitionTiming(captured?.capturedMs,captured?.lastReceivedAt,event.timeMs,callbackAt)
         let evaluation
-        if(rehearsal&&event.type==='rehearsal-position'){
+        if(event.type==='rehearsal-position'){
           const ref=event.word,ayah=ref&&map.mapping.get(ref.surah+':'+ref.ayah),pos=ayah&&Number.isSafeInteger(ref.word)&&ref.word>=1&&ref.word<=ayah.count?ayah.start+ref.word-1:null
           if(!timing||pos===null||pos!==event.position||!Number.isSafeInteger(event.epoch)||event.epoch<lastRehearsalEpoch||event.timeMs<=lastRehearsalTime)return
           if(!Number.isFinite(event.confidence)||event.confidence<0||event.confidence>1||!Number.isFinite(event.per)||event.per<0||event.per>1)return
@@ -153,7 +153,7 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
           const current=getPosition(),delta=pos-current
           if((delta<0||delta>16)&&event.epoch<1)return
           evaluation={position:pos,reason:pos===current?'unchanged':'accepted',...((delta<0||delta>16||event.source==='relocated')?{relocalizedFrom:current}:{})}
-        }else if(rehearsal&&strategy!=='baseline'){
+        }else if(strategy==='aligner'||rehearsal&&strategy!=='baseline'){
           // Diagnostic-only events from the currently active logical tracker
           // are never interpreted as recognised positions or fed to scoring.
           if(event.type!=='rehearsal-observation'||event.timeMs<=lastRehearsalTime)return
@@ -173,20 +173,20 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
         if(rehearsal)try{onPipeline({kind:'alignment',eventMs:event.timeMs,source:event.source??'sdk',epoch:event.epoch??0,candidate,position:evaluation.position,reason:evaluation.reason,confidence:obs?.confidence,per:obs?.per,recognitionMs:timing?.recognitionMs})}catch{}
         try{void Promise.resolve(onPosition(evaluation.position,evaluation.position===null?null:{kind:'recognition',...timing,position:evaluation.position,...(Number.isSafeInteger(evaluation.relocalizedFrom)?{relocalizedFrom:evaluation.relocalizedFrom}:{})})).catch(()=>{})}catch{}
       }}
-      await request('open',{sessionId,declared:map.declared,rehearsal,...(rehearsal?{map,initialPosition:getPosition()}:{})})
+      await request('open',{sessionId,declared:map.declared,rehearsal,...((rehearsal||strategy==='aligner')?{map,initialPosition:getPosition()}:{})})
       stream=await prepared.stream
       prepared.enable?.()
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
       const context=prepared.context
       for(const track of stream?.getAudioTracks()??[]){
         track.addEventListener('ended',()=>stop('Microphone disconnected. Use manual tracking.','microphone-ended'),{once:true})
-        track.addEventListener('mute',()=>report({micStatus:'muted',reason:'microphone-muted'},true))
+        track.addEventListener('mute',()=>{if(prepared.external)stop('Participant microphone disconnected. Use manual tracking.','microphone-ended');else report({micStatus:'muted',reason:'microphone-muted'},true)})
         track.addEventListener('unmute',()=>report({micStatus:'live',reason:null},true))
       }
       if(context.state==='suspended')await context.resume()
       await context.audioWorklet.addModule(captureWorkletUrl)
       if(closed||!isActive()){stop();throw new Error('Microphone tracking cancelled.')}
-      pump=createVoiceCapturePump({clock:monotonicNow,catchupBatch:rehearsal&&strategy!=='baseline'&&strategy!=='fifth'?4:1,pushAudio:(samples,rate)=>request('push',{sessionId,samples,rate},[samples.buffer]),
+      pump=createVoiceCapturePump({clock:monotonicNow,catchupBatch:strategy==='aligner'||rehearsal&&strategy!=='baseline'&&strategy!=='fifth'?4:1,pushAudio:(samples,rate)=>request('push',{sessionId,samples,rate},[samples.buffer]),
         onState:data=>report({...data,reason:data.reason||state.reason}),
         onFatal:reason=>stop(reason==='audio-overrun'?'This device cannot keep up with live audio. Use manual tracking.':'Recognition failed. Use manual tracking.',reason)})
       if(sourceFile){

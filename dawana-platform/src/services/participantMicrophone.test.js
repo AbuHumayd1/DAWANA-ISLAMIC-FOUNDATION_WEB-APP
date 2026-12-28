@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {prepareParticipantMicrophone,preferredMicrophone,rememberMicrophone,listMicrophones} from './participantMicrophone.js'
+import {prepareParticipantMicrophone,prepareExternalRecitationStream,preferredMicrophone,rememberMicrophone,listMicrophones} from './participantMicrophone.js'
 const ctx=class{async resume(){}async close(){this.closed=true}}
 test('explicit participant device is selected and silent until model is ready',async()=>{
  let input,stops=0;const track={enabled:true,stop(){stops++}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]}
@@ -25,4 +25,16 @@ test('device preference remains in supplied browser storage and listing only aud
  const m=new Map(),storage={getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}
  rememberMicrophone('usb',storage);assert.equal(preferredMicrophone(storage),'usb');rememberMicrophone('',storage);assert.equal(preferredMicrophone(storage),'')
  assert.deepEqual(await listMicrophones({async enumerateDevices(){return [{kind:'audioinput',deviceId:'usb',label:'USB'},{kind:'audiooutput',deviceId:'other'}]}}),[{id:'usb',label:'USB'}])
+})
+
+test('remote input never opens host microphone or stops a peer-owned track',async()=>{
+  let stopped=0,closed=0
+  const track={readyState:'live',stop(){stopped++}}
+  const stream={getAudioTracks:()=>[track]}
+  class Context{resume(){return Promise.resolve()}close(){closed++;return Promise.resolve()}}
+  const prepared=prepareExternalRecitationStream(stream,{Context})
+  assert.equal(await prepared.stream,stream)
+  prepared.enable();prepared.release();prepared.release()
+  assert.equal(stopped,0);assert.equal(closed,1)
+  assert.throws(()=>prepareExternalRecitationStream({getAudioTracks:()=>[]},{Context}))
 })

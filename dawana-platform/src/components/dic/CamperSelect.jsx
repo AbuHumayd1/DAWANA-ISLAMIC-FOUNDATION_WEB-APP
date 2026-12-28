@@ -3,22 +3,21 @@ import { createPortal } from 'react-dom'
 import './CamperSelect.css'
 
 // Controlled selection only: callers retain booking scope and invalidation rules.
-export default function CamperSelect({ label, value, options, onChange, disabled = false, placeholder = 'Choose a camper' }) {
+export default function CamperSelect({ label, value, options, onChange, disabled = false, placeholder = 'Choose a camper', theme }) {
   const id = useId(), root = useRef(null), trigger = useRef(null), list = useRef(null)
   const [open, setOpen] = useState(false), [active, setActive] = useState(0)
   const [position, setPosition] = useState(null)
   const search = useRef({ text: '', at: 0 })
   const selected = options.findIndex(option => String(option.value) === String(value))
   const close = () => setOpen(false)
-  const show = () => { setActive(Math.max(0, selected)); setOpen(true) }
+  const show = () => { setPosition(null); setActive(Math.max(0, selected)); setOpen(true) }
   const choose = index => {
     const option = options[index]
     if (!option || disabled) return
-    onChange(String(option.value)); close(); trigger.current?.focus()
+    onChange(String(option.value)); close(); trigger.current?.focus({ preventScroll: true })
   }
   useEffect(() => {
     if (!open) return
-    list.current?.focus({ preventScroll: true })
     const dismiss = event => { if (!root.current?.contains(event.target) && !list.current?.contains(event.target)) setOpen(false) }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
@@ -42,17 +41,30 @@ export default function CamperSelect({ label, value, options, onChange, disabled
     }
     place()
     window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
+    window.addEventListener('scroll', place)
     window.visualViewport?.addEventListener('resize', place)
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); window.visualViewport?.removeEventListener('resize', place) }
+    window.visualViewport?.addEventListener('scroll', place)
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place); window.visualViewport?.removeEventListener('resize', place); window.visualViewport?.removeEventListener('scroll', place) }
   }, [open, options.length])
-  useEffect(() => {
-    if (open) list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [active, open])
+  const positioned = position !== null
+  useLayoutEffect(() => {
+    if (open && positioned && !disabled) list.current?.focus({ preventScroll: true })
+  }, [open, positioned, disabled])
+  useLayoutEffect(() => {
+    if (!open || !positioned) return
+    const menu = list.current, item = menu?.querySelector('[data-active="true"]')
+    if (!item) return
+    // Keep only the list itself scrolled; scrollIntoView can move the document,
+    // especially when Safari opens the portalled menu for the first time.
+    const bounds = menu.getBoundingClientRect(), row = item.getBoundingClientRect()
+    const top = bounds.top + menu.clientTop, bottom = top + menu.clientHeight
+    if (row.top < top) menu.scrollTop -= top - row.top
+    else if (row.bottom > bottom) menu.scrollTop += row.bottom - bottom
+  }, [active, open, positioned])
   const expanded = open && !disabled && options.length > 0
   function keys(event) {
-    if (event.key === 'Tab') { trigger.current?.focus(); close(); return }
-    if (event.key === 'Escape') { event.preventDefault(); close(); trigger.current?.focus(); return }
+    if (event.key === 'Tab') { trigger.current?.focus({ preventScroll: true }); close(); return }
+    if (event.key === 'Escape') { event.preventDefault(); close(); trigger.current?.focus({ preventScroll: true }); return }
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault()
       setActive(index => event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
@@ -66,7 +78,7 @@ export default function CamperSelect({ label, value, options, onChange, disabled
       if (index >= 0) setActive(index)
     }
   }
-  return <div className="camper-select" ref={root} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !list.current?.contains(event.relatedTarget)) close() }}>
+  return <div className="camper-select" data-theme={theme} ref={root} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !list.current?.contains(event.relatedTarget)) close() }}>
     <span id={`${id}-label`} className="camper-select-label">{label}</span>
     <button ref={trigger} type="button" className="camper-select-trigger" disabled={disabled || !options.length}
       aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="listbox" aria-expanded={expanded}
@@ -76,7 +88,7 @@ export default function CamperSelect({ label, value, options, onChange, disabled
       <span id={`${id}-value`}>{selected >= 0 ? options[selected].label : placeholder}</span>
       <svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" /></svg>
     </button>
-    {expanded && createPortal(<ul ref={list} id={`${id}-list`} className="camper-select-list" style={position || {visibility:'hidden'}} role="listbox" tabIndex={-1}
+    {expanded && createPortal(<ul ref={list} id={`${id}-list`} className="camper-select-list" data-theme={theme} style={position || {position:'fixed', top:0, left:0, visibility:'hidden'}} role="listbox" tabIndex={-1}
       aria-labelledby={`${id}-label`} aria-activedescendant={`${id}-option-${active}`} onKeyDown={keys}>
       {options.map((option, index) => <li id={`${id}-option-${index}`} key={String(option.value)} role="option"
         aria-selected={index === selected} data-active={index === active} onPointerMove={() => setActive(index)}

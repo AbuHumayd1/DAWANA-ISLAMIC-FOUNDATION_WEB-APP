@@ -610,7 +610,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-app .ops-button-primary:hover:not(:disabled), .ops-app .cm-form button[type="submit"]:hover:not(:disabled) {
   color:#fff; background:var(--ops-action-hover);
 }
-.ops-app .ops-button-secondary:hover:not(:disabled), .ops-app .cm-page button[type="button"]:hover:not(:disabled) {
+.ops-app .ops-button-secondary:hover:not(:disabled), .ops-app .cm-page button[type="button"]:not(.ops-button-primary):hover:not(:disabled) {
   color:var(--heading); background:var(--panel-green); border-color:var(--ops-green);
 }
 .ops-app button:disabled { cursor:not-allowed; opacity:.58; }
@@ -667,7 +667,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-app.ops-executive {
   --ops-ex-canvas:#f7f8f5; --ops-ex-surface:#fff; --ops-ex-text:#172420;
   --ops-ex-muted:#52665c; --ops-ex-border:#dce4df; --ops-ex-accent:#103e30;
-  --ops-ex-on-accent:#fff; --ops-ex-soft:#e9f2ed; --ops-ex-gold:#b79b58;
+  --ops-ex-on-accent:#fff; --ops-ex-accent-hover:#0b3025; --ops-ex-soft:#e9f2ed; --ops-ex-gold:#b79b58;
   --panel:var(--ops-ex-surface); --page:var(--ops-ex-canvas); --heading:var(--ops-ex-text);
   --text-muted:var(--ops-ex-muted); --line:var(--ops-ex-border); --ops-line:var(--ops-ex-border);
   --panel-green:var(--ops-ex-soft); --panel-soft:var(--ops-ex-canvas);
@@ -679,7 +679,7 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 [data-theme="dark"] .ops-app.ops-executive,.ops-app.ops-executive[data-theme="dark"] {
   --ops-ex-canvas:#0d1512; --ops-ex-surface:#15211c; --ops-ex-text:#e8ede9;
   --ops-ex-muted:#a9bcb1; --ops-ex-border:#32483c; --ops-ex-accent:#6bc5a0;
-  --ops-ex-on-accent:#10251b; --ops-ex-soft:#20372b;
+  --ops-ex-on-accent:#10251b; --ops-ex-accent-hover:#87d7b6; --ops-ex-soft:#20372b;
 }
 .ops-executive .ops-topbar{min-height:64px;padding:8px 22px;gap:12px;background:var(--ops-ex-surface);border-color:var(--ops-ex-border);flex-wrap:nowrap}
 .ops-executive .ops-top-brand{flex:0 1 auto;min-width:0}
@@ -735,6 +735,17 @@ a.ops-metric-card:hover { transform:translateY(-2px); border-color:var(--line); 
 .ops-executive .ops-table th{font-size:11px;font-weight:650;letter-spacing:.035em;background:var(--ops-ex-canvas)}
 .ops-executive .ops-button{font-size:13px;font-weight:600;min-height:36px;padding:7px 12px;border-radius:8px}
 .ops-executive .ops-button-primary{background:var(--ops-ex-accent);color:var(--ops-ex-on-accent)!important}
+/* The generic Camp Management button rule is more specific than the
+   shared primary style. Explicitly retain the semantic theme pair in
+   the resting and hover states, including native dialog actions. */
+.ops-app.ops-executive .cm-page .ops-button-primary {
+  background:var(--ops-ex-accent); color:var(--ops-ex-on-accent)!important;
+  border-color:var(--ops-ex-accent);
+}
+.ops-app.ops-executive .cm-page .ops-button-primary:hover:not(:disabled) {
+  background:var(--ops-ex-accent-hover); color:var(--ops-ex-on-accent)!important;
+  border-color:var(--ops-ex-accent-hover);
+}
 .ops-executive .ops-pill{font-size:11px;font-weight:600;padding:4px 8px}
 .ops-executive :is(button,a,input,select,summary):focus-visible{outline:2px solid #b79b58;outline-offset:3px}
 .ops-executive .cm-page{gap:14px}
@@ -1006,3 +1017,57 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 
 /* Command centre essentials: no repeated descriptions or oversized metric cards. */
 .ops-app.ops-executive .command-essential-metrics .ops-metric-card{min-height:0;padding:12px 14px}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy{display:flex;flex-direction:column;gap:6px;height:auto}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy>span{min-height:0;margin:0;font-size:12px}.ops-app.ops-executive .command-essential-metrics .ops-metric-copy>strong{font-size:26px;line-height:1.2}.ops-app.ops-executive .command-essential-metrics{margin-bottom:0}.ops-app.ops-executive .camp-command-centre{padding-bottom:16px}
+
+/* Keep the password action inside the field without reducing the input target. */
+.ops-login-password{display:grid;gap:7px;min-width:0}
+.ops-login-password-input{position:relative;display:flex;align-items:center;min-width:0}
+.ops-login-page .ops-login-form .ops-login-password-input input{padding-inline-end:54px}
+.ops-login-password-input button{position:absolute;inset-inline-end:2px;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:7px;background:transparent;color:var(--heading);cursor:pointer}
+.ops-login-password-input button svg{width:20px;height:20px}
+
+/* Private camper recovery: one search, one identity confirmation. */
+.camper-recovery { max-width: 760px; display:grid; gap:12px; }
+.camper-recovery .ops-page-heading { margin:0; }
+.camper-recovery .ops-filterbar { padding:12px; }
+.camper-recovery-search { flex:1 1 220px; min-width:0; }
+@media (max-width:760px) { .camper-recovery-search { flex:0 1 auto; width:100%; } }
+.camper-recovery-search input { font-size:16px!important; height:44px; min-height:44px; }
+.camper-recovery-results { display:grid; padding:0 12px; }
+.camper-recovery-row { border-bottom:1px solid var(--line); padding:14px 0; min-width:0; overflow-wrap:anywhere; }
+.camper-recovery-row:last-child { border-bottom:0; }
+.camper-recovery-row p { margin:4px 0; font-size:13px; }
+.camper-recovery-row .ops-button { margin-top:6px; min-height:44px; }
+.camper-recovery-confirm { padding:16px; overflow-wrap:anywhere; }
+.camper-recovery-confirm .ops-filterbar { padding:12px 0 0; border:0; }
+.camper-recovery-confirm label { display:flex; gap:10px; align-items:flex-start; margin:12px 0; min-height:44px; }
+.camper-recovery-confirm input[type=checkbox] { flex:0 0 20px; width:20px; height:20px; accent-color:var(--ops-green); }
+.camper-recovery .ops-button { min-height:44px; }
+.camper-recovery .ops-form-error,.camper-recovery [role=status] { padding:8px 12px; }
+
+/* DIC’26: compact, accessible daily award choices. */
+.ops-app .daily-award-categories { display: grid; gap: .5rem; min-width: 0; }
+.ops-app .daily-award-choice { display: flex; align-items: center; gap: .65rem; padding: .55rem .7rem; min-height: 44px; border: 1px solid var(--ops-border, #a6b6ab); border-radius: 8px; cursor: pointer; }
+.ops-app .daily-award-choice input { flex: 0 0 auto; width: 20px; height: 20px; inline-size: 20px; min-height: 20px; accent-color: #B79B58; }
+.ops-app .daily-award-choice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ops-app .daily-award-choice small, .ops-app .daily-award-summary small { display: block; font-weight: normal; }
+.ops-app .daily-award-choice strong { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.ops-app .daily-award-choice:has(input:checked) { border-color: #B79B58; }
+.ops-app .daily-award-choice:focus-within { outline: 2px solid #B79B58; outline-offset: 2px; }
+.ops-app .daily-award-choice:has(input:disabled) { cursor: default; }
+.ops-app .daily-award-member-list { display: grid; gap: .4rem; max-height: 19rem; overflow-y: auto; padding: .25rem; }
+.ops-app .daily-award-summary { margin-top: 1rem; }
+.ops-app .daily-award-summary details { border-top: 1px solid var(--ops-border, #a6b6ab); padding: .45rem 0; }
+.ops-app .daily-award-summary summary { min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.ops-app .daily-award-summary summary strong { float: right; margin-left: .5rem; font-size: .83em; }
+
+/* Arrival acknowledgements replace the action in place, not the whole list. */
+.ops-app.ops-executive .compact-checkin-list .checkin-arrival { min-height: 44px; }
+.ops-app.ops-executive .compact-checkin-list .checkin-person .ops-form-error { margin: 4px 0 0; }
+
+/* The first load displays the shape of the workspace, never private cached rows. */
+.ops-checkin-opening { min-height:100vh; padding:clamp(16px,4vw,48px); }
+.checkin-placeholder-search { flex:1 1 200px; min-width:0; }
+.checkin-placeholder-button { flex:0 0 100px; }
+.checkin-placeholder .checkin-placeholder-metric { height:72px; }
+.checkin-placeholder .checkin-placeholder-row { height:54px; }
+@media (prefers-reduced-motion:reduce) { .checkin-placeholder .ops-skeleton { animation:none; } }

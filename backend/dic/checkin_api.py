@@ -14,9 +14,13 @@ from .checkin_services import (require_checkin_staff, require_checkin_storage,
 
 class CampCheckInView(OperationsBaseView):
     def get(self, request):
+        return self.read_list(request)
+
+    @staticmethod
+    def read_list(request, *, allow_print=True):
         require_campsite_staff(request.user)
         view = operations_view(request.query_params, request.user)
-        printing = request.query_params.get('print') == '1'
+        printing = allow_print and request.query_params.get('print') == '1'
         if printing and not request.user.has_perm('dic.can_export_dic_reports'):
             raise PermissionDenied('Report export permission is required to print the check-in list.')
         require_checkin_storage()
@@ -24,10 +28,10 @@ class CampCheckInView(OperationsBaseView):
         search = request.query_params.get('search', '').strip()
         if len(search) > 200:
             raise ValidationError('Search must be 200 characters or fewer.')
-        rows, totals = checkin_directory(edition, search, **({'view': view} if view != 'active' else {})) if edition else ([], None)
+        rows, totals = checkin_directory(edition, search, **({'view': view} if view != 'active' else {'eligible_only': True})) if edition else ([], None)
         if printing:
             html = render_to_string('dic/checkin_list.html', dict(edition=edition,
-                rows=rows, totals=totals, search=search, scope_label='Active registrations' if view == 'active' else 'Historical registrations: all lifecycle states', generated_at=timezone.now()))
+                rows=rows, totals=totals, search=search, scope_label='Active registrations: eligible or already checked in' if view == 'active' else 'Historical registrations: all lifecycle states', generated_at=timezone.now()))
             response = HttpResponse(html, content_type='text/html; charset=utf-8')
             response['Cache-Control'] = 'private, no-store'
             return response
@@ -39,7 +43,7 @@ class CampCheckInView(OperationsBaseView):
             raise ValidationError('Choose a valid page.') from exc
         return Response(dict(edition=dict(id=edition.pk, name=edition.name) if edition else None,
             editions=list(CampEdition.objects.order_by('-year', '-pk').values('id', 'name', 'year')),
-            view=view, scope_label='Active registrations' if view == 'active' else 'Historical registrations: all lifecycle states',
+            view=view, scope_label='Active registrations: eligible or already checked in' if view == 'active' else 'Historical registrations: all lifecycle states',
             totals=totals, count=len(rows), page=page, page_size=25,
             results=rows[(page-1)*25:page*25]))
 

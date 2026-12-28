@@ -1,8 +1,13 @@
+import { GratitudeOwner } from "../components/dic/Gratitude"
 import { ArrivalTable, ArrivalTotals, useArrivalSnapshot } from '../components/operations/ArrivalMonitor'
 import RegistrationTabs from '../components/operations/RegistrationTabs'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
+  forgetPages,
+  recallPage,
+  pageCacheGeneration,
+  rememberPage,
   downloadOperationsReport,
   changeOperationsPassword,
   getOperationsData,
@@ -15,23 +20,17 @@ import './Operations.css'
 import StaffPasswordChange from '../components/StaffPasswordChange'
 import AppearanceControls from '../components/layout/AppearanceControls'
 import { backendUrl } from '../services/productionContract.js'
-import StaffParticipantIDs from './StaffParticipantIDs'
 import LatePaymentResolution from '../components/operations/LatePaymentResolution'
 import AccountRecovery from '../components/operations/AccountRecovery'
-import Finance from './Finance'
 import CampsiteFoundation, { PlannedCampsiteModule } from './CampsiteFoundation'
-import CampCheckIn from './CampCheckIn'
+import CampCheckIn, { CheckInPlaceholder } from './CampCheckIn'
+import { initialCheckInPath } from '../services/checkIn'
 import CampHeadcount from './CampHeadcount'
-import HouseScoring from './HouseScoring'
-import FeedbackDashboard, { FeedbackEntry, WelfareDashboard } from './Feedback'
-import Reporting from './Reporting'
-import AftercampReport from './AftercampReport'
-import TimetableOperations from './TimetableOperations'
-import { ClassesOperations, AnnouncementsOperations } from './CampManagement'
 import { campsiteModules } from '../services/campsiteModules'
 import { useNewComplaintCount } from '../services/welfareNotifications'
 import OperationsNavigation from '../components/operations/OperationsNavigation'
 import OperationsDialog from '../components/operations/OperationsDialog'
+import FinanceSummaryPanel from '../components/operations/FinanceSummaryPanel'
 import { MoreFilters, FilterActions, HelpDetails } from '../components/operations/OperationsControls'
 
 
@@ -97,25 +96,77 @@ function ErrorState({ error, onRetry }) {
   return <div className="ops-error" role="alert"><Icon name="alert" /><div><strong>We couldn’t load this information.</strong><p>{error?.message || 'Please try again.'}</p></div>{onRetry && <button className="ops-button ops-button-secondary" onClick={onRetry}>Try again</button>}</div>
 }
 
-function useData(path) {
+function useData(path, { refreshOnFocus = true, pollMs = 0, probe = false } = {}) {
   const [state, setState] = useState({ path: null, data: null, error: null })
   const [refresh, setRefresh] = useState(0)
+  const cached = state.path === path ? null : recallPage(path)
   useEffect(() => {
-    let live = true
-    getOperationsData(path)
-      .then((data) => { if (live) setState({ path, data, error: null }) })
-      .catch((error) => { if (live) setState({ path, data: null, error }) })
-    return () => { live = false }
-  }, [path, refresh])
+    const controller = new AbortController()
+    let pending = false, lastStarted = 0, lastFull = 0, registrationVersion = null
+    async function load(force = false) {
+      if ((!force && (document.hidden || Date.now() - lastStarted < 2000)) || pending) return
+      pending = true
+      lastStarted = Date.now()
+      const generation = pageCacheGeneration()
+      const options = {signal: controller.signal, cache: 'no-store'}
+      try {
+        if (probe && !force && Date.now() - lastFull < 60000) {
+          // During a rolling deployment an older backend may not understand probes.
+          if (!registrationVersion) return
+          const summaryPath = path + (path.includes('?') ? '&' : '?') + 'summary=1'
+          const latest = await getOperationsData(summaryPath, options)
+          if (latest.registration_version === registrationVersion) {
+            if (!controller.signal.aborted) setState(previous => previous.error ? {...previous, error: null} : previous)
+            return
+          }
+        }
+        const data = await getOperationsData(path, options)
+        registrationVersion = data.registration_version
+        lastFull = Date.now()
+        if (!controller.signal.aborted) { if (!document.hidden) rememberPage(path, data, generation); setState({path, data, error: null}) }
+      } catch (error) {
+        if (!controller.signal.aborted) setState(previous => ({path, data: previous.path === path && ![401,403].includes(error.status) ? previous.data : null, error}))
+      } finally {
+        pending = false
+      }
+    }
+    const resume = () => load()
+    load(true)
+    const timer = pollMs ? window.setInterval(resume, pollMs) : null
+    if (refreshOnFocus) {
+      window.addEventListener('focus', resume)
+      document.addEventListener('visibilitychange', resume)
+    }
+    return () => {
+      controller.abort()
+      if (timer !== null) window.clearInterval(timer)
+      if (refreshOnFocus) {
+        window.removeEventListener('focus', resume)
+        document.removeEventListener('visibilitychange', resume)
+      }
+    }
+  }, [path, refresh, refreshOnFocus, pollMs, probe])
   return {
     ...state,
-    loading: state.path !== path,
-    data: state.path === path ? state.data : null,
+    loading: state.path !== path && !cached,
+    data: state.path === path ? state.data : cached,
     error: state.path === path ? state.error : null,
     retry: () => setRefresh((current) => current + 1),
   }
 }
 
+const StaffParticipantIDs = lazy(() => import('./StaffParticipantIDs'))
+const Finance = lazy(() => import('./Finance'))
+const HouseScoring = lazy(() => import('./HouseScoring'))
+const FeedbackDashboard = lazy(() => import('./Feedback'))
+const FeedbackEntry = lazy(() => import('./Feedback').then(m => ({ default: m.FeedbackEntry })))
+const WelfareDashboard = lazy(() => import('./Feedback').then(m => ({ default: m.WelfareDashboard })))
+const Reporting = lazy(() => import('./Reporting'))
+const AftercampReport = lazy(() => import('./AftercampReport'))
+const TimetableOperations = lazy(() => import('./TimetableOperations'))
+const ClassesOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.ClassesOperations })))
+const AnnouncementsOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.AnnouncementsOperations })))
+const CamperAccountRecovery = lazy(() => import('../components/operations/CamperAccountRecovery'))
 const CompetitionCentre = lazy(() => import('../components/competitions/CompetitionCentre'))
 
 function Operations() {
@@ -123,23 +174,35 @@ function Operations() {
   const [checking, setChecking] = useState(true)
   const [error, setError] = useState(null)
   const navigate = useNavigate()
+  const location = useLocation()
+  const initialCheckIn = useRef(initialCheckInPath(location.pathname, location.search))
 
   useEffect(() => {
     const expire = () => {
       setUser(null)
+      forgetPages()
       setError('Your session expired. Please sign in again.')
     }
+    const hideCache = () => { if (document.hidden) forgetPages() }
     window.addEventListener('operations-session-expired', expire)
-    return () => window.removeEventListener('operations-session-expired', expire)
+    window.addEventListener('blur', forgetPages)
+    document.addEventListener('visibilitychange', hideCache)
+    return () => {
+      window.removeEventListener('operations-session-expired', expire)
+      window.removeEventListener('blur', forgetPages)
+      document.removeEventListener('visibilitychange', hideCache)
+      forgetPages()
+    }
   }, [])
 
   useEffect(() => {
     let live = true
-    getOperationsUser()
+    const controller = new AbortController()
+    getOperationsUser({ checkIn: initialCheckIn.current, signal: controller.signal })
       .then((profile) => { if (live) setUser(profile) })
       .catch(() => { if (live) setUser(null) })
       .finally(() => { if (live) setChecking(false) })
-    return () => { live = false }
+    return () => { live = false; controller.abort() }
   }, [])
 
   const handleLogin = async (username, password) => {
@@ -163,14 +226,16 @@ function Operations() {
     }
   }
 
-  if (checking) return <div className="ops-full-state"><div className="ops-loading-mark" /><p>Securing your operations workspace…</p></div>
+  if (checking) return initialCheckIn.current
+    ? <main className="ops-app ops-executive ops-checkin-opening"><section className="executive-checkin-page"><div className="ops-page-heading"><div><span className="ops-eyebrow">Physical arrival at camp</span><h1>Camp Check-in</h1></div></div><CheckInPlaceholder /></section></main>
+    : <div className="ops-full-state"><div className="ops-loading-mark" /><p>Securing your operations workspace…</p></div>
   if (!user) return <LoginPage onSubmit={handleLogin} error={error} />
 
   return (
     <Routes>
       <Route element={<OperationsShell user={user} onLogout={handleLogout} logoutError={error} />}>
         <Route index element={user.can_access_campsite ? <CampsiteFoundation user={user} /> : <EmptyState title="Campsite staff access required" detail="An active staff account with explicit DIC Operations permission is required." />} />
-        <Route path="registration-overview" element={<DashboardPage />} />
+        <Route path="registration-overview" element={<DashboardPage user={user} />} />
         <Route path="competitions/:section?/:eventId?" element={user.permissions.competitions ? <Suspense fallback={<p>Loading Competition Centre…</p>}><CompetitionCentre user={user} /></Suspense> : <EmptyState title="Competition permission required" />} />
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
@@ -184,12 +249,14 @@ function Operations() {
         <Route path="feedback-submit" element={user.can_access_campsite && user.permissions.feedback_entry ? <FeedbackEntry user={user} /> : <EmptyState title="Feedback submission permission required" />} />
         <Route path="welfare" element={user.can_access_campsite && user.permissions.welfare ? <WelfareDashboard user={user} /> : <EmptyState title="Welfare permission required" />} />
         <Route path="media-management" element={<Navigate to="/media-studio" replace />} />
-        <Route path="finance" element={user.can_access_campsite && user.permissions.finance ? <Finance /> : <EmptyState title="Finance staff permission required" />} />
+        <Route path="finance" element={user.can_access_campsite && user.permissions.finance ? <Finance key={user.id} /> : <EmptyState title="Finance staff permission required" />} />
         <Route path="reporting-hub" element={user.can_access_campsite && user.permissions.export_reports ? <AftercampReport /> : <EmptyState title="Reporting permission required" />} />
         {Object.keys(campsiteModules).filter(key => !['finance','reporting-hub'].includes(key)).map(key => <Route key={key} path={key} element={user.can_access_campsite ? <PlannedCampsiteModule moduleKey={key} user={user} /> : <EmptyState title="Campsite staff access required" />} />)}
         <Route path="registrations" element={<RegistrationListPage user={user} />} />
         <Route path="assisted-registration" element={<EmptyState title="Assisted registration has been discontinued" />} />
         <Route path="registrations/:publicId" element={<RegistrationDetailPage user={user} />} />
+        <Route path="gratitude" element={user.permissions.gratitude ? <GratitudeOwner key={user.id} /> : <EmptyState title="Workspace unavailable" />} />
+        <Route path="camper-account-recovery" element={user.can_access_campsite && user.permissions.camper_account_recovery ? <CamperAccountRecovery key={user.id} /> : <EmptyState title="Camper account recovery permission required" />} />
         <Route path="participants" element={<ParticipantListPage />} />
         <Route path="id-printing" element={<Navigate replace to="/dic/operations/participant-ids?view=printing" />} />
         <Route path="participant-ids" element={(user.permissions.ids || user.permissions.manage_ids) ? <StaffParticipantIDs user={user} /> : <EmptyState title="Participant ID lookup permission required" />} />
@@ -199,7 +266,7 @@ function Operations() {
         <Route path="reports" element={user.permissions.export_reports ? <Reporting /> : <EmptyState title="Report export permission required" />} />
         <Route path="reports/data" element={user.permissions.export_reports ? <ReportsPage user={user} /> : <EmptyState title="Report export permission required" />} />
         <Route path="activity" element={user.permissions.audit ? <ActivityPage /> : <EmptyState title="Audit permission required" />} />
-        <Route path="*" element={<DashboardPage />} />
+        <Route path="*" element={<DashboardPage user={user} />} />
       </Route>
     </Routes>
   )
@@ -208,12 +275,14 @@ function Operations() {
 function LoginPage({ onSubmit, error }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const submit = async (event) => {
     event.preventDefault()
     setSubmitting(true)
     setFormError('')
+    setPasswordVisible(false)
     await onSubmit(username, password)
       .catch((submitError) => setFormError(submitError.message))
       .finally(() => setSubmitting(false))
@@ -227,7 +296,7 @@ function LoginPage({ onSubmit, error }) {
         <div className="ops-login-heading"><span className="ops-eyebrow">Private workspace</span><h1>DIC Operations</h1><p>Sign in with your Dawana staff account to continue.</p></div>
         <form className="ops-login-form" onSubmit={submit}>
           <label>Username<input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-          <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <div className="ops-login-password"><label htmlFor="ops-login-password">Password</label><div className="ops-login-password-input"><input id="ops-login-password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-pressed={passwordVisible} aria-controls="ops-login-password" onClick={() => setPasswordVisible(value => !value)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{passwordVisible && <path d="M3 3l18 18"/>}</svg></button></div></div>
           {(error || formError) && <p className="ops-form-error" role="alert">{formError || error}</p>}
           <button className="ops-button ops-button-primary" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in securely'}<Icon name="arrow" /></button>
         </form>
@@ -306,7 +375,7 @@ function OperationsShell({ user, onLogout, logoutError }) {
           <button type="button" className="ops-sidebar-signout" onClick={requestLogout} disabled={signingOut}><Icon name="logout" />{signingOut ? 'Signing out…' : 'Sign out'}</button>
           <div className="ops-sidebar-footer"><span className="ops-live-dot" />Staff workspace</div>
         </aside>
-        <main className="ops-main">{logoutError && <p role="alert" className="ops-signout-error">{logoutError}</p>}<Outlet /></main>
+        <main className="ops-main">{logoutError && <p role="alert" className="ops-signout-error">{logoutError}</p>}<Suspense fallback={<p role="status">Loading page…</p>}><Outlet /></Suspense></main>
       </div>
       {passwordOpen && <StaffPasswordChange onChangePassword={changeOperationsPassword} onClose={() => setPasswordOpen(false)} />}
     </div>
@@ -322,12 +391,12 @@ function MetricCard({ title, value, note, icon, to, tone = '' }) {
   return to ? <Link to={to} className="ops-metric-card">{content}</Link> : <article className="ops-metric-card">{content}</article>
 }
 
-function DashboardPage() {
+function DashboardPage({ user } = {}) {
   const [activity, setActivity] = useState('')
   const [period, setPeriod] = useState('14')
-  const { data, loading, error, retry } = useData(`/dashboard/?days=${period}`)
+  const { data, loading, error, retry } = useData(`/dashboard/?days=${period}`, { refreshOnFocus: true, pollMs: 8000, probe: true })
   if (loading) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" description="A live view of registrations, payments and camp readiness." /><LoadingState rows={7} /></>
-  if (error) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" /><ErrorState error={error} onRetry={retry} /></>
+  if (error && !data) return <><PageHeading eyebrow="DIC 2026" title="Operations overview" /><ErrorState error={error} onRetry={retry} /></>
   const metrics = data.metrics
   const edition = data.edition
   const paidRate = metrics.orders ? Math.round((metrics.verified_paid_orders / metrics.orders) * 100) : 0
@@ -335,6 +404,8 @@ function DashboardPage() {
     <>
       <PageHeading eyebrow={edition?.name || 'DIC Operations'} title="Operations overview" description="A clear picture of registrations, payment verification and camp readiness." action={<span className={`ops-registration-state state-${edition?.registration_status || 'draft'}`}><i /> Registration {statusLabel(edition?.registration_status || 'not configured')}</span>} />
       {edition && <div className="ops-edition-banner"><span className="ops-banner-mark"><Icon name="home" /></span><div><strong>{edition.name}</strong><span>{formatDate(edition.camp_start_date)} – {formatDate(edition.camp_end_date)} <b>·</b> {edition.venue}</span></div><span className="ops-edition-status">Registration {statusLabel(edition.registration_status)}</span></div>}
+      <button className="ops-button ops-button-secondary" type="button" onClick={retry}>Refresh figures</button>
+      {error && <p role="alert">Could not refresh. Showing the last available figures.</p>}
       {activity && <p role="status">{activity}</p>}
       <section className="ops-metric-grid" aria-label="Registration metrics">
         <MetricCard title="Confirmed campers" value={metrics.confirmed_participants} note="Verified payment or authorized complimentary tutor" icon="users" tone="green" to="/dic/operations/participants" />
@@ -347,6 +418,7 @@ function DashboardPage() {
         {metrics.reconciliation_cases !== null && <MetricCard title="Reconciliation cases" value={metrics.reconciliation_cases} note="Finance review required" icon="alert" tone="red" to="/dic/operations/payments?status=reconcile" />}
         <MetricCard title="Eligible, unallocated" value={metrics.eligible_unallocated_participants} note="Verified participants without a house" icon="home" tone="gold" to="/dic/operations/houses" />
       </section>
+      {edition && user?.permissions?.finance && data.can_view_finance && <FinanceSummaryPanel key={user.id} edition={edition.id} allowed />}
       <details className="ops-help"><summary>Understanding registration counts</summary><p className="ops-count-explanation">Confirmed campers exclude abandoned, pending, failed and expired attempts. Registration attempts do not represent physical arrivals.</p></details>
       <label className="ops-filter">Activity period <select value={period} onChange={(event) => setPeriod(event.target.value)}><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label>
       <section className="ops-chart-grid">

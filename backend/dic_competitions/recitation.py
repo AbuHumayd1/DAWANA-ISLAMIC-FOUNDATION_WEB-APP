@@ -298,13 +298,13 @@ def apply_tracking(s, d, actor=None):
     require(type(revision) is int and revision == current['revision'],
             'The reading position changed. Check the current passage.')
     mode = d.get('mode')
-    require(mode in ('move', 'pause', 'resume', 'manual', 'start_auto', 'auto_move', 'stop_auto'),
+    require(mode in ('move', 'pause', 'resume', 'manual', 'start_auto', 'auto_move', 'auto_relocalize', 'stop_auto'),
             'Choose a tracking action.')
     # Local recognition sends only a bounded word index, never speech or text.
-    if mode in ('start_auto', 'auto_move', 'stop_auto'):
+    if mode in ('start_auto', 'auto_move', 'auto_relocalize', 'stop_auto'):
         require(s.get('automatic_tracking_enabled') is True, 'The host has disabled automatic tracking. Use manual tracking.')
         require(set(d) <= {'action', 'version', 'phase', 'index', 'generation', 'entry',
-                           'slot', 'tracking_revision', 'mode', 'position', 'session'},
+                           'slot', 'tracking_revision', 'mode', 'position', 'session', 'relocalized_from'},
                 'Send a reading position only.')
         session = d.get('session')
         require(actor is not None and isinstance(session, str) and len(session) == 36 and
@@ -312,6 +312,7 @@ def apply_tracking(s, d, actor=None):
                 'Invalid automatic tracking session.')
         require(not current['paused'], 'Resume tracking first.')
         if mode == 'start_auto':
+            require(current.get('mode') != 'automatic', 'An automatic writer is already active. Take over manually first.')
             current.update(mode='automatic', epoch=revision + 1, session=session, actor=str(actor),
                            lease_until=time()+AUTO_TRACKING_LEASE_SECONDS)
         else:
@@ -323,8 +324,17 @@ def apply_tracking(s, d, actor=None):
             else:
                 lines = passage(s['decks'][pid][r['slot']])['lines']
                 position = integer(d.get('position'), 0, sum(map(len, lines))-1)
-                require(-8 <= position-current['position'] <= 16,
-                        'Automatic position is too far away. Use manual tracking.')
+                if mode == 'auto_relocalize':
+                    # Only the active host writer may assert a relocation from
+                    # this exact authoritative word. The client matches actual
+                    # acoustic evidence; the server never accepts audio or
+                    # alters any judge's marks.
+                    require(type(d.get('relocalized_from')) is int and
+                            d['relocalized_from'] == current['position'],
+                            'The reading position changed. Confirm the passage again.')
+                else:
+                    require(-8 <= position-current['position'] <= 16,
+                            'Automatic position is too far away. Use manual tracking.')
                 if position == current['position']:
                     return False
                 current.update(position=position, session=session, actor=str(actor),
@@ -412,7 +422,7 @@ DEDUCTIONS = {
     'minor_tajweed': 1, 'major_tajweed': 2,
 }
 MEMORY_ACTIONS = ('self_correction', 'judge_correction')
-LIVE_JUDGE_ACTIONS = ('mark_question', 'undo_question', 'submit_question', 'official_intervention', 'official_undo')
+LIVE_JUDGE_ACTIONS = ('mark_question', 'undo_question', 'submit_question', 'submit_assessment', 'official_intervention', 'official_undo')
 
 
 def configure_deductions(s, values):
@@ -473,12 +483,40 @@ def official_interventions(r):
     return sum(a.get('kind') == 'judge_correction' for a in r['actions'])
 
 
+def aggregate_assessment(s, pid, judge):
+    rounds = s['rounds'][pid]
+    panel = {
+        criterion: sum(row['submissions'][judge] if criterion == 'Voice'
+                       else live_scores(s, row, judge)[criterion] for row in rounds) / len(rounds)
+        for criterion in CRITERIA
+    }
+    if any(row.get('private_scoring') for row in rounds):
+        panel['Memorisation'] = min(50, round(sum(
+            live_scores(s, row, judge)['Memorisation'] for row in rounds), 6))
+    return panel
+
+
+def review_assessment(s, pid, judge):
+    rounds = s['rounds'][pid]
+    if not ready_to_mark(s, pid) or not all(judge in r.get('submissions', {}) for r in rounds):
+        return None
+    return aggregate_assessment(s, pid, judge)
+
+
 def apply_live_judge(s, action, d, uid):
     pid = s['current']
     require(pid and pid == d.get('entry') and s['rounds'][pid], 'No active passage.')
     r = s['rounds'][pid][-1]
-    require(type(d.get('slot')) is int and d['slot'] == r['slot'], 'The question changed.')
     who = str(uid)
+    if action == 'submit_assessment':
+        already = s['marks'].get(pid, {}).get(who)
+        if already is not None:
+            return False
+        assessment = review_assessment(s, pid, who)
+        require(assessment is not None, 'Finish and save every question before submitting your assessment.')
+        s['marks'].setdefault(pid, {})[who] = assessment
+        return True
+    require(type(d.get('slot')) is int and d['slot'] == r['slot'], 'The question changed.')
     own = r['private_actions'].setdefault(who, [])
     if action == 'submit_question':
         v = d.get('voice')
@@ -490,18 +528,12 @@ def apply_live_judge(s, action, d, uid):
         require(r['closed'], 'Finish the passage before submitting.')
         r['submissions'][who] = v
         rounds = s['rounds'][pid]
-        if len(rounds) == len(s['decks'][pid]) and len(r['submissions']) == s['judges']:
-            panel = {}
-            for judge in map(str, s['judge_ids']):
-                panel[judge] = {
-                    criterion: sum(row['submissions'][judge] if criterion == 'Voice'
-                                   else live_scores(s, row, judge)[criterion] for row in rounds) / len(rounds)
-                    for criterion in CRITERIA
-                }
-                if any(row.get('private_scoring') for row in rounds):
-                    panel[judge]['Memorisation'] = min(50, round(sum(
-                        live_scores(s, row, judge)['Memorisation'] for row in rounds), 6))
-            s['marks'][pid] = panel
+        # Already-open historical recitations retain their original automatic
+        # aggregation. New calls require each judge to explicitly submit.
+        if (pid not in s.get('assessment_required', []) and len(rounds) == len(s['decks'][pid])
+                and len(r['submissions']) == s['judges']):
+            s['marks'][pid] = {judge: aggregate_assessment(s, pid, judge)
+                               for judge in map(str, s['judge_ids'])}
         return True
     if action == 'complete_question':
         require(not r.get('private_scoring') or uid == next(iter(s.get('judge_ids', [])), None),
@@ -695,6 +727,9 @@ def live_projection(s, role, *, judge=None):
                     self_corrections=sum(a['kind'] == 'self_correction' for a in r['actions']),
                     question_submissions=len(r['submissions']))
     if role == 'host':
+        info['assessment_submissions'] = list(s['marks'].get(pid, {}))
+        info['assessment_complete'] = [str(uid) for uid in s['judge_ids']
+                                       if review_assessment(s, pid, str(uid)) is not None]
         info['judge_submissions'] = list(r['submissions'])
         info['judge_assessments'] = {str(uid): private_assessment(s, r, str(uid)) for uid in s['judge_ids']}
     if role in ('host', 'judge'):
@@ -702,6 +737,13 @@ def live_projection(s, role, *, judge=None):
     if judge is not None:
         key = str(judge)
         info['my_question'] = private_assessment(s, r, key)
+        info['my_assessment'] = review_assessment(s, pid, key)
+        info['my_assessment_submitted'] = key in s['marks'].get(pid, {})
+        info['my_review'] = [
+            dict(number=row['slot'] + 1, **live_scores(s, row, key),
+                 Voice=row['submissions'][key])
+            for row in rounds if key in row.get('submissions', {})
+        ]
         if role == 'judge' and r.get('private_scoring'):
             info['errors'] = [a['cursor'] for a in r['private_actions'].get(key, []) if a.get('cursor') is not None]
             info['question_marks'] = info['my_question']['scores']['Memorisation']

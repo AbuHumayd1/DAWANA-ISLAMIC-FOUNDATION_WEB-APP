@@ -5,6 +5,30 @@ cd "$(dirname "$0")/.."
 cd backend
 # Deliberately failed, owner-gated one-time schema application. This NEVER
 # promotes the candidate; it preserves the currently live web service.
+if [[ "${DAWANA_FINANCE_LEDGER_APPROVAL:-}" == 'APPROVE-DAWANA-DIC-FINANCE-0002' ]]; then
+  if ! python -B -m config.dic_finance_0002_migration; then
+    echo '[dic-finance-0002] STOP: migration unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[dic-finance-0002] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
+if [[ "${DAWANA_CAMP_LIBRARIES_APPROVAL:-}" == 'APPROVE-DAWANA-DIC-CAMP-LIBRARIES' ]]; then
+  if ! python -B -m config.dic_camp_libraries_migrations; then
+    echo '[dic-camp-libraries] STOP: migrations unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[dic-camp-libraries] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
+if [[ "${DAWANA_CAMPER_RECOVERY_APPROVAL:-}" == 'APPROVE-DAWANA-DIC2026-CAMPER-RECOVERY-PERMISSION' ]]; then
+  if ! python -B -m config.dic2026_camper_recovery_permission; then
+    echo '[camper-recovery-permission] STOP: permission unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[camper-recovery-permission] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
 if [[ "${DAWANA_PR143_APPROVAL:-}" == 'APPROVE-DAWANA-PR143-COMPETITIONS' ]]; then
   if ! python -B -m config.pr143_competition_migration; then
     echo '[pr143-competition] STOP: migration unverified; old runtime retained.' >&2
