@@ -39,71 +39,90 @@ export function createPassageAligner({words,inventory,initialPosition=0,emit,obs
   let heard=new Uint8Array(n),nextHeard=new Uint8Array(n)
   let filler=0,position=initialPosition,lastFrame=-1,lastMs=-1,epoch=0,started=false,doubt=0
   const exit=new Float64Array(words.length),exitHeard=new Uint8Array(words.length)
+  // Every model frame is evaluated against every pronunciation chain. Reuse
+  // all scratch storage and compute each phone's log probability once instead
+  // of constructing a Map/closures and calling Math.log for every CTC state.
+  const later=new Float64Array(words.length+1),earlier=new Float64Array(words.length+1)
+  const probabilities=new Float64Array(chars.length),emissions=new Float64Array(chars.length)
+  const floorLog=Math.log(o.floor)
+  let bestState=-1,bestChain=null,stay=NONE,voice=false
 
-  function step(row){
-    const p=new Map(row),blank=Math.max(o.floor,(p.get(0)??0)+(p.get(1)??0))
+  function step(p,offset){
+    probabilities.fill(0)
+    emissions.fill(floorLog)
+    voice=false
+    for(let j=0;j<p.k;j++){
+      const id=p.ids[offset+j],v=p.probs[offset+j]
+      if(!Number.isInteger(id)||id<0||id>=chars.length||!Number.isFinite(v)||v<0||v>1)return false
+      probabilities[id]=v
+      if(id>1&&v>.3)voice=true
+      if(id>1)emissions[id]=Math.log(Math.max(o.floor,v))
+    }
+    const blank=Math.max(o.floor,probabilities[0]+probabilities[1])
+    emissions[0]=Math.log(blank)
     let top=blank,spoken=false
-    for(const [id,v] of row)if(id>1&&v>top){top=v;spoken=true}
-    const emission=id=>Math.log(id===0?blank:Math.max(o.floor,p.get(id)??0))
-    // Where could a new word start from?
+    for(let j=0;j<p.k;j++){
+      const id=p.ids[offset+j],v=p.probs[offset+j]
+      if(id>1&&v>top){top=v;spoken=true}
+    }
+    // Find possible completed-word exits; cumulative evidence is unchanged.
     exit.fill(NONE)
     for(const c of chains){
-      for(const s of [c.end,c.end-1])if(score[s]>exit[c.word]){exit[c.word]=score[s];exitHeard[c.word]=heard[s]}
+      if(score[c.end]>exit[c.word]){exit[c.word]=score[c.end];exitHeard[c.word]=heard[c.end]}
+      if(score[c.end-1]>exit[c.word]){exit[c.word]=score[c.end-1];exitHeard[c.word]=heard[c.end-1]}
     }
     let anyExit=filler,anyState=NONE
     for(let w=0;w<exit.length;w++)if(exit[w]>anyExit)anyExit=exit[w]
     for(let s=0;s<n;s++)if(score[s]>anyState)anyState=score[s]
-    // The latest exit anywhere at or after each word serves as a "go back" source.
-    const later=new Float64Array(words.length+1).fill(NONE),earlier=new Float64Array(words.length+1).fill(NONE)
+    later[words.length]=NONE;earlier[0]=NONE
     for(let w=words.length-1;w>=0;w--)later[w]=Math.max(later[w+1],exit[w])
     for(let w=0;w<words.length;w++)earlier[w+1]=Math.max(earlier[w],exit[w])
 
-    let best=NONE
+    let best=NONE,bestConsumed=NONE
+    bestState=-1;bestChain=null;stay=NONE
     for(const c of chains){
       const w=c.word
-      // Entry score into this word's first phone, and whether it continues.
       let enter=NONE,enterHeard=0
-      const offer=(v,h)=>{if(v>enter){enter=v;enterHeard=h}}
-      if(!started)offer(w===position?0:-o.back,0)
+      if(!started)enter=w===position?0:-o.back
       else{
-        if(w>0)offer(exit[w-1],exitHeard[w-1])
-        offer(exit[w]-o.repeat,0)
-        offer(later[w+1]-o.back,0)
-        if(w>1)offer(earlier[w-1]-o.skip,0)
-        offer(filler-(w===position||w===position+1?0:o.back),0)
-        offer(anyState-o.abandon,0)
+        if(w>0&&exit[w-1]>enter){enter=exit[w-1];enterHeard=exitHeard[w-1]}
+        const alternate=Math.max(exit[w]-o.repeat,later[w+1]-o.back,
+          w>1?earlier[w-1]-o.skip:NONE,
+          filler-(w===position||w===position+1?0:o.back),anyState-o.abandon)
+        if(alternate>enter){enter=alternate;enterHeard=0}
       }
+      const local=w===position||w===position+1
       for(let s=c.start;s<=c.end;s++){
         const id=label[s],i=s-c.start
         let from=score[s],h=heard[s]
-        const take=(v,count)=>{from=v;h=id?Math.min(255,count+1):count}
-        if(i===1){if(enter>from)take(enter,enterHeard)
-          if(score[s-1]>from)take(score[s-1],heard[s-1])}
-        else if(i>0){
-          if(score[s-1]>from)take(score[s-1],heard[s-1])
-          // A blank may be skipped between two different phones.
-          if(id&&label[s-2]!==id&&score[s-2]>from)take(score[s-2],heard[s-2])
+        if(i===1){
+          if(enter>from){from=enter;h=Math.min(255,enterHeard+1)}
+          if(score[s-1]>from){from=score[s-1];h=Math.min(255,heard[s-1]+1)}
+        }else if(i>0){
+          if(score[s-1]>from){from=score[s-1];h=id?Math.min(255,heard[s-1]+1):heard[s-1]}
+          if(id&&label[s-2]!==id&&score[s-2]>from){from=score[s-2];h=Math.min(255,heard[s-2]+1)}
         }
-        next[s]=from+emission(id);nextHeard[s]=h
-        if(next[s]>best)best=next[s]
+        const v=from+emissions[id]
+        next[s]=v;nextHeard[s]=h
+        if(v>best)best=v
+        if(local&&v>stay)stay=v
+        if(i>0&&v>bestConsumed){bestConsumed=v;bestState=s;bestChain=c}
       }
     }
     let nextFiller=Math.max(filler,anyExit-o.back,anyState-o.abandon)+Math.log(top)-(spoken?o.filler:0)
     if(nextFiller>best)best=nextFiller
     for(let s=0;s<n;s++)next[s]-=best
     filler=nextFiller-best
+    stay=stay>NONE?stay-best:NONE
     ;[score,next]=[next,score];[heard,nextHeard]=[nextHeard,heard]
     started=true
+    return true
   }
 
   function decide(timeMs){
-    let best=null,stay=NONE
-    for(const c of chains)for(let s=c.start;s<=c.end;s++){
-      const v=score[s]
-      if((c.word===position||c.word===position+1)&&v>stay)stay=v
-      // A state only counts once it has consumed a phone of its own word.
-      if(s>c.start&&(!best||v>best.v))best={v,word:c.word,heard:heard[s],into:(s-c.start+1)>>1,length:c.length}
-    }
+    // step() retains the best consumed state and stay score before the
+    // shared normalization; no second O(passage) search is needed.
+    const best=bestChain&&{v:score[bestState],word:bestChain.word,heard:heard[bestState],into:(bestState-bestChain.start+1)>>1,length:bestChain.length}
     if(!best)return
     doubt+=o.doubtRate*((filler>=best.v-.01?1:0)-doubt)
     if(best.word===position||filler>best.v||timeMs<=lastMs)return
@@ -121,16 +140,14 @@ export function createPassageAligner({words,inventory,initialPosition=0,emit,obs
   function process(evidence){
     for(const cell of evidence){
       const p=cell.posteriors
-      if(!p||!Number.isInteger(p.k)||p.k<1||p.k>40||p.ids.length!==p.nFrames*p.k||p.probs.length!==p.ids.length)continue
+      if(!p||!Number.isSafeInteger(p.startFrame)||p.startFrame<0||!Number.isSafeInteger(p.nFrames)||p.nFrames<1||!Number.isFinite(cell.frameMs)||cell.frameMs<=0||
+         !Number.isInteger(p.k)||p.k<1||p.k>40||p.ids?.length!==p.nFrames*p.k||p.probs?.length!==p.ids.length)continue
       for(let i=0;i<p.nFrames;i++){
         const frame=p.startFrame+i
         if(frame<=lastFrame)continue
         lastFrame=frame
-        const row=[]
-        for(let j=0;j<p.k;j++)row.push([p.ids[i*p.k+j],p.probs[i*p.k+j]])
-        step(row)
-        // Decide only where something was actually voiced.
-        if(row.some(([id,v])=>id>1&&v>.3))decide((frame+1)*cell.frameMs)
+        // Ignore malformed rows rather than poisoning alignment state.
+        if(step(p,i*p.k)&&voice)decide((frame+1)*cell.frameMs)
       }
     }
   }

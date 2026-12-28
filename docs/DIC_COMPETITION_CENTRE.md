@@ -495,3 +495,64 @@ repeated phrases are covered only by a synthetic test. Latency figures
 exclude compute, rendering and projector transport. Physical microphone,
 hall, children, several reciters, Al-Fatiha/Al-Mulk/Ar-Rahman and Windows,
 Edge and iPhone checks remain outstanding.
+
+### Ninth rehearsal: reduce alignment work without changing decisions
+
+The private passage-wide Viterbi aligner now reuses dense probability,
+emission and exit scratch arrays. It computes the log emission once per
+phoneme per acoustic frame, and tracks the best consumed state and
+current/next-word competitor during the state scan instead of scanning
+all chains again. The costs, confidence/position criteria and official
+manual/automatic writer are unchanged; malformed posterior rows are
+ignored rather than poisoning the next state. No audio or model bytes
+are committed. No additional service or paid API is required.
+
+In a controlled comparison of the exact previous aligner (904311c) and
+this implementation, the pinned 25 MB Lite model processed the published
+Tilawa Ya-Sin 36:1–5 fixture followed immediately by a return to 36:2–5.
+The project fixture is used only in the temporary local test; it is
+not redistributed or stored in this repository. The shared 53.76075 s
+audio produced 74 evidence batches. The matching-event assertion checks
+all fields, not merely coordinate count. Four alternating warmed replays
+of each implementation used the identical posterior batches. Both
+emitted exactly 22 movements in every test, with an immediate backward
+relocation after the final word and then forward continuation.
+
+| Canonical words | Prior alignment batch p95 | Optimized p95 | Total CPU elapsed prior / optimized |
+|---|---:|---:|---:|
+| 12 | 1.340 ms | 0.923 ms | 140.0 / 80.3 ms |
+| 159 | 10.974 ms | 3.837 ms | 1117.4 / 408.0 ms |
+| 341 (stress only) | 28.069 ms | 9.981 ms | 3092.4 / 951.8 ms |
+
+Reproduce with `node scripts/voice-aligner-cost.mjs model.onnx
+yasin-16k.wav baseline.mjs` from dawana-platform, where baseline.mjs is
+an untouched copy of passageAligner.js from 904311c. The script verifies
+both input asset hashes. This is alignment latency only, not speech
+recognition or end-to-end projector latency.
+
+Actual isolated Chromium emulated microphone replay on each compiled
+private preview used the same 58.76 s input (including silence lead),
+two WASM threads, the pinned model, getUserMedia device, AudioWorklet,
+real inference worker, and independent projector. Both displayed the
+same 23 ordered coordinates including the initial one, returned to the
+earlier ayah following passage completion, finished with no skipped
+positions or oscillations, and retained manual override and cached
+model reload. Before/after: 725/725 and 730/730 audio chunks processed,
+zero drops, max sampled queue 14→6, 26 projector ACKs each, zero
+unexpected network requests/page errors. Observed evidence→projector
+p95 835.85→641.64 ms; callback p95 768.33→605.86 ms; alignment p95
+0.84→0.22 ms. Inference p95 also varied 222.24→114.25 ms on the shared
+host: the end-to-end change cannot all be attributed to the code.
+The estimated clip-boundary rewind detection moved 359.6→519.6 ms,
+so no claim of improved rewind detection speed is made. One moved
+candidate was outside its approximate ayah clip after optimization
+(two before). These estimates are not independently annotated word-onset
+accuracy. Physical microphone and hall noise, Windows/mixer/Edge,
+multiple reciters, iPhone Safari, and acceptance by the owner remain
+unverified. This is an experimental rehearsal only; official scoring,
+manual tracking and production deployment remain unchanged.
+
+Local verification: 558/558 frontend tests (including nine aligner
+tests), lint and both build modes passed. Normal production dist has no
+rehearsal document or COOP isolation headers. Native CI and hosted
+preview require their own exact-head verification before release.

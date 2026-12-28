@@ -60,3 +60,17 @@ test('ignores replayed frames and malformed posteriors',()=>{
   a.process([{frameMs:40},{frameMs:40,posteriors:{startFrame:0,nFrames:2,k:2,ids:[1],probs:[1]}}])
   assert.equal(moves.length,0)
 })
+
+test('malformed posterior rows cannot poison the stream or move the highlight',()=>{
+  const moves=[],a=createPassageAligner({words:make(passage),inventory,emit:e=>moves.push(e)})
+  let frame=0
+  const feed=(ids,probs)=>a.process([{frameMs:40,posteriors:{startFrame:frame++,nFrames:1,k:2,ids,probs}}])
+  feed([id('b'),0],[NaN,.05])
+  feed([vocab.length,0],[.95,.05])
+  feed([id('k'),0],[1.01,0])
+  a.process([{frameMs:40,posteriors:{startFrame:frame,nFrames:1,k:2}}])
+  assert.equal(moves.length,0)
+  const say=text=>{for(const char of text){feed([id(char),0],[.95,.05]);feed([0,0],[.02,.98]);feed([0,0],[.02,.98])}}
+  say('badakilumirasutunafa');say('badakilu')
+  assert.deepEqual(moves.map(m=>m.position),[1,2,3,4,0,1])
+})
