@@ -12,6 +12,7 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.crypto import salted_hmac
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -59,6 +60,58 @@ def sync_response(request, state):
     response['Cache-Control'] = 'no-store'
     return response
 
+
+
+# Quest has very few projector connections, but each full event holds an entire
+# tournament bank. On unchanged displays, verify the CURRENT bearer and event
+# version with one narrow SQL join. The signed revision is only a cache hint,
+# never a credential; it contains no question or private data. Expiry at the
+# next automatic deadline forces the normal authoritative transition path.
+QUEST_DISPLAY_REVISION_PREFIX = 'qd1.'
+QUEST_DISPLAY_REVISION_LIFETIME = 20
+
+
+def quest_display_signature(event_id, access_id, version, name, until):
+    material = repr((str(event_id), access_id, version, name, until))
+    return salted_hmac('dic.quest.display.revision.v1', material, algorithm='sha256').hexdigest()
+
+
+def quest_display_revision(event, access, state):
+    now = state['server_time']
+    until = int(now + QUEST_DISPLAY_REVISION_LIFETIME)
+    if event.state.get('instant') and not state.get('paused') and state['phase'] in ('question', 'steal'):
+        if state.get('deadline') is not None:
+            until = min(until, int(state['deadline']))
+    signature = quest_display_signature(event.pk, access.pk, event.version, event.name, until)
+    return f'{QUEST_DISPLAY_REVISION_PREFIX}{event.version}.{until}.{signature}'
+
+
+def quest_display_heartbeat(request, pk, auth):
+    token = request.query_params.get('sync', '')
+    if not token.startswith(QUEST_DISPLAY_REVISION_PREFIX) or len(token) > 120:
+        return None
+    parts = token.split('.')
+    if (len(parts) != 4 or not parts[1].isascii() or not parts[1].isdigit()
+            or not parts[2].isascii() or not parts[2].isdigit()
+            or len(parts[3]) != 64 or not parts[3].isascii()):
+        return None
+    version, until = int(parts[1]), int(parts[2])
+    now = timezone.now().timestamp()
+    if not now < until <= now + QUEST_DISPLAY_REVISION_LIFETIME:
+        return None
+    # This query deliberately never selects Event.state, even when the bank
+    # has thousands of questions. Access revocation is observed on every read.
+    row = Access.objects.filter(event_id=pk, digest=digest(auth[7:]), role='display',
+                                event__kind='quest', event__version=version).values_list(
+                                    'pk', 'event__name').first()
+    if row is None or not secrets.compare_digest(parts[3], quest_display_signature(pk, row[0], version, row[1], until)):
+        return None
+    # Do not issue a heartbeat with a timestamp beyond an automatic deadline
+    # even if the database round trip itself crossed the signed cutoff.
+    now = timezone.now().timestamp()
+    if now >= until:
+        return None
+    return Response({'sync_revision': token, 'unchanged': True, 'server_time': now, 'version': version})
 
 def enabled():
     if not getattr(settings, 'DIC_COMPETITIONS_ENABLED', False):
@@ -1548,12 +1601,8 @@ class CamperKahootView(PortalView):
 
 
 class PlayView(PublicCompetition):
-    def get_access(self, request, event):
+    def validate_access(self, event, access):
         require_open_quest(event)
-        auth = request.headers.get('Authorization', '')
-        if not auth.startswith('Bearer ') or len(auth) > 100:
-            raise Http404
-        access = get_object_or_404(Access.objects.exclude(role__in=['judge','judge_join','judge_claim']), event=event, digest=digest(auth[7:]))
         if access.role == 'display' and event.state.get('ended_early'):
             raise NotFound('This competition has ended.')
         if access.role == 'participant' and (
@@ -1562,14 +1611,36 @@ class PlayView(PublicCompetition):
             raise Http404
         return access
 
+    def bearer(self, request):
+        auth = request.headers.get('Authorization', '')
+        if not auth.startswith('Bearer ') or len(auth) > 100:
+            raise Http404
+        return auth
+
+    def get_access(self, request, event):
+        auth = self.bearer(request)
+        access = get_object_or_404(Access.objects.exclude(role__in=['judge','judge_join','judge_claim']), event=event, digest=digest(auth[7:]))
+        return self.validate_access(event, access)
+
     def get(self, request, pk):
-        event = get_object_or_404(Event, pk=pk)
-        access = self.get_access(request, event)
+        auth = self.bearer(request)
+        fast = quest_display_heartbeat(request, pk, auth)
+        if fast is not None:
+            return fast
+        # A full read still authenticates the exact bearer; fetch the event
+        # and access together rather than issuing two database round trips.
+        access = get_object_or_404(Access.objects.select_related('event').exclude(role__in=['judge','judge_join','judge_claim']),
+                                   event_id=pk, digest=digest(auth[7:]))
+        event = access.event
+        self.validate_access(event, access)
         if access.role == 'seat' and access.match != event.state['match']:
             raise NotFound('This contestant link has expired.')
         event = refresh_deadline(event)
         require_open_quest(event)
-        return sync_response(request, valid_event_state(event, access.role, access))
+        state = valid_event_state(event, access.role, access)
+        if event.kind == 'quest' and access.role == 'display' and request.query_params.get('sync') is not None:
+            return Response({**state, 'sync_revision': quest_display_revision(event, access, state)})
+        return sync_response(request, state)
 
     @transaction.atomic
     def post(self, request, pk):

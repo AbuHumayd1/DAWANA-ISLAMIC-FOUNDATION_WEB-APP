@@ -17,8 +17,8 @@ def tournament():
 class CompetitionRulesTests(unittest.TestCase):
     def test_projector_readiness_never_consumes_the_answer_interval(self):
         from .engine import advance_arena, quest_start_pending_clock
-        for label, seconds in (("Ta'lim", 30), ('Tahdheeb Lower', 30),
-                               ('Tahdheeb Upper', 60), ('Da’wah', 60)):
+        for label, seconds, steal_seconds in (("Ta'lim", 30, 15), ('Tahdheeb Lower', 30, 15),
+                               ('Tahdheeb Upper', 60, 30), ('Da’wah', 60, 30)):
             with self.subTest(label=label):
                 state = tournament()
                 state.update(instant=True, class_label=label)
@@ -55,13 +55,13 @@ class CompetitionRulesTests(unittest.TestCase):
                 quest_action(state, 'resolve', {}, 303)
                 self.assertEqual(state['phase'], 'steal')
                 steal = state['pending_clock']
-                self.assertEqual(steal['seconds'], 30)
+                self.assertEqual(steal['seconds'], steal_seconds)
                 self.assertNotEqual(steal['id'], pending['id'])
                 self.assertIsNone(state['deadline'])
                 with self.assertRaises(RuleError):
                     quest_start_pending_clock(state, pending['id'], 305)
                 self.assertTrue(quest_start_pending_clock(state, steal['id'], 306))
-                self.assertEqual(state['deadline'], 336)
+                self.assertEqual(state['deadline'], 306 + steal_seconds)
                 quest_action(state, 'submit', {'option': 1}, 307)
                 quest_action(state, 'resolve', {}, 309)
                 self.assertEqual(state['scores'], [0, 5])

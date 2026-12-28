@@ -440,6 +440,67 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual(len(visible['passage']['lines']), 10)
         self.assertFalse({'errors','cursor','results','marks','entries'} & visible.keys())
 
+    def test_quest_display_heartbeat_skips_bank_but_rechecks_access_version_and_deadline(self):
+        from datetime import timedelta
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        game = self.create('quest')
+        display_token = self.command(game, 'issue', role='display')['token']
+        display = self.player(display_token)
+        seat = self.player(self.command(game, 'issue', role='seat', seat=0)['token'])
+        url = f'/api/v1/dic/competitions/play/{game.pk}/'
+        start = timezone.now().replace(microsecond=0)
+        with patch('dic_competitions.views.timezone.now', return_value=start):
+            self.command(game, 'select', tile=0)
+            first = display.get(url+'?sync=full').json()
+            self.assertNotIn('correct', first['question'])
+            self.assertTrue(first['sync_revision'].startswith('qd1.'))
+            with CaptureQueriesContext(connection) as full_queries:
+                full = display.get(url)
+            with CaptureQueriesContext(connection) as narrow_queries:
+                unchanged = display.get(url+'?sync='+first['sync_revision'])
+            self.assertEqual(unchanged.data, {'sync_revision': first['sync_revision'], 'unchanged': True,
+                                             'server_time': start.timestamp(), 'version': first['version']})
+            self.assertEqual(unchanged['Cache-Control'], 'no-store')
+            self.assertTrue(any('"dic_competitions_event"."state"' in q['sql'] for q in full_queries))
+            self.assertFalse(any('"dic_competitions_event"."state"' in q['sql'] for q in narrow_queries))
+            self.assertEqual(len(narrow_queries), 1)
+            self.assertEqual(full.status_code, 200)
+
+            # The revision is not an authorization token, cannot be replayed
+            # by another role, and must be freshly checked against live state.
+            self.assertEqual(APIClient().get(url+'?sync='+first['sync_revision']).status_code, 404)
+            crossed = seat.get(url+'?sync='+first['sync_revision']).json()
+            self.assertEqual(crossed['role'], 'seat')
+            self.assertNotIn('unchanged', crossed)
+            tampered = first['sync_revision'][:-1] + ('a' if first['sync_revision'][-1] != 'a' else 'b')
+            self.assertNotIn('unchanged', display.get(url+'?sync='+tampered).json())
+            self.command(game, 'pause')
+            changed = display.get(url+'?sync='+first['sync_revision']).json()
+            self.assertTrue(changed['paused'])
+            self.assertNotIn('unchanged', changed)
+            self.command(game, 'resume')
+            resumed = display.get(url+'?sync='+changed['sync_revision']).json()
+            self.assertFalse(resumed['paused'])
+            self.assertIsNotNone(resumed['deadline'])
+        # Obtain a new proof just before the exact automatic deadline, then
+        # poll at expiration. The actual engine, not the cache, opens the steal.
+        deadline = resumed['deadline']
+        with patch('dic_competitions.views.timezone.now', return_value=start+timedelta(seconds=deadline-start.timestamp()-1)):
+            last = display.get(url+'?sync=full').json()
+            self.assertEqual(last['phase'], 'question')
+        with patch('dic_competitions.views.timezone.now', return_value=start+timedelta(seconds=deadline-start.timestamp())):
+            expired = display.get(url+'?sync='+last['sync_revision']).json()
+            self.assertEqual(expired['phase'], 'steal')
+            self.assertNotIn('unchanged', expired)
+            self.assertNotIn('correct', expired['question'])
+        # Revocation without a version change still invalidates the proof.
+        from .models import Access
+        Access.objects.filter(event=game, role='display').delete()
+        self.assertEqual(display.get(url+'?sync='+expired['sync_revision']).status_code, 404)
+        replacement = self.player(self.command(game, 'issue', role='display')['token'])
+        self.assertNotIn('unchanged', replacement.get(url+'?sync='+expired['sync_revision']).json())
+
     def test_conditional_polling_bytes_and_authoritative_transitions(self):
         from datetime import timedelta
         clock = timezone.now()

@@ -67,12 +67,17 @@ test('wake replaces the normal 600ms wait with a debounced prompt poll',async()=
 test('dedicated game screens target faster start-to-start reads, with a breather and no mass-player change',()=>{
   const active=(kind,phase='question')=>({kind,phase})
   for(const phase of ['board','selection','question','answer','steal','steal_answer','reveal','between']) {
-    for (const role of ['host','display','seat']) {
+    for (const role of ['host','seat']) {
       assert.equal(competitionRefreshDelay(active('quest',phase),role,1200,100),200)
       assert.equal(competitionRefreshDelay(active('quest',phase),role,1200,600),150)
     }
   }
-  assert.equal(competitionRefreshDelay({...active('quest'),paused:true},'display',1200,200),150)
+  for (const phase of ['board','selection','question','answer','steal','steal_answer','reveal','between']) {
+    assert.equal(competitionRefreshDelay(active('quest',phase),'display',1200,0),200)
+    assert.equal(competitionRefreshDelay(active('quest',phase),'display',1200,100),100)
+    assert.equal(competitionRefreshDelay(active('quest',phase),'display',1200,600),75)
+  }
+  assert.equal(competitionRefreshDelay({...active('quest'),paused:true},'display',1200,200),75)
   assert.equal(competitionRefreshDelay(active('live'),'host',1500,150),150)
   assert.equal(competitionRefreshDelay(active('live'),'display',1200,100),200)
   assert.equal(competitionRefreshDelay(active('live','lobby'),'display',1200,150),250)
