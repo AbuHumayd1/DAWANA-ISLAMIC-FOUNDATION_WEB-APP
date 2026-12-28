@@ -229,7 +229,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
   </section>
 }
 
-export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
+export function RecitationDesk({game:g,host,action,busy,roster,connected=true,markFeedback}){
   const [practiceParts,setPracticeParts] = useState(()=>g.entries?.[0]?.parts||[30])
   const [selectedWord,setSelectedWord] = useState(null)
   const manualStop=useRef(()=>{})
@@ -261,18 +261,14 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
       {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.judges>0&&g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>action('call',{entry:e.id})}>Start recitation</button>}</div>)}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {host&&g.question_scoring&&<>
-        {g.selected_slot != null ? <button className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:g.selected_slot})}>Open question {g.selected_slot+1}</button> :
-          (g.passage&&!g.closed ? <BtnFinish busy={busy} finish={()=>send('finish_passage',{slot:g.slot})}/> :
-            (g.can_select!==false&&g.used?.length<g.count?<><p>Waiting for contestant. Select a number manually if needed.</p>
-              <div className="qr-question-grid">{Array.from({length:g.count},(_,slot)=><button className="cc-button" key={slot}
-                disabled={busy||g.used.includes(slot)} onClick={()=>send('select_question',{slot})}>{slot+1}</button>)}</div></> :
-              <p>{g.used?.length===g.count?'Recitation finished. Waiting for judges’ final assessments.':'Waiting for judges to save this question.'}</p>))}
+        <QuestionProgress game={g} roster={roster} busy={busy} send={send}/>
         {g.passage&&<><TrackingControls game={g} action={action} busy={busy} connected={connected} allowVoice={host} manualStopRef={manualStop}/><Passage game={g}
           follow={!g.closed&&!g.tracking?.paused&&g.tracking&&!busy?position=>send('track_position',{slot:g.slot,mode:'move',position,tracking_revision:g.tracking.revision}):undefined}
           selectedIndex={null}/></>}
-        {g.passage&&<p role="status">{g.question_submissions??0}/{g.judges} question marks saved · {g.assessment_submissions?.length??0}/{g.judges} final assessments submitted</p>}
+
       </>}
-      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected}/>}
+      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected} feedback={markFeedback}/>}
+      {!host&&g.question_scoring&&!g.passage&&<p role="status">Waiting for the host to open the first question.</p>}
       {!host&&g.my_assessment&&<AssessmentReview game={g} action={action} busy={busy}/>}
       {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
         <TrackingControls game={g} action={action} busy={busy} connected={connected}/>
@@ -280,7 +276,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
       </>}
       {pick&&<><p>Ask the contestant to choose a number.</p><div className="cc-actions">{Array.from({length:g.count},(_,slot)=>
         <button className="cc-primary" key={slot} disabled={busy||g.used.includes(slot)} onClick={()=>send('pick',{slot})}>{slot+1}</button>)}</div></>}
-      {(pick||host&&g.question_scoring&&!g.passage&&g.selected_slot==null)&&!g.used?.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
+      {(pick||host&&g.question_scoring&&!g.passage&&g.selected_slot==null)&&!g.early_finished&&!g.used?.length&&<button className="cc-button" disabled={busy} onClick={()=>send('absent')}>Mark absent</button>}
       {legacyMarking&&<div className="qr-judging-workspace">
         <div className="qr-sticky"><strong>Question {g.slot+1} of {g.count}</strong><div className="qr-counts">
           <span><b>{g.interventions}/3</b> judge interventions</span>
@@ -306,13 +302,50 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true}){
   </section>
 }
 
-function BtnFinish({busy,finish}) {
-  return <div className="cc-actions"><strong>Recitation in progress</strong><button className="cc-primary" disabled={busy} onClick={finish}>Finish passage</button></div>
+// Host and participant selection are gated by the same authoritative fields.
+// The roster is host-only; absence of names falls back to assigned seat labels.
+export function QuestionProgress({game:g,roster,busy,send}) {
+  const [bellSounded,setBellSounded]=useState(false)
+  const ids=g.judge_ids||[]
+  const used=g.used||[]
+  const selected=g.selected_slot
+  const active=Boolean(g.passage&&!g.closed&&!g.early_finished)
+  const final=Boolean(g.early_finished||g.closed&&used.length===g.count&&g.count>0&&(g.question_submissions??0)===g.judges)
+  const available=!g.early_finished&&!active&&selected==null&&g.can_select!==false
+  const saved=final?(g.assessment_submissions||[]):(g.judge_submissions||[])
+  const waiting=ids.map((id,index)=>({
+    name:g.judge_slots?.[id]||roster?.judges?.find(judge=>String(judge.id)===String(id))?.name||'Judge '+(index+1),
+    done:saved.some(judge=>String(judge)===String(id)),
+    id,
+  }))
+  return <section className="qr-question-progress" aria-label="Question progress">
+    <div className="qr-progress-heading"><strong>{g.early_finished?'Recitation ended early':active?'Recitation in progress':selected!=null?'Question selected':final?'Recitation complete':'Question selection'}</strong>
+      <small>{g.answered_count??(used.length-Number(active))} / {g.count} answered</small></div>
+    <div className="qr-question-grid" aria-label="Question numbers">{Array.from({length:g.count},(_,slot)=>{
+      const status=selected===slot?'selected':used.includes(slot)?active&&g.slot===slot?'open':'completed':g.early_finished?'skipped':'available'
+      return <button type="button" className="cc-button" key={slot} aria-label={'Question '+(slot+1)+', '+status} data-status={status}
+        disabled={busy||!available||status!=='available'} onClick={()=>send('select_question',{slot})}>{slot+1}<small>{status==='available'?'Available':status==='completed'?'Done':status==='open'?'Open':status==='skipped'?'Not used':'Selected'}</small></button>
+    })}</div>
+    {active?<div className="cc-actions">
+      <button type="button" className="cc-button" onClick={()=>{ringBell();setBellSounded(true)}}>Signal bell</button>
+      <button type="button" className="cc-primary" disabled={busy} onClick={()=>send('finish_passage',{slot:g.slot})}>Finish passage</button>
+      {bellSounded&&<span className="cc-sr-only" role="status">Signal bell sounded.</span>}
+    </div>:selected!=null&&!g.early_finished?<button type="button" className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:selected})}>Open question {selected+1}</button>:
+      !final&&available?<p role="status">Contestant may choose an available number.</p>:null}
+    {!active&&g.passage&&selected==null&&(!available||final)&&<p role="status">{final?'Waiting for final assessments.':'Waiting for judges to save this question.'}</p>}
+    {g.passage&&waiting.length>0&&<div className="qr-judge-progress" aria-label={final?'Final assessment status':'Question save status'}>
+      {waiting.map(judge=><span key={judge.id}><b>{judge.name}</b><small data-saved={judge.done}>{judge.done?'Saved':final?'Final pending':'Save pending'}</small></span>)}
+    </div>}
+    {g.can_finish_early===true&&!g.early_finished&&<button type="button" className="cc-button" disabled={busy} onClick={()=>{
+      if(window.confirm('End after '+g.answered_count+' of '+g.count+' questions? Only answered questions count; memorisation is converted to /50. Judges must submit their final assessments.'))send('finish_contestant_early')
+    }}>Finish contestant early</button>}
+  </section>
 }
 
 export function AssessmentReview({game,action,busy}) {
   return <section className="cc-card qr-assessment-review">
     <h2>Final assessment</h2>
+    {game.early_finished&&<p>Based on {game.answered_count} answered questions. Memorisation converted to /50.</p>}
     <div className="qr-scores">{Object.entries(game.my_assessment).map(([name,points])=><div key={name}><span>{name}</span><strong>{Number(points.toFixed(2))}</strong></div>)}</div>
     <p>Total: {Number(Object.values(game.my_assessment).reduce((a,b)=>a+b,0).toFixed(2))} / 100</p>
     <details><summary>Review saved questions ({game.my_review?.length||0})</summary>
@@ -363,7 +396,7 @@ export function judgingWord(game, selected = null) {
     return { index:position, text:words[position], selected:false }
   return null
 }
-function QuestionMarking({game,action,busy,connected}) {
+function QuestionMarking({game,action,busy,connected,feedback}) {
   const [selection,setSelection] = useState(null)
   const [voice,setVoice] = useState(null)
   const [sounded,setSounded] = useState(false)
@@ -402,8 +435,15 @@ function QuestionMarking({game,action,busy,connected}) {
       <p className="qr-interventions">{independent?'Official interventions':'Judge-corrected mistakes'} {game.interventions??0} of 3</p>
       <h3>{independent?'Private assessment':'Your marks'}</h3>
       <div className="qr-scores">{Object.entries({...mark.scores,...(mark.voice==null?{}:{Voice:mark.voice})}).map(([name,points])=><div key={name}><span>{name}</span><strong>{Number(points.toFixed(2))}<small> / {Number(maxima[name]?.toFixed(2))}</small></strong></div>)}</div>
-      {mark.submitted ? <p className="qr-mark-saved" role="status">✓ Your question marks are saved.</p> : <>
+      {feedback&&<p role="status" className="qr-save-feedback">{feedback}</p>}
+      <small className="qr-save-feedback">{(mark.actions?.length||0)+(lead?mark.official_actions?.length||0:0)} deductions saved</small>
+      {mark.submitted ? <p className="qr-mark-saved" role="status">✓ Your question marks are saved. {game.my_assessment?'Review your final assessment below.':game.early_finished?'Awaiting final assessment.':'Waiting for the next question.'}</p> : <>
         {!game.closed&&<>
+          <div className="qr-deduction-guide" aria-label="Deduction guide">
+            <strong>Deductions save with each tap.</strong>
+            <dl>{questionMarks.map(([kind,label,value])=><div key={kind}><dt>{label}</dt><dd>−{game.deductions?.[kind]??value}</dd></div>)}</dl>
+            {lead&&<small>Three official judge corrections end the passage.</small>}
+          </div>
           <div className="qr-word-target" aria-label="Word to mark">
             {target?<><small>{target.selected?'Selected word':'Highlighted word'}</small><b lang="ar" dir="rtl">{target.text}</b>
               {target.selected&&<button className="cc-button" type="button" disabled={busy} onClick={()=>{setSelection(null);setRepeat(null)}}>Clear</button>}</>:<small>Tap the word to mark a correction.</small>}
@@ -432,7 +472,9 @@ function QuestionMarking({game,action,busy,connected}) {
         </div>
         {!game.closed&&(!independent||lead)&&<button type="button" className="cc-primary qr-mark-finish" disabled={busy} onClick={()=>action('complete_question',details)}>Finish passage</button>}
         {game.closed&&<form className="qr-voice-submit" onSubmit={e=>{e.preventDefault();if(voiceValue!=='')action('submit_question',{...details,voice:Number(voiceValue)})}}>
+          <p><strong>Passage complete.</strong> Rate the contestant’s voice to save this question.</p>
           <label className="cc-field">Voice (0–10)<input value={voiceValue} onChange={e=>setVoice({key,value:e.target.value})} required type="number" min="0" max="10" step=".5" inputMode="decimal"/></label>
+          <div className="qr-voice-choices" aria-label="Quick voice scores">{Array.from({length:11},(_,score)=><button type="button" className="cc-button" key={score} disabled={busy} aria-pressed={voiceValue!==''&&Number(voiceValue)===score} onClick={()=>setVoice({key,value:String(score)})}>{score}</button>)}</div>
           <button type="submit" disabled={busy||voiceValue===''} className="cc-primary">Save question marks</button>
         </form>}
         {!independent&&!game.closed&&<small>This passage uses shared memorisation marks.</small>}

@@ -70,7 +70,7 @@ export function Options({ game, select, disabled, selected }) {
 
 function Results({ rows, quran=false }) {
   return <div className="cc-results">
-    {rows?.map((row,i) => <div key={row.id || row.label || row.category+'-'+i} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}</strong>{quran && <small>{row.category}</small>}<span>{row.score}</span></div>)}
+    {rows?.map((row,i) => <div key={row.id || row.label || row.category+'-'+i} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}</strong>{quran && <small>{row.category}</small>}<span>{row.score}{row.questions_answered!=null&&<small> ({row.questions_answered}/{row.questions_allocated} questions)</small>}</span></div>)}
     {!rows?.length && <p>No scores yet.</p>}
   </div>
 }

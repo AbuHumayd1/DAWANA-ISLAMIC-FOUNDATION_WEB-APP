@@ -1,23 +1,136 @@
 """Host-only, read-only exports using the existing scoring/ranking implementation."""
 import io
+from uuid import UUID
 from django.contrib.auth import get_user_model
 
 from dic.models import HouseAllocation
 from .engine import quran_results
 
 
-def result_rows(event, category):
-    state = event.state
-    selected = [e for e in state['entries'] if not category or e['category'] == category]
-    entries = {e['id']: e for e in selected}
-    ids = [int(key) for key in entries if key.isdecimal()]
-    houses = dict(HouseAllocation.objects.filter(edition=event.edition, status='allocated',
-                                                participant_id__in=ids).values_list('participant_id', 'house__name'))
-    result = {r['id']: r for r in quran_results(state)}
+def judge_names(state):
     judges = state.get('judge_ids', [])
     names = dict(state.get('judge_slots', {}))
     names.update({str(user.pk): user.get_full_name() or user.get_username()
                   for user in get_user_model().objects.filter(pk__in=[j for j in judges if j > 0])})
+    for i, judge in enumerate(judges):
+        names.setdefault(str(judge), f'Judge {i+1}')
+    return names
+
+
+QUESTION_HEADINGS = ['Category', 'Contestant', 'Q no.', 'Judge', 'Status',
+                     'Memory max', 'Memory', 'Tajweed / 30', 'Fluency / 10', 'Voice / 10']
+DEDUCTION_HEADINGS = ['Category', 'Contestant', 'Question', 'Recorded by', 'Scope',
+                      'Deduction', 'Count', 'Marks recorded']
+ASSESSMENT_HEADINGS = ['Category', 'Contestant', 'Judge', 'Status',
+                       'Memory / 50', 'Tajweed / 30', 'Fluency / 10', 'Voice / 10', 'Total / 100']
+DEDUCTION_LABELS = {
+    'self_correction': 'Self-correction',
+    'judge_correction': 'Judge correction',
+    'minor_tajweed': 'Minor Tajweed',
+    'major_tajweed': 'Major Tajweed',
+    'hesitation': 'Hesitation',
+}
+
+
+def early_label(state, pid):
+    answered = state.get('early_finished', {}).get(pid)
+    if answered is None:
+        return ''
+    return f'Early finish: {answered}/{len(state.get("decks", {}).get(pid, []))} questions'
+
+
+def review_rows(event, category):
+    """Use only persisted rounds, actions, and submissions from this event snapshot.
+
+    Never synthesise unopened questions, unentered voice marks or final scores.
+    A live balance is explicitly provisional until that judge saves the question.
+    """
+    from . import recitation
+    state = event.state
+    entries = [e for e in state.get('entries', []) if not category or e['category'] == category]
+    if not entries:
+        return [], [], []
+    all_names = judge_names(state)
+    names = {str(judge): all_names[str(judge)] for judge in state.get('judge_ids', [])}
+    questions, deductions, assessments = [], [], []
+
+    def append_actions(prefix, who, scope, actions):
+        # Group only identical recorded types; retain actual costs even if a
+        # subsequent settings change altered the configured deduction amount.
+        grouped = {}
+        for a in actions:
+            kind = a['kind']
+            count, cost = grouped.get(kind, (0, 0))
+            grouped[kind] = count + 1, cost + a['cost']
+        for kind, (count, cost) in grouped.items():
+            deductions.append([*prefix, who, scope, DEDUCTION_LABELS.get(kind, kind), count, cost])
+
+    for e in sorted(entries, key=lambda item: (item['category'], item['name'])):
+        pid = e['id']
+        identity = [e['category'], e['name']]
+        # live_scores uses current to determine the allocated question count.
+        # Set that context locally for historical contestants without modifying
+        # the persisted event or depending on who is currently on stage.
+        scoped = {**state, 'current': pid}
+        rounds = state.get('rounds', {}).get(pid, [])
+        if state.get('question_scoring'):
+            for r in rounds:
+                prefix = [*identity, r['slot'] + 1]
+                shared = r.get('actions', [])
+                append_actions(prefix, 'Shared panel', 'Official / shared', shared)
+                for judge, name in names.items():
+                    submitted = judge in r.get('submissions', {})
+                    own = r.get('private_actions', {}).get(judge, [])
+                    append_actions(prefix, name, 'Private', own)
+                    assessed = submitted or bool(own or shared)
+                    status = ('Saved question' if submitted else
+                              'Provisional - unsaved' if assessed else 'Not assessed')
+                    # Use the same score calculation as the judging desk.
+                    # The base is the question's maximum, as allocated, not a
+                    # fabricated score for a question that was never opened.
+                    scores = recitation.live_scores(scoped, r, judge) if assessed else {}
+                    maximum = round(50 / len(state['decks'][pid]), 6)
+                    questions.append([*prefix, name, status, maximum,
+                                      scores.get('Memorisation', ''),
+                                      scores.get('Tajweed', ''), scores.get('Fluency', ''),
+                                      r['submissions'][judge] if submitted else ''])
+
+        marks = state.get('marks', {}).get(pid, {})
+        for judge, name in names.items():
+            mark = marks.get(judge)
+            if mark is None:
+                continue
+            memory = mark.get('Memorisation', '')
+            if memory == '' and state.get('guided') and state.get('decks', {}).get(pid):
+                # Historical guided mode stores shared memorisation separately.
+                memory = recitation.memory_units(state, pid) / len(state['decks'][pid])
+            total = sum(mark.values()) + (memory if 'Memorisation' not in mark and memory != '' else 0)
+            assessment_status = 'Submitted assessment'
+            if early := early_label(state, pid):
+                assessment_status += ' | ' + early
+            assessments.append([*identity, name, assessment_status,
+                                memory, mark.get('Tajweed', ''), mark.get('Fluency', ''),
+                                mark.get('Voice', ''), round(total, 2)])
+    return questions, deductions, assessments
+
+
+def result_rows(event, category):
+    state = event.state
+    selected = [e for e in state['entries'] if not category or e['category'] == category]
+    entries = {e['id']: e for e in selected}
+    ids = []
+    for key in entries:
+        try:
+            ids.append(UUID(key))
+        except (TypeError, ValueError, AttributeError):
+            # Synthetic rehearsal or historical manual entries have no camper.
+            continue
+    houses = {str(pid): house for pid, house in HouseAllocation.objects.filter(
+        edition=event.edition, status='allocated', participant_id__in=ids
+    ).values_list('participant_id', 'house__name')}
+    result = {r['id']: r for r in quran_results(state)}
+    judges = state.get('judge_ids', [])
+    names = judge_names(state)
     headings = ['Category', 'Rank', 'Contestant', 'House',
                 *[names.get(str(j), f'Judge {i+1}') for i,j in enumerate(judges)],
                 'Final / 100', 'Submission']
@@ -40,8 +153,10 @@ def result_rows(event, category):
                 scores.append(round(total, 2))
         row = result.get(pid, {})
         status = 'Absent' if pid in state.get('absent', []) else f"{len(marks)}/{state['judges']} submitted"
+        if early := early_label(state, pid):
+            status += ' | ' + early
         rows.append([entry['category'], row.get('rank', ''), entry['name'],
-                     houses.get(int(pid), '') if pid.isdecimal() else '', *scores, row.get('score', ''), status])
+                     houses.get(pid, ''), *scores, row.get('score', ''), status])
     audits = list(event.audit_set.filter(action='correct_mark').order_by('created_at').values_list('created_at', 'actor_id', 'details'))
     corrections = [[when.isoformat(), actor or '', entries[detail['entry']]['name'],
                     names.get(str(detail['judge']), str(detail['judge'])), detail['reason'],
@@ -52,11 +167,14 @@ def result_rows(event, category):
 
 def export_results(event, category, format_name):
     headers, rows, corrections = result_rows(event, category)
+    question_rows, deduction_rows, assessment_rows = review_rows(event, category)
     title = "DAWANA Islamic Foundation | DIC 2026"
     subtitle = "Qur’an Competition — " + (category or 'All categories')
     status = 'Official published results' if event.state['phase'] == 'finished' and not event.state.get('ended_early') else 'Private provisional results — not for publication'
     if event.state.get('rehearsal'):
         status = 'PRACTICE ONLY — not an official competition result'
+    if question_rows or deduction_rows or assessment_rows:
+        status += ' | Private judging report'
     audit_headings = ['Date', 'Official ID', 'Contestant', 'Judge', 'Reason', 'Before', 'After']
     buffer = io.BytesIO()
     if format_name == 'xlsx':
@@ -76,18 +194,34 @@ def export_results(event, category, format_name):
         audit.append(audit_headings)
         for row in corrections:
             audit.append(row)
+        detail_sheets = []
+        for sheet_name, headings, detail_rows, widths in [
+                ('Question review', QUESTION_HEADINGS, question_rows, [14, 30, 12, 23, 27, 15, 15, 17, 17, 16]),
+                ('Recorded deductions', DEDUCTION_HEADINGS, deduction_rows, [14, 30, 12, 23, 21, 23, 10, 18]),
+                ('Submitted assessments', ASSESSMENT_HEADINGS, assessment_rows, [14, 30, 23, 27, 17, 17, 17, 17, 17])]:
+            if detail_rows:
+                detail = book.create_sheet(sheet_name)
+                detail.append([status + ' | Private judging detail - authorised host only'])
+                detail.append(headings)
+                for row in detail_rows:
+                    detail.append(row)
+                detail_sheets.append((detail, 2, widths))
         emerald, ink, gold, ivory = '103E30', '172420', 'B79B58', 'F7F8F5'
         sheet_widths = [14, 8, 36, 28, *([18] * (len(headers) - 6)), 13, 23]
         audit_widths = [29, 14, 30, 20, 42, 34, 34]
-        for current, header, widths in [(sheet, 4, sheet_widths), (audit, 1, audit_widths)]:
+        for current, header, widths in [(sheet, 4, sheet_widths), (audit, 1, audit_widths), *detail_sheets]:
             current.sheet_view.showGridLines = False
             for row in current.iter_rows():
                 for cell in row:
                     if isinstance(cell.value, str):
                         cell.data_type = 's'  # Names/reasons must not become spreadsheet formulae.
+                    elif isinstance(cell.value, float):
+                        cell.number_format = '0.##'
                     cell.alignment = Alignment(vertical='center', wrap_text=True)
                     cell.font = Font(name='Calibri', color=ink, size=11)
                     if cell.row > header:
+                        if isinstance(cell.value, str) and 'Early finish:' in cell.value:
+                            current.row_dimensions[cell.row].height = 56
                         if cell.row % 2:
                             cell.fill = PatternFill('solid', fgColor=ivory)
                         if current is sheet and cell.column == len(headers) - 1:
@@ -120,6 +254,10 @@ def export_results(event, category, format_name):
             cell.font = Font(name='Calibri', size=size, bold=True, color=foreground)
             cell.fill = PatternFill('solid', fgColor=background)
             sheet.row_dimensions[number].height = height
+        for detail, _, widths in detail_sheets:
+            detail.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(widths))
+            detail['A1'].fill = PatternFill('solid', fgColor='EFE5CB')
+            detail['A1'].font = Font(name='Calibri', bold=True, color=ink, size=11)
         book.save(buffer)
         return buffer.getvalue(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -160,6 +298,8 @@ def export_results(event, category, format_name):
         'number': ParagraphStyle('number', fontName=regular, fontSize=9.5, leading=13, textColor=ink, alignment=TA_CENTER),
         'score': ParagraphStyle('score', fontName=bold, fontSize=12, leading=15, textColor=emerald, alignment=TA_CENTER),
         'title': ParagraphStyle('title', fontName=display, fontSize=20, leading=25, textColor=emerald),
+        'section': ParagraphStyle('section', fontName=display, fontSize=16, leading=21, textColor=emerald, keepWithNext=True),
+        'detail': ParagraphStyle('detail', fontName=regular, fontSize=9, leading=13, textColor=muted, keepWithNext=True),
         'status': ParagraphStyle('status', fontName=bold, fontSize=10, leading=14, textColor=ink),
         'small': ParagraphStyle('small', fontName=regular, fontSize=9, leading=13, textColor=muted),
         'audit': ParagraphStyle('audit', fontName=regular, fontSize=8.5, leading=11, textColor=ink),
@@ -171,6 +311,8 @@ def export_results(event, category, format_name):
     usable = doc.width - 12
 
     def para(value, style='body'):
+        if isinstance(value, float):
+            value = f'{value:.2f}'.rstrip('0').rstrip('.')
         return Paragraph(escape(str(value if value is not None else '')), styles[style])
 
     def page_chrome(canvas, document):
@@ -190,15 +332,16 @@ def export_results(event, category, format_name):
         canvas.drawRightString(page_width - 38, 21, f'Page {document.page}')
         canvas.restoreState()
 
-    def table(head, data, audit=False):
+    def table(head, data, audit=False, detail_weights=None, numeric_columns=()):
         weights = ([1.5, .7, 1.45, 1.1, 2.0, 1.6, 1.6] if audit else
                    [1.05, .8, 2.2, 1.65, *([1.0] * (len(head)-6)), 1.10, 1.5])
+        weights = detail_weights or weights
         widths = [usable * w / sum(weights) for w in weights]
         styled_rows = []
         for row in data:
             styled_rows.append([
-                para(value, 'audit' if audit else
-                     'score' if i == len(head)-2 else
+                para(value, ('number' if i in numeric_columns else 'body') if detail_weights else
+                     'audit' if audit else 'score' if i == len(head)-2 else
                      'number' if i == 1 or 4 <= i < len(head)-2 else 'body')
                 for i, value in enumerate(row)
             ])
@@ -214,7 +357,7 @@ def export_results(event, category, format_name):
             ('BOTTOMPADDING',(0,0),(-1,-1),9),
             ('LINEBELOW',(0,0),(-1,0),1.4,gold),
         ]
-        if not audit and data:
+        if not audit and not detail_weights and data:
             commands.extend([
                 ('BACKGROUND',(-2,1),(-2,-1),mint),
                 ('LINEBELOW',(0,-1),(-1,-1),.7,emerald),
@@ -230,11 +373,26 @@ def export_results(event, category, format_name):
         ('BOTTOMPADDING',(0,0),(-1,-1),7),
     ]))
     ranked = sum(row[1] != '' for row in rows)
-    summary = f'{len(rows)} contestants  |  {ranked} ranked'
+    summary = f'{len(rows)} contestant{'s' if len(rows) != 1 else ''}  |  {ranked} ranked'
     story = [para(subtitle, 'title'), Spacer(1,5), status_band, Spacer(1,12),
              para(summary, 'small'), Spacer(1,7), table(headers,rows)]
     if not rows:
         story.extend([Spacer(1,8), para('No contestants in this category.', 'small')])
+    if question_rows:
+        story += [Spacer(1,18), para('Question review', 'section'),
+                  para('Private judging detail. Only opened questions. Provisional balances reflect recorded deductions; blank marks have not been entered.', 'detail'), table(QUESTION_HEADINGS, question_rows,
+                                      detail_weights=[1.0, 2.0, .9, 1.35, 1.65, .9, .9, 1, 1, 1],
+                                      numeric_columns=(2, 5, 6, 7, 8, 9))]
+    if deduction_rows:
+        story += [Spacer(1,18), para('Recorded deductions', 'section'),
+                  para('Private judging detail. Recorded actions, not additional deductions from the balances. Overlapping official and private memorisation incidents are counted once by the scoring rules.', 'detail'), table(DEDUCTION_HEADINGS, deduction_rows,
+                                      detail_weights=[1.05, 2.0, .95, 1.6, 1.35, 1.8, .85, 1.0],
+                                      numeric_columns=(2, 6, 7))]
+    if assessment_rows:
+        story += [Spacer(1,18), para('Submitted assessments', 'section'),
+                  para('Private judging detail. Individual final assessments saved by judges. Overall results and ranks appear once the panel is complete. For early finishers, final memorisation is normalised over answered questions only.', 'detail'), table(ASSESSMENT_HEADINGS, assessment_rows,
+                                      detail_weights=[1.05, 2.25, 1.5, 1.7, 1, 1, 1, 1, 1.05],
+                                      numeric_columns=(4, 5, 6, 7, 8))]
     if corrections:
         story += [PageBreak(),para('Audited corrections', 'title'),Spacer(1,10),
                   table(audit_headings,corrections,audit=True)]

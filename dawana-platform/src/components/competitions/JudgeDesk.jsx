@@ -19,6 +19,7 @@ export default function JudgeDesk() {
   const [error,setError] = useState('')
   const [retry,setRetry] = useState(0)
   const [pending,setPending] = useState(null)
+  const [receipt,setReceipt] = useState(null)
   const inFlight = useRef(false)
   const acceptedVersion = useRef(-1)
   const inviteRef = useRef(invite)
@@ -33,6 +34,7 @@ export default function JudgeDesk() {
         setInvite(null)
         setGame(null)
         setPending(null)
+        setReceipt(null)
         setError('')
         setConnected(false)
         return
@@ -48,6 +50,7 @@ export default function JudgeDesk() {
       setLoading(true)
       setConnected(false)
       setPending(null)
+      setReceipt(null)
       setError('')
       setRetry(value=>value+1)
     }
@@ -84,6 +87,7 @@ export default function JudgeDesk() {
           ++accessEpoch.current
           setGame(null)
           setPending(null)
+          setReceipt(null)
           if (invite) {
             clearJudgeInvite(id)
             setInviteRejected(true)
@@ -149,7 +153,9 @@ export default function JudgeDesk() {
   function action(action, details) {
     const epoch=accessEpoch.current
     return run(async ()=>{
-      if(['mark_question','official_intervention'].includes(action)) setPending({...details,_type:action})
+      const marking=['mark_question','official_intervention'].includes(action)
+      setReceipt(null)
+      if(marking) setPending({...details,_type:action})
       let next
       try {
         next = await judgeRequest(path,{action,version:game.version,...details},null,invite)
@@ -160,7 +166,13 @@ export default function JudgeDesk() {
         throw failure
       }
       if (inviteRef.current!==invite || epoch!==accessEpoch.current) return
-      if(['mark_question','official_intervention'].includes(action)) setPending(null)
+      if(marking) {
+        setPending(null)
+        const actions=action==='official_intervention'?next.my_question?.official_actions:next.my_question?.actions
+        const confirmed=actions?.some(mark=>mark.id===details.action_id)
+        setReceipt({entry:details.entry,slot:details.slot,
+          text:confirmed?'Deduction saved.':'That occurrence is already recorded. Check the saved marks.'})
+      }
       if (next.saved) {
         setGame(previous=>!previous || previous.version>next.version ? previous : {
           ...previous,version:next.version,my_marks:{...previous.my_marks,[details.entry]:details.marks},
@@ -169,6 +181,8 @@ export default function JudgeDesk() {
     })
   }
 
+  const markFeedback=pending?(busy?'Saving deduction…':'Deduction not yet confirmed. Retry above.'):
+    receipt&&game&&receipt.entry===game.current_id&&receipt.slot===game.slot?receipt.text:null
   return <main className="cc-centre qr-judge-page">
     <header className="cc-centre-title">
       <div><h1>Judges’ Desk</h1><p>{game?.judge_name ? game.judge_name+' · ' : ''}{game?.name || 'Qur’an Competition'}</p></div>
@@ -191,7 +205,7 @@ export default function JudgeDesk() {
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
           !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
-            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action}/>
+            <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action} connected={connected} markFeedback={markFeedback}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}
         <button className="cc-button" disabled={busy} onClick={()=>run(async ()=>{
