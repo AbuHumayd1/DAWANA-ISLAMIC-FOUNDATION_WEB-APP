@@ -33,6 +33,14 @@ from .models import Access, Audit, Event, Question
 from .rehearsal import make_open_play_state, make_live_hifz_practice
 
 
+def sync_hint(request, name, default=None):
+    # A stable polling URL allows browsers to reuse the CORS preflight
+    # permission despite changing revisions. These values are cache hints,
+    # never credentials. Keep query compatibility with existing clients.
+    header = {'sync': 'X-Competition-Sync', 'tracking_base': 'X-Competition-Tracking-Base'}[name]
+    return request.headers.get(header, request.query_params.get(name, default))
+
+
 def sync_response(request, state):
     """Opt-in role-specific conditional polling; never bypass authentication or deadline handling.
 
@@ -42,7 +50,7 @@ def sync_response(request, state):
     projection has not changed. Private-only writes do not resend public state.
     No intermediary or browser caching of sensitive representations.
     """
-    known = request.query_params.get('sync')
+    known = sync_hint(request, 'sync')
     if request.method != 'GET' or known is None:
         response = Response(state)
         response['Cache-Control'] = 'no-store'
@@ -52,7 +60,7 @@ def sync_response(request, state):
     material = {key: value for key, value in state.items() if key not in ('server_time', 'version')}
     revision = hashlib.sha256(JSONRenderer().render(material)).hexdigest()
     base_revision = None
-    received_base = request.query_params.get('tracking_base', '')
+    received_base = sync_hint(request, 'tracking_base', '')
     if state.get('kind') == 'quran' and state.get('guided') and 'tracking' in state:
         # Reading position changes frequently during recitation. Digest the
         # rest of this SAME authorized projection separately, so unchanged
@@ -98,7 +106,7 @@ def quest_display_revision(event, access, state):
 
 
 def quest_display_heartbeat(request, pk, auth):
-    token = request.query_params.get('sync', '')
+    token = sync_hint(request, 'sync', '')
     if not token.startswith(QUEST_DISPLAY_REVISION_PREFIX) or len(token) > 120:
         return None
     parts = token.split('.')
@@ -123,6 +131,59 @@ def quest_display_heartbeat(request, pk, auth):
     if now >= until:
         return None
     return Response({'sync_revision': token, 'unchanged': True, 'server_time': now, 'version': version})
+
+# Guided Hifz projectors read one role-scoped projection per state revision.
+# Fast unchanged polls avoid retrieving the event's full JSON (private judge
+# histories and all future passages). The current bearer is checked in SQL
+# every time. The lease bounds validity because automatic mode can expire
+# without an event version increment.
+HIFZ_DISPLAY_HEARTBEAT_LIFETIME = 20
+
+
+def hifz_display_signature(event_id, access_id, version, name, revision, until):
+    material = repr((str(event_id), access_id, version, name, revision, until))
+    return salted_hmac('dic.hifz.display.heartbeat.v1', material, algorithm='sha256').hexdigest()
+
+
+def hifz_display_revision(event, access, state, revision):
+    now = timezone.now().timestamp()
+    until = int(now + HIFZ_DISPLAY_HEARTBEAT_LIFETIME)
+    if state.get('tracking', {}).get('mode') == 'automatic':
+        rounds = event.state['rounds'][event.state['current']]
+        until = min(until, int(rounds[-1]['tracking']['lease_until']))
+    if until <= now:
+        return ''
+    sig = hifz_display_signature(event.pk, access.pk, event.version, event.name, revision, until)
+    return f'hd1.{event.version}.{until}.{sig}'
+
+
+def hifz_display_heartbeat(request, pk, auth):
+    token = request.headers.get('X-Competition-Heartbeat', '')
+    revision = sync_hint(request, 'sync', '')
+    if (not token.startswith('hd1.') or len(token) > 120 or len(revision) != 64
+            or not revision.isascii()):
+        return None
+    parts = token.split('.')
+    if (len(parts) != 4 or not parts[1].isascii() or not parts[1].isdigit()
+            or not parts[2].isascii() or not parts[2].isdigit()
+            or len(parts[3]) != 64 or not parts[3].isascii()):
+        return None
+    version, until = int(parts[1]), int(parts[2])
+    now = timezone.now().timestamp()
+    if not now < until <= now + HIFZ_DISPLAY_HEARTBEAT_LIFETIME:
+        return None
+    row = Access.objects.filter(event_id=pk, digest=digest(auth[7:]), role='display',
+                                event__kind='quran', event__version=version).values_list(
+                                    'pk', 'event__name').first()
+    if row is None or not secrets.compare_digest(parts[3], hifz_display_signature(
+            pk, row[0], version, row[1], revision, until)):
+        return None
+    now = timezone.now().timestamp()
+    if now >= until:
+        return None
+    return Response({'sync_revision': revision, 'unchanged': True, 'server_time': now,
+                     'version': version, 'display_heartbeat': token})
+
 
 def enabled():
     if not getattr(settings, 'DIC_COMPETITIONS_ENABLED', False):
@@ -1683,6 +1744,8 @@ class PlayView(PublicCompetition):
     def get(self, request, pk):
         auth = self.bearer(request)
         fast = quest_display_heartbeat(request, pk, auth)
+        if fast is None:
+            fast = hifz_display_heartbeat(request, pk, auth)
         if fast is not None:
             return fast
         # A full read still authenticates the exact bearer; fetch the event
@@ -1696,9 +1759,14 @@ class PlayView(PublicCompetition):
         event = refresh_deadline(event)
         require_open_quest(event)
         state = valid_event_state(event, access.role, access)
-        if event.kind == 'quest' and access.role == 'display' and request.query_params.get('sync') is not None:
+        if event.kind == 'quest' and access.role == 'display' and sync_hint(request, 'sync') is not None:
             return Response({**state, 'sync_revision': quest_display_revision(event, access, state)})
-        return sync_response(request, state)
+        response = sync_response(request, state)
+        if (event.kind == 'quran' and access.role == 'display' and state.get('guided')
+                and 'X-Competition-Heartbeat' in request.headers and 'sync_revision' in response.data):
+            response.data['display_heartbeat'] = hifz_display_revision(
+                event, access, state, response.data['sync_revision'])
+        return response
 
     @transaction.atomic
     def post(self, request, pk):

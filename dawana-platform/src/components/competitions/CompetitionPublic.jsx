@@ -61,7 +61,7 @@ export function CompetitionPlay({ projector = false }) {
     let stopped=false, dedicated=false
     latestVersion.current=-1
     const controller=new AbortController()
-    const fetchState=createStatePoll(path=>publicGame(path,token,null,controller.signal))
+    const fetchState=createStatePoll((path,headers)=>publicGame(path,token,null,controller.signal,headers),{stableUrl:projector})
     async function poll(){
       let interval = 1200
       const started = performance.now()
@@ -79,7 +79,14 @@ export function CompetitionPlay({ projector = false }) {
         if(!stopped){
           if(next.version<latestVersion.current)return interval
           latestVersion.current=Math.max(latestVersion.current,next.version)
-          setGame(g=>!g||next.version>=g.version?{...next,receivedAt:Date.now()}:g);setConnected(true)
+          setGame(g=>{
+            if(g && next.version<g.version)return g
+            // Hifz has no audience countdown; a private-only mark or heartbeat
+            // must not rerender every canonical word on the projector.
+            if(g && next.kind==='quran' && projector && next.sync_revision &&
+              g.sync_revision===next.sync_revision)return g
+            return {...next,receivedAt:Date.now()}
+          });setConnected(true)
           const p=pending.current
           const sameTurn = p && (next.kind==='live' ? next.index===p.index : next.match===p.match && next.selected===p.tile && (next.answer_generation ?? 0)===(p.answer_generation ?? 0))
           const saved = sameTurn && next.submitted && next.selected_answer===p.option

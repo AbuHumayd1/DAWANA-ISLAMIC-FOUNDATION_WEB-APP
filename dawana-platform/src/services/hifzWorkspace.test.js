@@ -4,13 +4,13 @@ import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations, QuestFixturePicker
+let server, ParticipantBoard, Passage, RecitationDesk, JudgeInvitations, QuestFixturePicker, judgingWord
 before(async () => {
   // Match the browser build's ESM handling for ZXing when SSR loads the host panel.
   // Node 22 cannot infer all named exports from ZXing's CommonJS entry point.
   server = await createServer({ configFile: false, ssr: { noExternal: ['@zxing/library'] }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ParticipantBoard = (await server.ssrLoadModule('/src/components/competitions/HifzParticipant.jsx')).ParticipantBoard
-  ;({ Passage, RecitationDesk } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
+  ;({ Passage, RecitationDesk, judgingWord } = await server.ssrLoadModule('/src/components/competitions/Recitation.jsx'))
   ;({ JudgeInvitations, QuestFixturePicker } = await server.ssrLoadModule('/src/components/competitions/CompetitionCentre.jsx'))
 })
 after(async () => { await server?.close() })
@@ -132,4 +132,36 @@ test('judge final assessment review is explicit and only shows own saved marks',
   const done=render({...game,my_assessment_submitted:true})
   assert.doesNotMatch(done,/Submit Assessment to Host/)
   assert.match(done,/Assessment submitted privately/)
+})
+
+test('judge can explicitly select a word or use an already moved reading position; no initial or paused default', () => {
+  const game = {passage:{lines:[['one','two'],['three']]},tracking:{position:1,revision:0}}
+  assert.equal(judgingWord(game),null)
+  assert.deepEqual(judgingWord(game,0),{index:0,text:'one',selected:true})
+  game.tracking.revision=1
+  assert.deepEqual(judgingWord(game),{index:1,text:'two',selected:false})
+  assert.deepEqual(judgingWord(game,2),{index:2,text:'three',selected:true})
+  game.tracking.paused=true
+  assert.equal(judgingWord(game),null)
+  assert.equal(judgingWord(game,99),null)
+})
+test('compact marking controls display current target and score scales; lead private memory remains available separately', () => {
+  const game = {id:'test',guided:true,question_scoring:true,private_scoring:true,phase:'reciting',
+    current_id:'entry',current:{name:'Synthetic contestant'},judges:3,slot:0,count:4,interventions:0,
+    passage:{lines:[['word','tracked']],start:'1:1',end:'1:2'},tracking:{position:1,revision:1},
+    my_question:{scores:{Memorisation:12.5,Tajweed:30,Fluency:10}}}
+  const render = (props={}) => renderToStaticMarkup(createElement(RecitationDesk,
+    {game:{...game,...props},host:false,busy:false}))
+  const ordinary=render(), lead=render({is_lead:true})
+  assert.match(ordinary,/Highlighted word/)
+  assert.match(ordinary,/lang="ar" dir="rtl">tracked/)
+  assert.match(ordinary,/12.5<small> \/ 12.5/)
+  assert.match(ordinary,/<button[^>]*qr-deduct[^>]*>Self-correction/)
+  assert.doesNotMatch(ordinary,/Official judge correction|Private memorisation correction/)
+  assert.match(lead,/Private memorisation correction/)
+  assert.match(lead,/Official judge correction/)
+  assert.match(lead,/Reading position controls/)
+  assert.match(render({tracking:{position:0,revision:0}}),/Tap the word to mark a correction/)
+  assert.match(render({tracking:{position:0,revision:0}}),/<button[^>]*qr-deduct[^>]*disabled=""[^>]*>Self-correction/)
+  assert.doesNotMatch(render({closed:true,my_question:{submitted:true,voice:8,scores:game.my_question.scores}}),/qr-deduct|Finish passage|Save question marks/)
 })
