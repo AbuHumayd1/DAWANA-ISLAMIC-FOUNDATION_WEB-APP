@@ -132,7 +132,7 @@ def quest_durations(class_label, direct, steal):
     if label in ("tahdheebupper", "dawah"):
         return 60, 30
     if label in ("tahdheeblower", "talim", "taleem"):
-        return 30, 30
+        return 30, 15
     return direct, steal
 
 

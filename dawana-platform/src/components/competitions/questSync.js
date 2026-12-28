@@ -65,8 +65,9 @@ export function createRefreshLoop(read, { minWakeInterval = 150, now = Date.now,
 
 // Dedicated host / projector / house / judge screens carry few connections.
 // Aim for a *request-start* cadence rather than adding the entire network round
-// trip to the wait. Reserve at least 150ms of breathing room after each read,
-// including on slow links. Never overlap reads or keep a server worker open for
+// trip to the wait. Reserve breathing room after each read (75 ms for the
+// lightweight Quest projector, 150 ms elsewhere), including on slow links.
+// Never overlap reads or keep a server worker open for
 // long-poll/SSE (the existing WSGI deployment has four threads).
 //
 // A Kahoot can have 300 players. Preserve their existing adaptive cadence so
@@ -74,7 +75,13 @@ export function createRefreshLoop(read, { minWakeInterval = 150, now = Date.now,
 export function competitionRefreshDelay(game, role, normal, elapsed = 0) {
   if (!game || ['draft', 'finished'].includes(game.phase)) return normal
   let cadence
-  if (game.kind === 'quest' && ['host','display','seat'].includes(role)) cadence = 300
+  // The single independent Quest projector has a lightweight authenticated
+  // heartbeat on the server; reduce its inter-read gap without increasing
+  // the host/house polling cadence or overlapping requests.
+  if (game.kind === 'quest' && role === 'display') {
+    return Math.max(75, 200 - Math.max(0, Number.isFinite(elapsed) ? elapsed : 0))
+  }
+  if (game.kind === 'quest' && ['host','seat'].includes(role)) cadence = 300
   if (game.kind === 'live' && ['host','display'].includes(role)) cadence = game.phase === 'lobby' ? 400 : 300
   if (game.kind === 'quran' && ['host','display','judge','participant'].includes(role)) cadence = game.phase === 'ready' ? 500 : 400
   return cadence == null ? normal : Math.max(150, cadence - Math.max(0, Number.isFinite(elapsed) ? elapsed : 0))
