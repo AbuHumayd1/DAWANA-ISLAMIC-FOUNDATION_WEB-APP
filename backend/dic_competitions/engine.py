@@ -265,6 +265,12 @@ def load_fixture(state, fixture, phase):
 
 
 def quest_action(state, action, data, now):
+    if action == 'configure_timing':
+        require(state['phase'] in ('board', 'between', 'reveal'), 'Configure timing between questions.')
+        direct = integer(data.get('direct_seconds'), 5, 3600)
+        steal = integer(data.get('steal_seconds'), 5, 3600)
+        state.update(direct_seconds=direct, steal_seconds=steal, custom_timing=True)
+        return
     if action == 'pause':
         return pause(state, now)
     if action == 'resume':
@@ -296,8 +302,9 @@ def quest_action(state, action, data, now):
         state.pop('pending_remaining', None)
         state.pop('last_clock_id', None)
         state['quest_ready_clock'] = data.get('await_projector') is True
-        state['direct_seconds'], state['steal_seconds'] = quest_durations(
-            state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
+        if not state.get('custom_timing'):
+            state['direct_seconds'], state['steal_seconds'] = quest_durations(
+                state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
         quest_new_clock(state, state['direct_seconds'], now)
     elif action == 'submit':
         quest_submit(state, data.get('option'), active_seat(state), now)
@@ -323,8 +330,9 @@ def quest_action(state, action, data, now):
             state['scores'][seat] += state['steal'] if steal else state['direct']
         if not correct and not steal:
             state.update(phase='steal', answer=None)
-            _, state['steal_seconds'] = quest_durations(
-                state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
+            if not state.get('custom_timing'):
+                _, state['steal_seconds'] = quest_durations(
+                    state.get('class_label'), state['direct_seconds'], state['steal_seconds'])
             quest_new_clock(state, state['steal_seconds'], now)
         else:
             state['history'].append(dict(question=state['question']['id'], attempts=deepcopy(state['attempt']), scores=list(state['scores'])))
