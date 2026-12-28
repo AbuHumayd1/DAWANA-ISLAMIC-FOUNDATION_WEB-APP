@@ -1,5 +1,6 @@
 """Permissioned internet-only competition API. No mutations of camper records."""
 import hashlib
+from copy import deepcopy
 import secrets
 from datetime import timedelta
 from uuid import UUID
@@ -284,7 +285,7 @@ def configured_judge_ids(state):
 
 
 def snapshot(question):
-    return dict(lesson_day=engine.lesson_day(question.reference), camp=question.reference.strip().lower().startswith("[camp] "), id=question.pk, prompt=question.prompt, options=question.options, correct=question.correct, subject=question.subject, difficulty=question.difficulty)
+    return dict(explanation=question.reference.strip() if question.bank.startswith('live') else '', lesson_day=engine.lesson_day(question.reference), camp=question.reference.strip().lower().startswith("[camp] "), id=question.pk, prompt=question.prompt, options=question.options, correct=question.correct, subject=question.subject, difficulty=question.difficulty)
 
 
 def questions(e, bank):
@@ -363,6 +364,9 @@ def reset_kahoot(event, actor, explicitly_reuse=False):
     fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1,
                  difficulty_filter=difficulty, allow_question_reuse=reuse,
                  usage_aware=True, question_usage_archive=archive)
+    if state['phase'] == 'finished' and state.get('camper_players'):
+        Audit.objects.create(event=event, actor=actor, action='review_archive', details={
+            k:state[k] for k in ('phase','players','bank','history','answers','camper_players')})
     event.pin = new_game_pin()
     event.save(update_fields=['pin'])
     # Projector access survives the reset. Players must join the new lobby.
@@ -432,6 +436,7 @@ def valid_event_state(event, role, access=None):
     if event.kind == 'live':
         result.update(mode=event.state.get('mode', 'intermission'), class_label=event.state.get('class_label'))
         if role == 'host':
+            result['seconds'] = event.state['seconds']
             result['parent'] = event.state.get('parent')
             result['counts_toward_leaderboard'] = event.state.get('counts_toward_leaderboard', False)
             result['generation'] = event.state.get('generation', 0)
@@ -884,7 +889,7 @@ class EventsView(CompetitionOfficial):
             reuse = d.get('allow_question_reuse', False)
             valid(type(reuse) is bool, 'Choose whether previously used questions may be reused.')
             deck = select_kahoot_bank(e, 'live:' + cls.name if cls else 'live', count, difficulty, reuse or not ranked)
-            state = engine.live_state(deck, number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 60),
+            state = engine.live_state(deck, number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 3600),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state.update(mode=mode, parent=str(parent.pk) if parent else None, difficulty_filter=difficulty,
                          allow_question_reuse=reuse or not ranked, usage_aware=True)
@@ -955,7 +960,7 @@ class EventView(CompetitionOfficial):
         require_open_quest(event)
         result = valid_event_state(event, role)
         if role == 'host':
-            result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
+            result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark', 'repair_quest']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
         if event.kind == 'quran':
             result['current_id'] = event.state.get('current')
             result['can_judge'] = assigned_judge(event, request.user)
@@ -1231,6 +1236,19 @@ class EventView(CompetitionOfficial):
                              and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'adjust_time':
+            details = transition(engine.adjust_time, s, d, now)
+            persist(event, a, request.user, details)
+            return self.get(request, pk)
+        if a == 'repair_quest':
+            require_perm(request.user, 'correct_event')
+            valid(event.kind == 'quest', 'Choose a Quest match.')
+            reason = string(d.get('reason'), 500)
+            before = deepcopy(s['history'])
+            transition(engine.repair_quest, s, d, now)
+            persist(event, a, request.user, dict(reason=reason, before=before, after=s['history'],
+                                                 mode=d['mode'], match=s['match']))
+            return self.get(request, pk)
         if a == 'end_early':
             valid(event.kind in ('quest', 'quran') and s['phase'] not in ('finished', 'draft'), 'No active competition.')
             if s.get('open_play') and event.created_by_id != request.user.pk:
@@ -1328,7 +1346,11 @@ class EventView(CompetitionOfficial):
                 valid(type(d.get('allow_question_reuse', False)) is bool, 'Choose whether previously used questions may be reused.')
                 reset_kahoot(event, request.user, d.get('allow_question_reuse', False))
                 return Response(valid_event_state(event, 'host'))
-            transition(engine.live_command, s, a, now)
+            if a == 'configure_timing':
+                valid(s['phase'] in ('leaderboard', 'lobby', 'reveal'), 'Set timing between questions.')
+                s['seconds'] = number(d.get('seconds'), 5, 3600)
+            else:
+                transition(engine.live_command, s, a, now)
         else:
             valid(s['phase'] != 'finished', 'Results have been published.')
             if s.get('guided') and a == 'enable_live_hifz':
@@ -1487,6 +1509,8 @@ class EventView(CompetitionOfficial):
             else:
                 raise ValidationError('Unknown Quran competition action.')
         details = None
+        if a == 'configure_timing':
+            details = {k:s[k] for k in ('seconds','direct_seconds','steal_seconds') if k in s}
         if a in ('absent', 'restore', 'schedule_contestant'):
             details = {'entry': d['entry']}
         if a == 'save_contestant':
@@ -1702,6 +1726,18 @@ class CamperKahootView(PortalView):
         enabled()
         valid(isinstance(request.data, dict), 'Send a JSON object.')
         item = portal_item(request, number(request.data.get('item_id'), 1, 2**63-1))
+        if request.data.get('action') == 'reviews':
+            pid = str(item.participant_id)
+            games = Event.objects.filter(kind='live', edition=item.order.edition)
+            current = games.filter(state__phase='finished', state__camper_players__has_key=pid)
+            past = Audit.objects.filter(event__in=games, action='review_archive',
+                                        details__camper_players__has_key=pid)
+            rows = [(e.name, e.state) for e in current.order_by('-created_at')[:20]]
+            rows.extend((a.event.name, a.details) for a in past.select_related('event').order_by('-created_at')[:20])
+            response = Response(dict(reviews=[dict(name=name, **engine.personal_review(
+                state, state['camper_players'][pid])) for name, state in rows]))
+            response['Cache-Control'] = 'private, no-store'
+            return response
         pin = string(request.data.get('pin'), 6)
         valid(len(pin) == 6 and pin.isdigit(), 'Enter the six-digit PIN.')
         event = get_object_or_404(Event.objects.select_for_update(), kind='live', edition=item.order.edition, pin=pin)

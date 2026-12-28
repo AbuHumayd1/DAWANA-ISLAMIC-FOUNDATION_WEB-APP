@@ -1,3 +1,4 @@
+import { Review } from './GameTools'
 import { Passage } from './Recitation'
 import { useEffect, useRef, useState } from 'react'
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
@@ -70,7 +71,7 @@ export function Options({ game, select, disabled, selected }) {
 
 function Results({ rows, quran=false }) {
   return <div className="cc-results">
-    {rows?.map((row,i) => <div key={row.id || row.label || row.category+'-'+i} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}</strong>{quran && <small>{row.category}</small>}<span>{row.score}{row.questions_answered!=null&&<small> ({row.questions_answered}/{row.questions_allocated} questions)</small>}</span></div>)}
+    {rows?.map((row,i) => <div key={row.id || row.label || row.category+'-'+i} className="cc-result"><b>{String(row.rank||i+1).padStart(2,'0')}</b><strong>{row.label || row.name}{!!row.movement&&(' '+(row.movement>0?'↑':'↓')+Math.abs(row.movement))}</strong>{quran && <small>{row.category}</small>}<span>{row.score}{row.questions_answered!=null&&<small> ({row.questions_answered}/{row.questions_allocated} questions)</small>}</span></div>)}
     {!rows?.length && <p>No scores yet.</p>}
   </div>
 }
@@ -156,9 +157,10 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
         </div>}
         {player && game.feedback && <p className="cc-feedback">{game.feedback.correct ? 'Correct' : 'Incorrect'} · +{game.feedback.points} · Rank {game.feedback.rank} · Streak {game.feedback.streak}</p>}
         {game.distribution && <div className="cc-statistics" aria-label="Answer distribution">{game.distribution.map((count,i)=><span key={i}>{'ABCD'[i]} · {count}</span>)}</div>}
+        {game.phase==='reveal' && question.explanation && <p>{question.explanation}</p>}
         {game.phase==='reveal' && <p className="cc-lock">{game.kind==='quest' && question.correct!=null ? 'Correct answer: '+'ABCD'[question.correct] : 'Answer revealed'}</p>}
       </div>}
-      {host&&!game.paused&&<div className="cc-stage-host-action">
+      {host&&game.kind==='quest'&&!game.paused&&<div className="cc-stage-host-action">
         {game.pending_clock&&<><span role="status">{game.projector_access_id?'Waiting for projector':'Preparing question'}</span><button type="button" className="cc-button" disabled={submitting} onClick={()=>onAction({action:'start_pending_clock',clock_id:game.pending_clock.id})}>Start timer manually</button></>}
         {game.phase==='reveal'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'next'})}>{game.used.length<game.tiles?'Next question':game.scores?.[0]===game.scores?.[1]?'Open tie-breaker':'Show match result'}</button>}
         {game.phase==='between'&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'start_match'})}>Start next match</button>}
@@ -173,10 +175,11 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
           <h2>{row.label}</h2><strong>{row.score} pts</strong>
         </article>)}</div>
       </div>}
-      {game.kind==='live' && game.leaderboard && <><h2 className="cc-live-leaderboard-heading">{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/></>}
+      {game.kind==='live' && game.leaderboard && <><h2 className="cc-live-leaderboard-heading">{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/>{player&&game.feedback&&<p>Your rank · {game.feedback.rank}</p>}</>}
       {game.kind==='quran' && !game.ended_early && (game.guided&&game.count>0&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)&&!game.question_number?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p><div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage&&!game.closed&&!game.paused?<Passage game={game} publicView/>:game.phase==='finished' ? <div><h1>Category results</h1>{[...new Set(game.results?.map(row=>row.category))].map(category=><section key={category}><h2>{category}</h2><Results rows={game.results.filter(row=>row.category===category)}/></section>)}</div> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.question_number ? 'Question '+game.question_number+' / '+(game.question_total??game.count) : game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
       {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}
     </main>
+    {player&&game.review&&<Review review={game.review}/>}
     <footer className="cc-stage-footer"><span>{role==='seat' ? game.teams?.[game.seat]?.name+' · Contestant' : role==='player' ? game.me?.label+(game.me?.score!=null?' · '+game.me.score+' pts':'') : role==='host' ? 'Games master · Private control' : 'Dawana Islamic Foundation'}</span><span>THE OUTLIERS · DIC ’26</span></footer>
   </section>
 }

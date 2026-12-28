@@ -392,7 +392,7 @@ def live_answer(state, player, option, now):
         return
     points = 0
     if option == state['question']['correct']:
-        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now)/state['seconds'])))
+        points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now-state.get('speed_offset', 0))/state['seconds'])))
     state['answers'][player] = dict(option=option, points=points)
 
 
@@ -416,7 +416,7 @@ def live_action(state, action, now):
         if state['index'] >= len(state['bank']):
             state.update(phase='finished', deadline=None, question=None)
         else:
-            state.update(phase='question', question=state['bank'][state['index']], answers={})
+            state.update(phase='question', question=state['bank'][state['index']], answers={}, speed_offset=0)
             state.setdefault('question_presentations', {})[str(state['question']['id'])] = now
             start_clock(state, state['seconds'], now)
     elif action == 'resolve':
@@ -507,6 +507,7 @@ def projection(state, kind, role, now, access=None):
         if role == 'host':
             result['answer'] = state['answer']
             result['history'] = state['history']
+            result.update(direct_seconds=state['direct_seconds'], steal_seconds=state['steal_seconds'])
             result['pairings'] = [[{k: t[k] for k in ('id', 'name', 'colour')} for t in pair]
                                   for pair in state['pairs']]
             result['available_fixtures'] = available_fixtures(state)
@@ -533,9 +534,11 @@ def projection(state, kind, role, now, access=None):
             if phase == 'lobby' and role != 'player':
                 result['nicknames'] = [p['label'] for p in ordered]
             if phase == 'reveal':
+                result['question']['explanation'] = state['question'].get('explanation', '')
                 result['distribution'] = [sum(a['option'] == option for a in state['answers'].values()) for option in range(4)]
             if phase == 'leaderboard':
-                result['leaderboard'] = ordered[:20]
+                ranks = live_ranks(state)
+                result['leaderboard'] = [dict(state['players'][k], **ranks[k]) for k in list(ranks)[:5]]
             if phase in ('finale', 'finished'):
                 count = min(3, len(ordered))
                 result['podium_size'] = count
@@ -547,6 +550,8 @@ def projection(state, kind, role, now, access=None):
             result['leaderboard'] = leaderboard(state)[:20]
         if role == 'player':
             player = str(access.pk)
+            if phase == 'finished' and format_name and not state.get('ended_early'):
+                result['review'] = personal_review(state, player)
             # Sprint scores can reveal live standings. Keep them private until podium publication.
             result['me'] = {'label': state['players'][player]['label']}
             if not format_name or (format_name == 'classic' and phase not in ('finale', 'finished')):
@@ -564,7 +569,7 @@ def projection(state, kind, role, now, access=None):
                     streak += 1
                 result['feedback'] = dict(
                     correct=correct, points=answer['points'] if answer else 0, streak=streak,
-                    rank=ordered.index(state['players'][player]) + 1,
+                    **live_ranks(state)[player],
                 )
     else:
         result['current'] = next((dict(name=e['name'], category=e['category']) for e in state['entries'] if e['id'] == state.get('current')), None)
@@ -621,7 +626,7 @@ def live_command(state, action, now):
         if state['revealed'] == count:
             state['phase'] = 'finished'
     elif action == 'leaderboard':
-        require(phase == 'reveal' and state['index'] + 1 < len(state['bank']), 'This leaderboard is unavailable.')
+        require(phase == 'reveal' and state['format'] == 'classic', 'This leaderboard is unavailable.')
         state['phase'] = 'leaderboard'
     elif action == 'start':
         require(phase in ('lobby', 'leaderboard') or (phase == 'reveal' and state['index'] + 1 == len(state['bank'])),
@@ -632,8 +637,101 @@ def live_command(state, action, now):
             state['phase'] = 'reveal'
         start_arena_question(state, now)
     else:
-        require(action == 'end' or (state['format'] == 'classic' and action in ('pause', 'resume', 'resolve')),
+        require(action in ('end', 'pause', 'resume') or (state['format'] == 'classic' and action in ('pause', 'resume', 'resolve')),
                 'This action is unavailable for this game.')
         live_action(state, action, now)
         if action == 'end':
             state.update(phase='finale' if state['players'] else 'finished', revealed=0)
+
+
+def live_ranks(s):
+    def ranks(previous):
+        def points(key):
+            return s['players'][key]['score'] - (s['answers'].get(key, {}).get('points', 0) if previous else 0)
+        ordered = sorted(s['players'], key=lambda k: (-points(k), s['players'][k]['label'].casefold()))
+        result = {}
+        last = None
+        for index, key in enumerate(ordered, 1):
+            score = points(key)
+            if score != last:
+                rank = index
+                last = score
+            result[key] = rank
+        return result
+    current = ranks(False)
+    prior = ranks(True) if len(s['history']) > 1 else current
+    return {key: dict(rank=rank, movement=prior[key]-rank) for key, rank in current.items()}
+
+
+def personal_review(s, player):
+    require(s['phase'] == 'finished' and player in s['players'], 'Results are unavailable.')
+    bank = {q['id']: q for q in s['bank']}
+    rows = []
+    for row in s['history']:
+        q = bank[row['question']]
+        selected = row['answers'].get(player, {}).get('option')
+        rows.append(dict(prompt=q['prompt'], options=q['options'], correct=q['correct'],
+                         selected=selected, explanation=q.get('explanation', '')))
+    hits = sum(r['selected'] == r['correct'] for r in rows)
+    return dict(rows=rows, correct=hits, score=s['players'][player]['score'],
+                rank=live_ranks(s)[player]['rank'], accuracy=round(100*hits/max(1, len(rows))))
+
+
+def adjust_time(s, data, now):
+    require(s['phase'] in ('question', 'steal', 'reciting'), 'Open a timed question first.')
+    left = s.get('remaining') if s.get('paused') else (
+        s['deadline'] - now if s.get('deadline') is not None else None)
+    require(left is not None and left > 0, 'Clock already stopped.')
+    seconds = integer(data.get('seconds'), 1, 3600)
+    target = left + seconds if data.get('extend') is True else seconds
+    require(target <= 7200, 'Choose at most two hours.')
+    if s.get('paused'):
+        s['remaining'] = target
+    else:
+        start_clock(s, target, now)
+    if 'players' in s:
+        # Preserve elapsed time and already locked awards on clock changes.
+        s['speed_offset'] = s.get('speed_offset', 0) + target - left
+    return dict(before=left, after=target)
+
+
+def repair_quest(s, d, now):
+    require(s['phase'] in ('board', 'reveal', 'steal', 'steal_answer'), 'Correct within this fixture.')
+    mode = d.get('mode')
+    if mode == 'cancel_steal':
+        require(s['phase'] in ('steal', 'steal_answer'), 'No active steal.')
+        s.update(phase='reveal', deadline=None, remaining=None, answer=None)
+        s.pop('pending_clock', None)
+        s.pop('pending_remaining', None)
+        s['history'].append(dict(question=s['question']['id'], attempts=deepcopy(s['attempt']),
+                                 scores=list(s['scores']), cancelled_steal=True))
+        return
+    require(s['phase'] in ('board', 'reveal'), 'Finish this attempt first.')
+    i = integer(d.get('row'), 0, len(s['history'])-1)
+    row = s['history'][i]
+    require(not row.get('void'), 'Already voided.')
+    require(mode in ('void', 'retry', 'award'), 'Choose a correction.')
+    if mode == 'retry':
+        require(s['phase'] == 'reveal' and i == len(s['history'])-1 and not s['paused'],
+                'Reopen only the latest reveal before moving on.')
+    delta = [0, 0]
+    for n, attempt in enumerate(row['attempts']):
+        if attempt['correct']:
+            delta[attempt['seat']] -= s['steal'] if n else s['direct']
+    if mode == 'award':
+        n = integer(d.get('attempt'), 0, len(row['attempts'])-1)
+        delta[row['attempts'][n]['seat']] += s['steal'] if n else s['direct']
+    for seat, change in enumerate(delta):
+        require(s['scores'][seat]+change >= 0, 'Reconcile manual corrections first.')
+        s['scores'][seat] += change
+        for later in s['history'][i:]:
+            later['scores'][seat] += change
+    for n, attempt in enumerate(row['attempts']):
+        attempt['correct'] = mode == 'award' and n == d['attempt']
+    row['void'] = mode == 'void'
+    if mode == 'retry':
+        s['history'].pop()
+        s.update(phase='question', answer=None, attempt=[], answer_generation=s.get('answer_generation', 0)+1)
+        quest_new_clock(s, s['direct_seconds'], now)
+    elif s['phase'] == 'reveal' and i == len(s['history'])-1:
+        s['attempt'] = deepcopy(row['attempts'])
