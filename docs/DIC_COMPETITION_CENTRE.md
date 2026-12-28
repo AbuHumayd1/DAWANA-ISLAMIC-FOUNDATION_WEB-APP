@@ -632,3 +632,25 @@ requires a new microphone connection, not a competition or scoring reset.
 STUN sees network discovery metadata, not the participant's audio.
 Physical phone/Windows microphone, separate-device camp networks, projector
 and hall noise remain acceptance checks, not guaranteed latency.
+
+
+### Standalone live Qur’an practice
+
+In Competition Centre → Qur’an Competition, select **Practice competition**.
+This starts or resumes a separate owner-scoped sample room, not the official
+camper competition. Three event-local judge seats are ready; edit their names
+or add a fourth before starting if desired. Generate the shared judges' link
+and private codes (or individual invitations), start the sample contestant,
+create the contestant link and the projector link. On the contestant device
+choose a question number; the host then opens the passage. Only the host,
+judges and authenticated projector receive its text. Enable voice tracking
+explicitly and choose either host/external or participant-device microphone.
+This networked practice uses the same production recognition, signalling,
+tracking, judging, scoring and closing operations. The separate local-only
+**Microphone rehearsal** still supports its private audio-file experiment.
+Practice results and report files are labelled non-official and are excluded
+from the official competition list and camper registration. Start over
+revokes the former contestant and judge links/codes while retaining the
+existing projector, and uses a new synthetic contestant identity. End practice
+closes all of its role links. No official event, camper, score or registration
+is changed.

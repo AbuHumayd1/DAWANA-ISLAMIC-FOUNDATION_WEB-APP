@@ -27,13 +27,14 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   const [testing,setTesting]=useState(false)
   const [cleanup,setCleanup]=useState(()=>{try{return localStorage.getItem('dic-mic-cleanup-v1')==='yes'}catch{return false}})
   const [tier,setTier]=useState(()=>{try{return localStorage.getItem('dic-quran-tier-v1')==='full'?'full':'lite'}catch{return 'lite'}})
-  const strategy=game.rehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'aligner':'aligner'
+  const localRehearsal=game.rehearsal===true&&Boolean(getLocalTracking)
+  const strategy=localRehearsal?new URLSearchParams(globalThis.location?.search??'').get('strategy')||'aligner':'aligner'
   const [source,setSource]=useState('host')
   const [remoteArmed,setRemoteArmed]=useState(false)
-  const remoteSourceSelected=!game.rehearsal&&source==='participant'&&remoteArmed
+  const remoteSourceSelected=!localRehearsal&&source==='participant'&&remoteArmed
   const remote=useParticipantMic({eventId:game.id,entry:game.current_id||game.current?.id,slot:game.slot,
     enabled:remoteSourceSelected&&connected&&!game.closed&&game.phase==='reciting'&&!game.paused&&!game.tracking?.paused})
-  const remoteSelected=!game.rehearsal&&source==='participant'
+  const remoteSelected=!localRehearsal&&source==='participant'
   const micTest=useRef(null)
 
   const model=useRef(null)
@@ -109,7 +110,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     try{
       const {prepareQuranStreaming}=await import('../../services/quranStreamingTracking')
       if(abort.signal.aborted)return
-      const engine=await prepareQuranStreaming({signal:abort.signal,modelFile,rehearsal:game.rehearsal===true,tier,strategy,onProgress:p=>{
+      const engine=await prepareQuranStreaming({signal:abort.signal,modelFile,rehearsal:localRehearsal,tier,strategy,onProgress:p=>{
         if(live.current&&!abort.signal.aborted)setModelMessage(p.stage==='model'?`Downloading local model · ${Math.round(p.fraction*100)}%`:'Preparing local recognition…')
       }})
       if(!live.current||abort.signal.aborted){void engine.dispose();return}
@@ -169,8 +170,8 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
   }
   async function start(provider='native',sourceFile=null){
     const current=latest.current
-    if(!current.connected||current.busy||current.game.tracking.paused||control.current||(sourceFile&&!current.game.rehearsal))return
-    if(provider==='native'&&!current.game.rehearsal)return
+    if(!current.connected||current.busy||current.game.tracking.paused||control.current||(sourceFile&&!localRehearsal))return
+    if(provider==='native'&&!localRehearsal)return
     if(current.remoteSelected&&!current.remoteStream){setStatus('Wait for the participant’s microphone to connect.');return}
     if((provider==='native'&&availability!=='available')||document.hidden||!navigator.onLine)return
     // Safeguard: one explicit activation per browser and passage; no remembered
@@ -192,7 +193,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
       const onStop=message=>{if(control.current===running)stop(message,true)}
       const publishDiagnostic=event=>{
         if(live.current&&event?.kind==='pipeline'&&Number.isFinite(event.inputDb))setLevel(event.inputDb)
-        if(live.current&&latest.current.game.rehearsal){try{onTrackingDiagnostic?.(event)}catch{}}
+        if(live.current&&localRehearsal){try{onTrackingDiagnostic?.(event)}catch{}}
       }
       const getState=()=>{
         const now=latest.current
@@ -204,7 +205,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
           state?.epoch===running.epoch&&!state?.paused&&!now.game.closed&&!now.busy?state:null
       }
       running.dispatcher=createMovementDispatcher({isActive,getState,clock:()=>performance.now(),
-        interval:provider==='quran'?streamingMovementInterval(current.game.rehearsal):AUTO_INTERVAL,
+        interval:provider==='quran'?streamingMovementInterval(localRehearsal):AUTO_INTERVAL,
         allowRelocalization:provider==='quran',
         send:async(position,state,diagnostic)=>{
           const now=latest.current
@@ -235,7 +236,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
         await prepareModel()
         if(!isActive()||!model.current){running.prepared?.release();return}
       }
-      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,preparedMicrophone:running.prepared,deviceId,rehearsal:current.game.rehearsal===true,getPosition:()=>{const now=latest.current;return (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking).position}}):
+      running.recognizer=provider==='quran'?await model.current.open({passage:current.game.passage,isActive,onStop,onPosition,onPipeline:publishDiagnostic,sourceFile,preparedMicrophone:running.prepared,deviceId,rehearsal:localRehearsal,getPosition:()=>{const now=latest.current;return (now.game.rehearsal&&now.getLocalTracking?now.getLocalTracking():now.game.tracking).position}}):
         await openLocalArabicRecognition({isActive,onStop,onWords:words=>{
           const now=latest.current
           if(!isActive()||!now.game.passage||!now.game.tracking)return
@@ -267,7 +268,7 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
     else{remote.stop?.();setRemoteArmed(false)}
   }
   return <section className="qr-auto-tracking" aria-label="Voice tracking">
-    {!game.rehearsal&&<div className="qr-voice-settings-grid">
+    {!localRehearsal&&<div className="qr-voice-settings-grid">
       <label className="cc-field">Microphone source<select value={source} disabled={active||testing||remoteAutomatic} onChange={e=>chooseSource(e.target.value)}>
         <option value="host">Host / external microphone</option>
         <option value="participant">Participant’s own device</option>
@@ -298,10 +299,10 @@ export function AutomaticTracking({game,action,busy,connected=true,manualStop,on
       </div>
       <label className="cc-check"><input type="checkbox" checked={cleanup} disabled={active||testing||remoteSelected} onChange={e=>{setCleanup(e.target.checked);try{localStorage.setItem('dic-mic-cleanup-v1',e.target.checked?'yes':'no')}catch{}}}/> Browser room-noise and echo reduction (optional)</label>
       <p>Use the participant’s close microphone or mixer feed, not the room speakers. Pause while judges intervene. Recognition runs locally on the host and never changes scores. With a participant-device microphone, audio travels directly to this host and is not stored. Model assets are verified and reused on this browser where storage permits.</p>
-      {game.rehearsal&&<p>The whole passage is searched; identical phrases may need more spoken context. Switch to manual immediately if the position is uncertain.</p>}
+      {localRehearsal&&<p>The whole passage is searched; identical phrases may need more spoken context. Switch to manual immediately if the position is uncertain.</p>}
       {['idle','failed'].includes(modelStatus)&&<details><summary>Local model file (optional)</summary><p>Only needed when downloads are unavailable.</p><a href={modelUrl(tier)} target="_blank" rel="noreferrer">Download verified Tilawa model</a><label className="cc-field">Local model file<input type="file" accept=".onnx" disabled={active||!connected} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void prepareModel(file).catch(()=>{})}}/></label></details>}
-      {game.rehearsal&&!active&&<details><summary>Test with a private recitation file</summary><p>Runs through the capture worklet and inference queue, not the physical microphone.</p><label className="cc-field">Choose recitation audio<input type="file" accept="audio/*,.wav,.mp3,.ogg" disabled={busy||!connected||game.tracking.paused} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void start('quran',file)}}/></label></details>}
-      {game.rehearsal&&<details><summary>Alternative device speech recognition</summary>
+      {localRehearsal&&!active&&<details><summary>Test with a private recitation file</summary><p>Runs through the capture worklet and inference queue, not the physical microphone.</p><label className="cc-field">Choose recitation audio<input type="file" accept="audio/*,.wav,.mp3,.ogg" disabled={busy||!connected||game.tracking.paused} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void start('quran',file)}}/></label></details>}
+      {localRehearsal&&<details><summary>Alternative device speech recognition</summary>
         {!availability&&<button type="button" className="cc-button" disabled={checking||!connected} onClick={check}>Check local Arabic support</button>}
         {availability==='unsupported'&&<p role="status">Verified on-device Arabic recognition unavailable.</p>}
         {availability==='unavailable'&&<p role="status">Local Arabic language pack unavailable.</p>}

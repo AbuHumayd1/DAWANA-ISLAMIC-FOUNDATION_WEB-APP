@@ -30,7 +30,7 @@ from .camper_points import freeze_kahoot_points
 from . import engine, live_selection, recitation
 from .kahoot_bank import APTITUDE_REFERENCE, aptitude_question_filter
 from .models import Access, Audit, Event, Question
-from .rehearsal import make_open_play_state
+from .rehearsal import make_open_play_state, make_live_hifz_practice
 
 
 def sync_response(request, state):
@@ -364,6 +364,7 @@ def valid_event_state(event, role, access=None):
             event=event, role='display',
         ).values_list('pk', flat=True).first()
         result['open_play'] = event.state.get('open_play', False)
+        result['live_practice'] = event.state.get('live_practice', False)
     if event.kind == 'quest':
         result['instant'] = event.state.get('instant', False)
         result['class_label'] = event.state.get('class_label')
@@ -717,7 +718,8 @@ class EventsView(CompetitionOfficial):
         if not (perm(request.user, 'host_event') or perm(request.user, 'judge_event')):
             raise PermissionDenied('Competition official permission required.')
         e = edition(request)
-        records = Event.objects.filter(edition=e).exclude(CANCELLED_QUEST).order_by('-created_at')
+        records = Event.objects.filter(edition=e).exclude(CANCELLED_QUEST).filter(
+            Q(state__live_practice__isnull=True) | Q(state__live_practice=False) | Q(created_by=request.user)).order_by('-created_at')
         if not perm(request.user, 'host_event'):
             records = [r for r in records.filter(kind='quran') if assigned_judge(r, request.user)]
         return Response(dict(events=[dict(id=str(r.pk), kind=r.kind, name=r.name, guided=r.state.get('guided',False), phase=r.state['phase'],
@@ -747,7 +749,8 @@ class EventsView(CompetitionOfficial):
         valid(format_name in (None, 'classic', 'sprint'), 'Choose Classic or Sprint.')
         if d.get('open_play') is True:
             valid(kind in ('quest', 'quran') and scheduled is None, 'Open play starts without a schedule.')
-            if kind == 'quran':
+            live_practice = kind == 'quran' and d.get('live_practice') is True
+            if kind == 'quran' and not live_practice:
                 require_perm(request.user, 'judge_event')
             existing = Event.objects.filter(edition=e, kind=kind, created_by=request.user, state__open_play=True).exclude(state__phase='finished')
             if kind == 'quest':
@@ -757,10 +760,12 @@ class EventsView(CompetitionOfficial):
                     return Response(valid_event_state(existing, 'host'))
                 state = class_quest_state(e, cls, open_play=True)
             else:
-                existing = existing.filter(state__class_id__isnull=True).first()
+                existing = existing.filter(state__class_id__isnull=True)
+                existing = (existing.filter(state__live_practice=True) if live_practice else
+                            existing.filter(Q(state__live_practice__isnull=True) | Q(state__live_practice=False))).first()
                 if existing is not None:
                     return Response(valid_event_state(existing, 'host'))
-                state = make_open_play_state(kind, request.user.pk)
+                state = make_live_hifz_practice() if live_practice else make_open_play_state(kind, request.user.pk)
         elif d.get('rehearsal') is True:
             from .rehearsal import make_state
             valid(kind in ('live', 'quest', 'quran'), 'Choose a rehearsal.')
@@ -873,6 +878,8 @@ class EventView(CompetitionOfficial):
                 raise Http404
             return event
         event = get_object_or_404(records, pk=pk, edition=edition(request))
+        if event.state.get('live_practice') and event.created_by_id != request.user.pk:
+            raise Http404
         require_open_quest(event)
         return event
 
@@ -1173,20 +1180,24 @@ class EventView(CompetitionOfficial):
             s.update(registration=False, current=None)
             Access.objects.filter(event=event, role='display').delete()
             Access.objects.filter(event=event, role='judge').delete()
+            if s.get('live_practice'):
+                Access.objects.filter(event=event).delete()
             persist(event, a, request.user)
             return self.get(request, pk)
         if a == 'reset_open_play':
             valid(event.kind in ('quest', 'quran') and s.get('open_play'), 'Only open play can be restarted.')
             if event.created_by_id != request.user.pk:
                 raise PermissionDenied('Only the host who opened this game can restart it.')
-            if event.kind == 'quran':
+            if event.kind == 'quran' and not s.get('live_practice'):
                 require_perm(request.user, 'judge_event')
             if event.kind == 'quest':
                 valid(s.get('class_id'), 'Open Quest from its class page to use the camp questions.')
                 cls = get_object_or_404(AcademicClass, pk=s['class_id'], edition=event.edition, active=True)
                 event.state = class_quest_state(event.edition, cls, open_play=True, previous=event)
             else:
-                event.state = make_open_play_state(event.kind, request.user.pk)
+                event.state = make_live_hifz_practice() if s.get('live_practice') else make_open_play_state(event.kind, request.user.pk)
+            if s.get('live_practice'):
+                Access.objects.filter(event=event, role__in=['participant', 'judge_join', 'judge_claim']).delete()
             Access.objects.filter(event=event, role='seat').delete()
             Access.objects.filter(event=event, role='judge').delete()
             persist(event, a, request.user)
@@ -1377,7 +1388,7 @@ class EventView(CompetitionOfficial):
             elif a == 'rehearsal_register' and s.get('rehearsal') and s.get('guided'):
                 valid(s['phase'] == 'ready', 'Register before calling the practice contestant.')
                 s['registration'] = True
-                transition(recitation.register, s, s['entries'][0]['id'], 'Maryam (sample)', d.get('parts'))
+                transition(recitation.register, s, s['entries'][0]['id'], s['entries'][0]['name'], d.get('parts'))
                 s['registration'] = False
             elif a == 'schedule_contestant' and s.get('guided'):
                 target = next((entry for entry in s['entries'] if entry['id'] == d.get('entry')), None)
@@ -1427,6 +1438,8 @@ class QuranResultsExport(CompetitionOfficial):
     def get(self, request, pk):
         require_perm(request.user, 'host_event')
         event = get_object_or_404(Event, pk=pk, edition=edition(request), kind='quran')
+        if event.state.get('live_practice') and event.created_by_id != request.user.pk:
+            raise Http404
         category = request.query_params.get('category', '')
         valid(not category or category in event.state['categories'], 'Choose a valid category.')
         format_name = request.query_params.get('export', 'xlsx')
@@ -1435,7 +1448,7 @@ class QuranResultsExport(CompetitionOfficial):
         content, content_type = export_results(event, category, format_name)
         response = HttpResponse(content, content_type=content_type)
         extension = 'xlsx' if format_name == 'xlsx' else 'pdf'
-        response['Content-Disposition'] = f'{"inline" if format_name == "print" else "attachment"}; filename="DIC26-Quran-results.{extension}"'
+        response['Content-Disposition'] = f'{"inline" if format_name == "print" else "attachment"}; filename="DIC26-Quran-{"practice-" if event.state.get("live_practice") else ""}results.{extension}"'
         response['Cache-Control'] = 'private, no-store, max-age=0'
         response['Referrer-Policy'] = 'no-referrer'
         return response
