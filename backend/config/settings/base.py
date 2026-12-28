@@ -47,7 +47,7 @@ SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_AGE = 8 * 60 * 60
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 CORS_URLS_REGEX = r"^/api/.*$"
-CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key", "x-donation-token")
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key", "x-donation-token", "x-competition-sync", "x-competition-tracking-base", "x-competition-heartbeat")
 CSRF_TRUSTED_ORIGINS = env.list(
     "DJANGO_CSRF_TRUSTED_ORIGINS",
     default=CORS_ALLOWED_ORIGINS,

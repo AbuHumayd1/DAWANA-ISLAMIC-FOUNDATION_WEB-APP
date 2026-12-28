@@ -76,57 +76,167 @@ def export_results(event, category, format_name):
         audit.append(audit_headings)
         for row in corrections:
             audit.append(row)
-        for current, header in [(sheet, 4), (audit, 1)]:
+        emerald, ink, gold, ivory = '103E30', '172420', 'B79B58', 'F7F8F5'
+        sheet_widths = [14, 8, 36, 28, *([18] * (len(headers) - 6)), 13, 23]
+        audit_widths = [29, 14, 30, 20, 42, 34, 34]
+        for current, header, widths in [(sheet, 4, sheet_widths), (audit, 1, audit_widths)]:
+            current.sheet_view.showGridLines = False
             for row in current.iter_rows():
                 for cell in row:
                     if isinstance(cell.value, str):
                         cell.data_type = 's'  # Names/reasons must not become spreadsheet formulae.
-                    cell.alignment = Alignment(wrap_text=True)
+                    cell.alignment = Alignment(vertical='center', wrap_text=True)
+                    cell.font = Font(name='Calibri', color=ink, size=11)
+                    if cell.row > header:
+                        if cell.row % 2:
+                            cell.fill = PatternFill('solid', fgColor=ivory)
+                        if current is sheet and cell.column == len(headers) - 1:
+                            cell.fill = PatternFill('solid', fgColor='E4EEE7')
+                            cell.font = Font(name='Calibri', color=emerald, size=12, bold=True)
+                        if current is sheet and (cell.column == 2 or 5 <= cell.column < len(headers)):
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
             for cell in current[header]:
-                cell.fill = PatternFill('solid', fgColor='103E30')
-                cell.font = Font(color='FFFFFF', bold=True)
-            for idx in range(1, current.max_column+1):
-                current.column_dimensions[get_column_letter(idx)].width = 26
+                cell.fill = PatternFill('solid', fgColor=emerald)
+                cell.font = Font(name='Calibri', color='FFFFFF', size=11, bold=True)
+            for idx, width in enumerate(widths, 1):
+                current.column_dimensions[get_column_letter(idx)].width = width
+            current.row_dimensions[header].height = 32
+            current.sheet_format.defaultRowHeight = 26
             current.freeze_panes = f'A{header+1}'
+            current.auto_filter.ref = f'A{header}:{get_column_letter(current.max_column)}{current.max_row}'
             current.sheet_properties.pageSetUpPr.fitToPage = True
+            current.sheet_properties.outlinePr.summaryBelow = True
             current.page_setup.orientation = 'landscape'
+            current.page_setup.paperSize = current.PAPERSIZE_A4
             current.page_setup.fitToWidth = 1
             current.page_setup.fitToHeight = 0
             current.print_title_rows = f'1:{header}'
+        for number, size, foreground, background, height in [
+                (1, 13, 'FFFFFF', emerald, 27),
+                (2, 20, emerald, ivory, 36),
+                (3, 11, ink, 'EFE5CB', 25)]:
+            sheet.merge_cells(start_row=number, start_column=1, end_row=number, end_column=len(headers))
+            cell = sheet.cell(number, 1)
+            cell.font = Font(name='Calibri', size=size, bold=True, color=foreground)
+            cell.fill = PatternFill('solid', fgColor=background)
+            sheet.row_dimensions[number].height = height
         book.save(buffer)
         return buffer.getvalue(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
     from xml.sax.saxutils import escape
     from pathlib import Path
     from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.styles import ParagraphStyle
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, PageBreak
-    styles = getSampleStyleSheet()
-    font = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
-    if font.exists():
-        pdfmetrics.registerFont(TTFont('HifzResults', str(font)))
-        for style in ('Normal', 'Heading1', 'Heading2'):
-            styles[style].fontName = 'HifzResults'
-    styles['Normal'].fontSize = 8
-    styles['Normal'].leading = 11
-    styles['Heading1'].textColor = colors.HexColor('#103E30')
-    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=24, rightMargin=24)
-    def para(value):
-        return Paragraph(escape(str(value)), styles['Normal'])
-    def table(head, data):
-        t = Table([[para(x) for x in head], *[[para(x) for x in row] for row in data]],
-                  colWidths=[(landscape(A4)[0]-48)/len(head)]*len(head), repeatRows=1, hAlign='LEFT')
-        t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#B79B58')),
-                               ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F7F8F5')]),
-                               ('VALIGN',(0,0),(-1,-1),'TOP'),
-                               ('LINEBELOW',(0,0),(-1,0),.5,colors.HexColor('#103E30'))]))
+    emerald = colors.HexColor('#103E30')
+    ink = colors.HexColor('#172420')
+    muted = colors.HexColor('#52665E')
+    ivory = colors.HexColor('#F7F8F5')
+    gold = colors.HexColor('#B79B58')
+    mint = colors.HexColor('#E4EEE7')
+    font_dir = Path('/usr/share/fonts/truetype/dejavu')
+    regular, bold, display = 'Helvetica', 'Helvetica-Bold', 'Times-Bold'
+    for filename, name in [
+            ('DejaVuSans.ttf', 'HifzResults'),
+            ('DejaVuSans-Bold.ttf', 'HifzResultsBold'),
+            ('DejaVuSerif-Bold.ttf', 'HifzResultsDisplay')]:
+        font = font_dir / filename
+        if font.exists():
+            pdfmetrics.registerFont(TTFont(name, str(font)))
+            if name == 'HifzResults':
+                regular = name
+            elif name == 'HifzResultsBold':
+                bold = name
+            else:
+                display = name
+
+    styles = {
+        'body': ParagraphStyle('body', fontName=regular, fontSize=9.5, leading=13, textColor=ink),
+        'header': ParagraphStyle('header', fontName=bold, fontSize=9, leading=12, textColor=colors.white),
+        'number': ParagraphStyle('number', fontName=regular, fontSize=9.5, leading=13, textColor=ink, alignment=TA_CENTER),
+        'score': ParagraphStyle('score', fontName=bold, fontSize=12, leading=15, textColor=emerald, alignment=TA_CENTER),
+        'title': ParagraphStyle('title', fontName=display, fontSize=20, leading=25, textColor=emerald),
+        'status': ParagraphStyle('status', fontName=bold, fontSize=10, leading=14, textColor=ink),
+        'small': ParagraphStyle('small', fontName=regular, fontSize=9, leading=13, textColor=muted),
+        'audit': ParagraphStyle('audit', fontName=regular, fontSize=8.5, leading=11, textColor=ink),
+    }
+    page_width, page_height = landscape(A4)
+    doc = SimpleDocTemplate(buffer, pagesize=(page_width, page_height), leftMargin=32, rightMargin=32,
+                            topMargin=60, bottomMargin=38, title=subtitle, author='DAWANA Islamic Foundation')
+    # Platypus frames have 6pt internal padding at either side.
+    usable = doc.width - 12
+
+    def para(value, style='body'):
+        return Paragraph(escape(str(value if value is not None else '')), styles[style])
+
+    def page_chrome(canvas, document):
+        canvas.saveState()
+        canvas.setFillColor(emerald)
+        canvas.rect(0, page_height - 42, page_width, 42, fill=1, stroke=0)
+        canvas.setFillColor(gold)
+        canvas.rect(0, page_height - 44, page_width, 2, fill=1, stroke=0)
+        canvas.setFont(bold, 12)
+        canvas.setFillColor(colors.white)
+        canvas.drawString(38, page_height - 26, 'DAWANA Islamic Foundation')
+        canvas.setFont(regular, 10)
+        canvas.drawRightString(page_width - 38, page_height - 26, 'DAARUL ISLAM CAMP 2026')
+        canvas.setFillColor(muted)
+        canvas.setFont(regular, 8)
+        canvas.drawString(38, 21, status)
+        canvas.drawRightString(page_width - 38, 21, f'Page {document.page}')
+        canvas.restoreState()
+
+    def table(head, data, audit=False):
+        weights = ([1.5, .7, 1.45, 1.1, 2.0, 1.6, 1.6] if audit else
+                   [1.05, .8, 2.2, 1.65, *([1.0] * (len(head)-6)), 1.10, 1.5])
+        widths = [usable * w / sum(weights) for w in weights]
+        styled_rows = []
+        for row in data:
+            styled_rows.append([
+                para(value, 'audit' if audit else
+                     'score' if i == len(head)-2 else
+                     'number' if i == 1 or 4 <= i < len(head)-2 else 'body')
+                for i, value in enumerate(row)
+            ])
+        t = Table([[para(x, 'header') for x in head], *styled_rows], colWidths=widths,
+                  repeatRows=1, hAlign='LEFT')
+        commands = [
+            ('BACKGROUND',(0,0),(-1,0),emerald),
+            ('ROWBACKGROUNDS',(0,1),(-1,-1),[ivory,colors.white]),
+            ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+            ('LEFTPADDING',(0,0),(-1,-1),8),
+            ('RIGHTPADDING',(0,0),(-1,-1),8),
+            ('TOPPADDING',(0,0),(-1,-1),9),
+            ('BOTTOMPADDING',(0,0),(-1,-1),9),
+            ('LINEBELOW',(0,0),(-1,0),1.4,gold),
+        ]
+        if not audit and data:
+            commands.extend([
+                ('BACKGROUND',(-2,1),(-2,-1),mint),
+                ('LINEBELOW',(0,-1),(-1,-1),.7,emerald),
+            ])
+        t.setStyle(TableStyle(commands))
         return t
-    story = [Paragraph(title,styles['Heading1']), Paragraph(escape(subtitle),styles['Heading2']),
-             para(status), Spacer(1,12), table(headers,rows)]
+
+    status_band = Table([[para(status, 'status')]], colWidths=[usable], hAlign='LEFT')
+    status_band.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#EFE5CB')),
+        ('LEFTPADDING',(0,0),(-1,-1),10),
+        ('TOPPADDING',(0,0),(-1,-1),7),
+        ('BOTTOMPADDING',(0,0),(-1,-1),7),
+    ]))
+    ranked = sum(row[1] != '' for row in rows)
+    summary = f'{len(rows)} contestants  |  {ranked} ranked'
+    story = [para(subtitle, 'title'), Spacer(1,5), status_band, Spacer(1,12),
+             para(summary, 'small'), Spacer(1,7), table(headers,rows)]
+    if not rows:
+        story.extend([Spacer(1,8), para('No contestants in this category.', 'small')])
     if corrections:
-        story += [PageBreak(),Paragraph('Audited corrections',styles['Heading2']),table(audit_headings,corrections)]
-    doc.build(story)
+        story += [PageBreak(),para('Audited corrections', 'title'),Spacer(1,10),
+                  table(audit_headings,corrections,audit=True)]
+    doc.build(story, onFirstPage=page_chrome, onLaterPages=page_chrome)
     return buffer.getvalue(), 'application/pdf'

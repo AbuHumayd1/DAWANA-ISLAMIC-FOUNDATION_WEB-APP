@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from rest_framework.test import APIClient
 
 from dic.test_participant_portal import PortalFixtures, TEST_DELIVERY
@@ -8,7 +10,7 @@ from .models import Access, Event
 from .test_voice_mic import sdp
 
 
-@override_settings(DIC_COMPETITIONS_ENABLED=True, **TEST_DELIVERY)
+@override_settings(DIC_COMPETITIONS_ENABLED=True, CORS_ALLOWED_ORIGINS=['https://portal.example.test'], **TEST_DELIVERY)
 class LivePracticeTests(PortalFixtures, TestCase):
     def test_private_standalone_room_uses_real_hifz_and_both_microphones(self):
         users = get_user_model()
@@ -76,6 +78,30 @@ class LivePracticeTests(PortalFixtures, TestCase):
         self.assertEqual(host.get(path).data['selected_slot'],0)
         command('open_selected',entry=entry,slot=0)
         passage = projector.get(play).data['passage']
+        # The stable-URL transport is only a cache hint, not authorization.
+        sync = projector.get(play, HTTP_X_COMPETITION_SYNC='full',
+                             HTTP_X_COMPETITION_TRACKING_BASE='',HTTP_X_COMPETITION_HEARTBEAT='')
+        self.assertEqual(sync.status_code,200)
+        hints = dict(HTTP_X_COMPETITION_SYNC=sync.data['sync_revision'],
+                     HTTP_X_COMPETITION_TRACKING_BASE=sync.data['tracking_base'],
+                     HTTP_X_COMPETITION_HEARTBEAT=sync.data['display_heartbeat'])
+        self.assertTrue(hints['HTTP_X_COMPETITION_HEARTBEAT'].startswith('hd1.'))
+        with CaptureQueriesContext(connection) as reads:
+            self.assertTrue(projector.get(play, **hints).data['unchanged'])
+        self.assertFalse(any('"dic_competitions_event"."state"' in query['sql'] for query in reads))
+        tampered = {**hints,'HTTP_X_COMPETITION_HEARTBEAT':hints['HTTP_X_COMPETITION_HEARTBEAT'][:-1]+'x'}
+        with CaptureQueriesContext(connection) as reads:
+            self.assertEqual(projector.get(play, **tampered).status_code,200)
+        self.assertTrue(any('"dic_competitions_event"."state"' in query['sql'] for query in reads))
+        self.assertEqual(APIClient().get(play, **hints).status_code,404)
+        self.assertNotIn('passage',participant.get(play, **hints).data)
+        preflight = APIClient().options(play, HTTP_ORIGIN='https://portal.example.test',
+                        HTTP_ACCESS_CONTROL_REQUEST_METHOD='GET',
+                        HTTP_ACCESS_CONTROL_REQUEST_HEADERS='authorization,x-competition-sync,x-competition-tracking-base,x-competition-heartbeat')
+        self.assertIn('x-competition-sync',preflight.get('Access-Control-Allow-Headers',''))
+        self.assertIn('x-competition-tracking-base',preflight.get('Access-Control-Allow-Headers',''))
+        self.assertIn('x-competition-heartbeat',preflight.get('Access-Control-Allow-Headers',''))
+
         self.assertEqual(len(passage['lines']),10)
         for client in judges:
             self.assertEqual(client.get(desk).data['passage'],passage)
@@ -98,7 +124,16 @@ class LivePracticeTests(PortalFixtures, TestCase):
         # The normal production automatic writer, followed by a manual override.
         sid = '12345678-1234-1234-1234-123456789abc'
         command('track_position',entry=entry,slot=0,mode='start_auto',session=sid,tracking_revision=0)
+        auto=projector.get(play, HTTP_X_COMPETITION_SYNC='full',HTTP_X_COMPETITION_HEARTBEAT='').data
+        auto_hints=dict(HTTP_X_COMPETITION_SYNC=auto['sync_revision'],HTTP_X_COMPETITION_TRACKING_BASE=auto['tracking_base'],
+                        HTTP_X_COMPETITION_HEARTBEAT=auto['display_heartbeat'])
+        # A lease expiry changes the displayed mode without a version write.
+        until=int(auto['display_heartbeat'].split('.')[2])
+        self.assertLessEqual(until,Event.objects.get(pk=pk).state['rounds'][entry][-1]['tracking']['lease_until'])
         command('track_position',entry=entry,slot=0,mode='auto_move',session=sid,tracking_revision=1,position=2)
+        moved=projector.get(play,**auto_hints).data
+        self.assertTrue(moved['tracking_only'])
+        self.assertEqual(moved['tracking']['position'],2)
         self.assertEqual(projector.get(play).data['tracking']['position'],2)
         self.assertEqual(judges[1].get(desk).data['my_question']['scores'],before)
         command('track_position',entry=entry,slot=0,mode='move',tracking_revision=2,position=1)
@@ -106,6 +141,9 @@ class LivePracticeTests(PortalFixtures, TestCase):
         self.assertNotIn('mode',projector.get(play).data['tracking'])
         command('finish_passage',entry=entry,slot=0)
         self.assertNotIn('passage',projector.get(play).data)
+        closed=projector.get(play,**auto_hints).data
+        self.assertFalse(closed.get('unchanged',False))
+        self.assertNotIn('passage',closed)
         self.assertEqual(participant.get(remote_participant).status_code,404)
         # Reset revokes all previous participant and judge capabilities, even
         # unclaimed shared invitations, while the practice projector stays open.
@@ -118,6 +156,10 @@ class LivePracticeTests(PortalFixtures, TestCase):
         self.assertIn(judges[0].get(desk).status_code,(401,403,404))
         self.assertEqual(projector.get(play).status_code,200)
         self.assertNotIn('passage',projector.get(play).data)
+        fresh=projector.get(play,HTTP_X_COMPETITION_SYNC='full',HTTP_X_COMPETITION_HEARTBEAT='').data
+        command('close_projector',access_id=Access.objects.get(event_id=pk,role='display').pk)
+        self.assertEqual(projector.get(play,HTTP_X_COMPETITION_SYNC=fresh['sync_revision'],
+                                       HTTP_X_COMPETITION_HEARTBEAT=fresh['display_heartbeat']).status_code,404)
         for eid, state, version in snapshots:
             event = Event.objects.get(pk=eid)
             self.assertEqual(event.state,state)

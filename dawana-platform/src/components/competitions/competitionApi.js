@@ -5,11 +5,15 @@ const root = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, ''
 const path = '/competitions'
 export const getOfficial = (suffix, options) => getOperationsData(path + suffix, options)
 export const postOfficial = (suffix, body, options) => postOperationsData(path + suffix, body, options)
-export async function publicGame(suffix, token, body, signal) {
+export async function publicGame(suffix, token, body, signal, syncHeaders) {
   const response = await fetch(root + '/dic/competitions' + suffix, {
     method: body ? 'POST' : 'GET',
-    headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    credentials: 'omit', cache: 'no-store', signal,
+    headers: { ...syncHeaders, ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    // The server sends no-store on every authenticated public response.
+    // A request-level no-store also bypasses Chromium's CORS preflight
+    // cache. For stable-header GETs only, let the browser reuse OPTIONS;
+    // the actual sensitive response still cannot be cached.
+    credentials: 'omit', cache: syncHeaders && !body ? 'default' : 'no-store', signal,
     ...(body ? { body: JSON.stringify(body) } : {}),
   })
   return readApiResponse(response)
@@ -80,21 +84,38 @@ export async function judgeRequest(suffix, body, signal, invite) {
 // One cache per polling effect (event, scope and invitation). A network error
 // invalidates the cache so that reconnection always obtains a full snapshot.
 // POSTs are still sent immediately and reconciled by existing version guards.
-export function createStatePoll(get) {
-  let previous = null
+export function createStatePoll(get, { stableUrl = false } = {}) {
+  let previous = null, useStableUrl = stableUrl
   return async function poll(path) {
     const revision = previous?.sync_revision || 'full'
     try {
       const query = 'sync=' + encodeURIComponent(revision) + (previous?.tracking_base ?
         '&tracking_base=' + encodeURIComponent(previous.tracking_base) : '')
-      const next = await get(path + (path.includes('?') ? '&' : '?') + query)
+      const legacyPath = path + (path.includes('?') ? '&' : '?') + query
+      let next
+      if(useStableUrl){
+        try {
+          next = await get(path, {'X-Competition-Sync': revision,
+            // Keep every header name present even on initial connection, so
+            // preflight permission can be reused across changing revisions.
+            'X-Competition-Tracking-Base': previous?.tracking_base || '',
+            'X-Competition-Heartbeat': previous?.display_heartbeat || ''})
+        } catch(error) {
+          // During a mixed-version rollout an older backend may reject
+          // the new CORS headers. A read can safely retry via the legacy URL.
+          if(!(error instanceof TypeError))throw error
+          useStableUrl=false
+          next=await get(legacyPath)
+        }
+      }else next=await get(legacyPath)
       if (next.unchanged === true) {
         if (!previous || next.sync_revision !== previous.sync_revision || !Number.isFinite(next.server_time) ||
             (Number.isFinite(previous.version) && (!Number.isFinite(next.version) || next.version < previous.version))) {
           throw new Error('Competition state changed. Reconnecting.')
         }
         previous = {...previous, server_time: next.server_time,
-          ...('version' in next ? {version: next.version} : {})}
+          ...('version' in next ? {version: next.version} : {}),
+          ...('display_heartbeat' in next ? {display_heartbeat:next.display_heartbeat}:{})}
       } else if(next.tracking_only===true){
         if(!previous?.tracking_base||next.tracking_base!==previous.tracking_base||
            !next.sync_revision||!next.tracking||!Number.isFinite(next.server_time)||
@@ -102,7 +123,8 @@ export function createStatePoll(get) {
           throw new Error('Competition tracking changed. Reconnecting.')
         }
         previous={...previous,tracking:next.tracking,server_time:next.server_time,
-          version:next.version,sync_revision:next.sync_revision}
+          version:next.version,sync_revision:next.sync_revision,
+          ...('display_heartbeat' in next ? {display_heartbeat:next.display_heartbeat}:{})}
       } else previous = next
       return previous
     } catch (failure) {

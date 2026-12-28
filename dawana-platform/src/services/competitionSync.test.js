@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createStatePoll } from '../components/competitions/competitionApi.js'
+import { createStatePoll, publicGame } from '../components/competitions/competitionApi.js'
 
 test('polling retains private projection only in the effect scope and refreshes server clock', async()=>{
   const paths=[]
@@ -57,4 +57,53 @@ test('tracking-only delta merges only into the same authorized cached projection
   await assert.rejects(poll('/private/'))
   assert.equal((await poll('/private/')).phase,'finished')
   assert.deepEqual(paths,['/private/?sync=full','/private/?sync=aaa&tracking_base=host-base','/private/?sync=bbb&tracking_base=host-base','/private/?sync=full'])
+})
+
+test('projector keeps one URL and stable CORS header names through changing revisions and recovery',async()=>{
+  const calls=[]
+  const replies=[
+    {version:1,sync_revision:'r1',tracking_base:'b1',server_time:1,tracking:{position:0}},
+    {version:2,sync_revision:'r2',tracking_base:'b1',tracking_only:true,server_time:2,tracking:{position:1}},
+    new Error('network'),
+    {version:3,sync_revision:'r3',server_time:3,phase:'finished'},
+  ]
+  const poll=createStatePoll(async(path,headers)=>{calls.push({path,headers});const next=replies.shift();if(next instanceof Error)throw next;return next},{stableUrl:true})
+  await poll('/play/id/')
+  assert.equal((await poll('/play/id/')).tracking.position,1)
+  await assert.rejects(poll('/play/id/'))
+  await poll('/play/id/')
+  assert.deepEqual(calls.map(x=>x.path),Array(4).fill('/play/id/'))
+  assert.deepEqual(calls.map(x=>x.headers['X-Competition-Sync']),['full','r1','r2','full'])
+  assert.deepEqual(calls.map(x=>x.headers['X-Competition-Tracking-Base']),['','b1','b1',''])
+  for(const {headers} of calls)assert.equal(Object.keys(headers).length,3)
+})
+
+
+test('public projector uses server no-store and reusable preflight only for stable GETs',async ctx=>{
+  const calls=[]
+  ctx.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls.push({url,options})
+    return Response.json({version:1},{headers:{'Cache-Control':'no-store'}})
+  })
+  const headers={'X-Competition-Sync':'full','X-Competition-Tracking-Base':'','X-Competition-Heartbeat':''}
+  await publicGame('/play/synthetic/','test',null,undefined,headers)
+  await publicGame('/play/synthetic/?sync=full','test',null)
+  await publicGame('/play/synthetic/','test',{action:'select'})
+  assert.equal(calls[0].options.cache,'default')
+  assert.equal(calls[0].options.headers.Authorization,'Bearer test')
+  assert.equal(calls[1].options.cache,'no-store')
+  assert.equal(calls[2].options.cache,'no-store')
+  assert.equal(calls[2].options.method,'POST')
+})
+
+test('older backend CORS rejection falls back to legacy GET without replaying writes',async()=>{
+  const calls=[]
+  const poll=createStatePoll(async(path,headers)=>{
+    calls.push({path,headers})
+    if(headers)throw new TypeError('Failed to fetch')
+    return {version:1,sync_revision:'legacy',server_time:1}
+  },{stableUrl:true})
+  await poll('/play/id/')
+  await poll('/play/id/')
+  assert.deepEqual(calls.map(x=>x.path),['/play/id/','/play/id/?sync=full','/play/id/?sync=legacy'])
 })

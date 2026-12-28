@@ -81,8 +81,9 @@ test('dedicated game screens target faster start-to-start reads, with a breather
   assert.equal(competitionRefreshDelay(active('live'),'host',1500,150),150)
   assert.equal(competitionRefreshDelay(active('live'),'display',1200,100),200)
   assert.equal(competitionRefreshDelay(active('live','lobby'),'display',1200,150),250)
+  assert.equal(competitionRefreshDelay(active('quran','reciting'),'display',650,0),150)
   for(const role of ['host','judge','display','participant']) {
-    assert.equal(competitionRefreshDelay(active('quran','reciting'),role,650,150),250)
+    assert.equal(competitionRefreshDelay(active('quran','reciting'),role,650,150),role==='display'?75:250)
     assert.equal(competitionRefreshDelay(active('quran','ready'),role,1200,150),350)
   }
   for (const phase of ['lobby','question','reveal','finished']) {

@@ -1,5 +1,7 @@
 """Opt-in six-context browser rehearsal using the real frontend and disposable DB."""
 import os
+import time
+import statistics
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
@@ -78,14 +80,32 @@ class LivePracticeBrowser(LiveServerTestCase):
             host.get_by_label('Microphone source').wait_for()
             self.assertEqual(host.get_by_label('Microphone source').locator('option').all_text_contents(),
                              ['Host / external microphone','Participant’s own device'])
-            host.get_by_role('button',name='Next word').click()
-            projector.locator('.qr-current[data-word-index="1"]').wait_for()
+            # Independent contexts cannot share BroadcastChannel; time real
+            # browser clicks through the persisted database to the projector.
+            propagation = []
+            for position in range(1,7):
+                started=time.monotonic()
+                host.get_by_role('button',name='Next word').click()
+                projector.locator(f'.qr-current[data-word-index="{position}"]').wait_for()
+                propagation.append((time.monotonic()-started)*1000)
+            print(f'Independent projector manual tracking: {len(propagation)} clicks, median {statistics.median(propagation):.1f}ms, max {max(propagation):.1f}ms')
             for judge in judges:
-                judge.locator('.qr-current[data-word-index="1"]').wait_for()
+                judge.locator('.qr-current[data-word-index="6"]').wait_for()
                 self.assertFalse(judge.get_by_role('button',name='Create contestant link').count())
                 self.assertFalse(judge.get_by_label('Microphone source').count())
             for page in [participant,*judges]:
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+            # Mark the highlighted word directly, with no extra selection tap.
+            judges[1].get_by_role('button',name='Self-correction (−1)',exact=True).click()
+            judges[1].get_by_text('Your deduction history (1)').wait_for()
+            judges[0].get_by_role('button',name='Official judge correction (−2)',exact=True).click()
+            for judge in judges:
+                judge.get_by_text('Official interventions 1 of 3').wait_for()
+            judges[0].get_by_role('button',name='Finish passage',exact=True).click()
+            for judge in judges:
+                judge.get_by_label('Voice (0–10)').fill('8')
+                judge.get_by_role('button',name='Save question marks').click()
+                judge.get_by_text('Your question marks are saved.',exact=False).wait_for()
             host.get_by_role('button',name='Disable automatic tracking').click()
             # All state changes are confined to this newly created rehearsal.
             browser.close()
