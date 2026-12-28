@@ -52,6 +52,8 @@ def close(s, reason):
 
 def expire(s, now):
     if s.get('earned') and not s.get('paused') and s.get('deadline') is not None and now >= s['deadline']:
+        r = s['rounds'][s['current']][-1]
+        r['control_version'] = r.get('control_version',0)+1
         close(s, 'time')
         return True
     return False
@@ -146,6 +148,7 @@ def control(s, d, now):
     r = s['rounds'][pid][-1]
     require(r['revision']==d.get('revision'), 'Passage changed.')
     action = d['action']
+    r['control_version'] = r.get('control_version',0)+1
     if action == 'restart_passage':
         require(d.get('confirmed') is True, 'Confirm clearing the current question.')
         recitation.revoke_automatic_tracking(s)

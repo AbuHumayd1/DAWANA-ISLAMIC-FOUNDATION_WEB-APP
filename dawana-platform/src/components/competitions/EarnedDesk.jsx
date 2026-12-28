@@ -36,7 +36,7 @@ export function Timing({game:g,busy,action}){
 
 export function ReadingControls({game:g,host,action,busy}){
   if(!g.round_id||g.selected_slot!=null||g.early_finished)return null
-  const send=name=>action(name,{entry:g.current_id,revision:g.round_id,confirmed:name==='restart_passage'})
+  const send=name=>action(name,{entry:g.current_id,revision:g.round_id,control_version:g.control_version,confirmed:name==='restart_passage'})
   return <div className="cc-actions">
     <RecitationClock game={g}/>
     {(host||g.is_lead)&&<>
@@ -85,6 +85,7 @@ export function EarnedDesk({game:g,busy,connected,action}){
   const work=g.work||[]
   return <>
     <p role="status">{!connected?'Disconnected · check saved marks before continuing':busy?'Saving…':'Showing saved marks'}</p>
+    {!work.length&&g.my_marks?.[g.current_id]&&<p>Assessment submitted to the host.</p>}
     {work.map(w=><section key={w.entry}>
       <h2>{w.name}</h2>
       {w.questions.map((q,i)=>{

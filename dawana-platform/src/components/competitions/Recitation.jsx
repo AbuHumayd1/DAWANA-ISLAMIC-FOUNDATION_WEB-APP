@@ -263,7 +263,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true,ma
     {g.earned&&<>
       <ReadingControls game={g} host={host} busy={busy} action={action}/>
       {!host&&<>
-        {g.passage&&<Passage game={g} selectedIndex={null}/>}
+        {g.passage&&<Passage game={g} selectedIndex={null} containedTracking/>}
         <EarnedDesk game={g} busy={busy} connected={connected} action={action}/>
       </>}
     </>}

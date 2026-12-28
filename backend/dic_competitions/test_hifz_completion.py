@@ -273,3 +273,10 @@ class HifzCompletionTests(PortalFixtures, TestCase):
         self.assertEqual(staff.get(path).data['results'][0]['score'],0)
         self.assertNotIn('work',player.get(play).data)
         post(staff,path,'finalize_results',expected=400)
+        post(staff,path,'return_sheet',entry='first',judge=str(panel['judge_ids'][0]),reason='Review lines')
+        self.assertEqual(staff.get(path).data['results'],[])
+        post(judge,desk,'confirm_sheet',entry='first',versions=versions,expected=400)
+        fresh = judge.get(desk).data['work'][0]
+        self.assertNotEqual(fresh['versions'],versions)
+        post(judge,desk,'confirm_sheet',entry='first',versions=fresh['versions'])
+        self.assertEqual(staff.get(path).data['results'][0]['score'],0)

@@ -979,7 +979,7 @@ class EventView(CompetitionOfficial):
         require_open_quest(event)
         result = valid_event_state(event, role)
         if role == 'host':
-            result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark', 'repair_quest']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
+            result['corrections'] = list(event.audit_set.filter(action__in=['correct', 'correct_mark', 'repair_quest','return_sheet']).order_by('-created_at').values('action','actor_id','details','created_at')[:100])
         if event.kind == 'quran':
             result['current_id'] = event.state.get('current')
             result['can_judge'] = assigned_judge(event, request.user)
@@ -1042,7 +1042,12 @@ class EventView(CompetitionOfficial):
                     if (a in ('restart_passage','reopen_passage') or not assigned_judge(event, request.user)
                             or request.user.pk != next(iter(s['judge_ids']),None)):
                         raise PermissionDenied('Host or lead required.')
-                valid(d.get('version') == event.version, 'Refresh the current passage.')
+                # A concurrent private grade or position update does not change
+                # the lead's intervention sequence or invalidate a pending tap.
+                same_controls = (a in ('prompt_given','undo_prompt','end_reading') and s.get('current')
+                                 and s['rounds'][s['current']] and
+                                 d.get('control_version') == s['rounds'][s['current']][-1].get('control_version',0))
+                valid(d.get('version') == event.version or same_controls, 'Refresh the current passage.')
                 prior = deepcopy(s['rounds'][s['current']][-1]) if s.get('current') and s['rounds'][s['current']] else None
                 transition(earned.control, s, d, now)
                 persist(event, a, request.user, dict(entry=s['current'], before=prior if a=='restart_passage' else None))
@@ -1081,6 +1086,7 @@ class EventView(CompetitionOfficial):
                       'The question changed.')
                 if not current[-1]['closed']:
                     if s.get('earned'):
+                        current[-1]['control_version'] = current[-1].get('control_version',0)+1
                         valid(d.get('revision') == current[-1]['revision'], 'Question changed.')
                         s['deadline'] = None
                     current[-1].update(closed=True, close_reason='manual')
@@ -1289,6 +1295,19 @@ class EventView(CompetitionOfficial):
         if a == 'configure_timing' and event.kind in ('quest','live'):
             urgent = number(d.get('urgent', s.get('urgent',5)),0,3600)
             s.update(urgent=urgent, warning=number(d.get('warning',s.get('warning',10)),urgent,3600))
+        if a == 'return_sheet':
+            require_perm(request.user, 'correct_event')
+            pid = string(d.get('entry'), 80)
+            judge = string(d.get('judge'), 30)
+            valid(s.get('earned') and s['phase']=='reciting' and judge in s['marks'].get(pid, {}),
+                  'Select a submitted assessment before publication.')
+            reason = string(d.get('reason'),500)
+            prior = s['marks'][pid].pop(judge)
+            for row in s['rounds'][pid]:
+                row['sheets'][judge]['version'] += 1
+            s['results_finalized'] = False
+            persist(event, a, request.user, dict(entry=pid,judge=judge,reason=reason,before=prior))
+            return self.get(request, pk)
         if a == 'restart_hifz':
             require_perm(request.user, 'correct_event')
             valid(event.kind=='quran' and s.get('question_scoring') and s['phase']!='finished'

@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.db import transaction
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
@@ -58,7 +59,7 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
         self.assertIn('class_name', person)
         self.assertNotIn('participant_number', response.data['entries'][0])
         self.assertIn(APIClient().get('/api/v1/dic/operations/competitions/roster/' + edition).status_code, (401, 403))
-        self.assertIn('three or four', str(command('call', 400, entry=entry).data))
+        self.assertIn('one to ten', str(command('call', 400, entry=entry).data))
         self.assertTrue(staff.get(path).data['registration'])
         command('registration', open=False)
         self.assertFalse(camper.get(url + f'?item_id={self.item.pk}').json()['open'])
@@ -84,12 +85,22 @@ class HifzRegistrationTests(PortalFixtures, TestCase):
         for judge in judges:
             judge.user_permissions.add(permission)
         command('assign_judges', judge_ids=[j.pk for j in judges[:2]])
-        self.assertIn('three or four', str(command('call', 400, entry=entry).data))
+        with transaction.atomic():
+            started = command('call', entry=entry).data
+            self.assertEqual(started['phase'], 'reciting')
+            self.assertEqual(started['judges'], 2)
+            self.assertFalse(started['registration'])
+            transaction.set_rollback(True)  # Continue testing panel setup before the first call.
         command('assign_judges', judge_ids=[j.pk for j in judges])
         command('assign_judges', judge_ids=[])
         for name in ('Judge One', 'Judge Two'):
             command('add_judge_slot', name=name)
-        self.assertIn('three or four', str(command('call', 400, entry=entry).data))
+        with transaction.atomic():
+            started = command('call', entry=entry).data
+            self.assertEqual(started['phase'], 'reciting')
+            self.assertEqual(started['judges'], 2)
+            self.assertFalse(started['registration'])
+            transaction.set_rollback(True)  # Continue testing panel setup before the first call.
         panel = command('add_judge_slot', name='Judge Three').data
         self.assertEqual(panel['judges'], 3)
         for slot in panel['judge_ids']:
