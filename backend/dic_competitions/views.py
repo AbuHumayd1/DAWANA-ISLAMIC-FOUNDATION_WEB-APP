@@ -1,5 +1,6 @@
 """Permissioned internet-only competition API. No mutations of camper records."""
 import hashlib
+from . import earned
 from copy import deepcopy
 import secrets
 from datetime import timedelta
@@ -149,6 +150,8 @@ def hifz_display_signature(event_id, access_id, version, name, revision, until):
 def hifz_display_revision(event, access, state, revision):
     now = timezone.now().timestamp()
     until = int(now + HIFZ_DISPLAY_HEARTBEAT_LIFETIME)
+    if event.state.get('deadline'):
+        until = min(until, int(event.state['deadline']))
     if state.get('tracking', {}).get('mode') == 'automatic':
         rounds = event.state['rounds'][event.state['current']]
         until = min(until, int(rounds[-1]['tracking']['lease_until']))
@@ -401,9 +404,14 @@ def valid_event_state(event, role, access=None):
         if role == 'participant':
             s = event.state
             pid = s['current']
+            if not pid:
+                return {key:result[key] for key in ('current','phase','paused','id','kind','version','role')}
             rounds = s['rounds'][pid]
             last = rounds[-1] if rounds else None
             result = {key: result[key] for key in ('current', 'phase', 'paused', 'id', 'kind', 'version', 'role')}
+            if access and access.label == 'session':
+                result.update(turn=s.get('turn'), deadline=s.get('deadline'), server_time=timezone.now().timestamp(),
+                              remaining=s.get('remaining'))
             result.update(count=len(s['decks'][pid]), used=[r['slot'] for r in rounds],
                           slot=last['slot'] if last else None, closed=bool(last and last['closed']),
                           can_select=not last)
@@ -423,6 +431,11 @@ def valid_event_state(event, role, access=None):
                 result.pop(key, None)
         if role == 'display' and 'results' in result:
             result['results'] = [{k:v for k,v in row.items() if k!='id'} for row in result['results']]
+    if event.state.get('earned') and role in ('host','judge'):
+        result.update(earned=True, timing=earned.settings(event.state))
+        if role == 'host':
+            result['timers'] = event.state.get('timers', {})
+            result['completed_turns'] = [p for p in event.state['rounds'] if recitation.ready_to_mark(event.state,p)]
     result['rehearsal'] = event.state.get('rehearsal', False)
     if role == 'host':
         result['projector_access_id'] = Access.objects.filter(
@@ -458,14 +471,16 @@ def persist(event, action, actor=None, details=None):
 
 def refresh_deadline(event):
     state = event.state
-    timed = ((event.kind == 'live' and state.get('format') == 'sprint' and state['phase'] == 'question')
+    timed = (state.get('earned') or (event.kind == 'live' and state.get('format') == 'sprint' and state['phase'] == 'question')
              or (event.kind == 'quest' and state.get('instant') and state['phase'] in ('question', 'steal')))
     deadline = state.get('deadline') if timed else None
     if deadline is None or state.get('paused') or timezone.now().timestamp() < deadline:
         return event
     with transaction.atomic():
         locked = Event.objects.select_for_update().get(pk=event.pk)
-        if not locked.state.get('ended_early') and engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp()):
+        if not locked.state.get('ended_early') and (
+                earned.expire(locked.state, timezone.now().timestamp()) or
+                engine.advance_arena(locked.state, locked.kind, timezone.now().timestamp())):
             persist(locked, 'deadline')
         return locked
 
@@ -904,11 +919,13 @@ class EventsView(CompetitionOfficial):
                   'Open the existing Qur’an competition.')
             live_hifz = d.get('live_hifz') is True
             panel = judge_ids(d.get('judge_ids', []), 0 if live_hifz else 1)
-            valid(len(panel) <= (4 if live_hifz else 10),
-                  'Choose up to four judges for live Hifz.' if live_hifz else 'Choose up to ten judges.')
+            valid(len(panel) <= 10,
+                  'Choose up to ten judges for live Hifz.' if live_hifz else 'Choose up to ten judges.')
             state = recitation.setup(panel)
             if live_hifz:
                 state['question_scoring'] = True
+                if d.get('earned') is True:
+                    state.update(earned=True, criteria=earned.LIMITS)
             state['private_projection'] = d.get('private_projection') is True
         elif kind == 'quran':
             state = quran_setup(e, d)
@@ -979,6 +996,8 @@ class EventView(CompetitionOfficial):
                 }
             if event.state.get('question_scoring') and result['can_judge']:
                 result.update(recitation.live_projection(event.state, role, judge=request.user.pk))
+                if event.state.get('earned') and event.state['phase'] == 'reciting':
+                    result['work'] = earned.desk(event.state, str(request.user.pk))
             result['my_marks'] = {key: marks.get(str(request.user.pk)) for key, marks in event.state['marks'].items()}
         if role == 'judge':
             result['judge_name'] = request.user.name if isinstance(request.user, NamedJudge) else (request.user.get_full_name() or request.user.get_username())
@@ -999,13 +1018,35 @@ class EventView(CompetitionOfficial):
         if a == 'reset' and not self.judge_only:
             CampEdition.objects.select_for_update().get(pk=edition(request).pk)
         event = self.get_event(request, pk, lock=True)
-        if self.judge_only and a not in (*recitation.LEAD_ACTIONS, *recitation.LIVE_JUDGE_ACTIONS, 'judge', 'track_position'):
+        if self.judge_only and a not in (*recitation.LEAD_ACTIONS, *recitation.LIVE_JUDGE_ACTIONS, 'judge', 'track_position',
+                                      'grade_sheet','confirm_sheet','prompt_given','undo_prompt','end_reading'):
             raise PermissionDenied('This desk accepts judging actions only.')
         s = event.state
         now = timezone.now().timestamp()
         if event.kind == 'quran' and s.get('paused'):
             valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early',
                         'configure_auto_tracking'), 'Resume the competition first.')
+        if s.get('earned'):
+            if earned.expire(s, now):
+                persist(event, 'deadline')
+            if a in ('grade_sheet', 'confirm_sheet'):
+                if not assigned_judge(event, request.user):
+                    raise PermissionDenied('Assigned judges only.')
+                transition(earned.grade, s, str(request.user.pk), d)
+                persist(event, a, request.user, {k:d[k] for k in ('entry','revision','field','value') if k in d})
+                return self.get(request, pk)
+            if a in ('prompt_given','undo_prompt','end_reading','restart_passage','reopen_passage'):
+                if self.judge_only or not perm(request.user, 'host_event'):
+                    if (a in ('restart_passage','reopen_passage') or not assigned_judge(event, request.user)
+                            or request.user.pk != next(iter(s['judge_ids']),None)):
+                        raise PermissionDenied('Host or lead required.')
+                valid(d.get('version') == event.version, 'Refresh the current passage.')
+                prior = deepcopy(s['rounds'][s['current']][-1]) if s.get('current') and s['rounds'][s['current']] else None
+                transition(earned.control, s, d, now)
+                persist(event, a, request.user, dict(entry=s['current'], before=prior if a=='restart_passage' else None))
+                return self.get(request, pk)
+            valid(a not in (*recitation.LIVE_JUDGE_ACTIONS, 'complete_question','configure_deductions','correct_mark'),
+                  'Use the earned scoring desk.')
         if a == 'configure_auto_tracking':
             require_perm(request.user, 'host_event')
             valid(event.kind == 'quran', 'Automatic tracking is available for Hifz only.')
@@ -1037,6 +1078,9 @@ class EventView(CompetitionOfficial):
                 valid(current and d.get('entry') == s.get('current') and d.get('slot') == current[-1]['slot'],
                       'The question changed.')
                 if not current[-1]['closed']:
+                    if s.get('earned'):
+                        valid(d.get('revision') == current[-1]['revision'], 'Question changed.')
+                        s['deadline'] = None
                     current[-1].update(closed=True, close_reason='manual')
                     recitation.revoke_automatic_tracking(s)
                     persist(event, a, request.user, {'entry': s['current'], 'slot': current[-1]['slot']})
@@ -1109,7 +1153,7 @@ class EventView(CompetitionOfficial):
             valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] != 'finished',
                   'This judging session is unavailable.')
             ids = configured_judge_ids(s)
-            valid(len(ids) in (3, 4) and set(ids) == set(s['judge_ids']), 'Assign three or four eligible judges first.')
+            valid(1 <= len(ids) <= 10 and set(ids) == set(s['judge_ids']), 'Assign one to ten eligible judges first.')
             Access.objects.filter(event=event, role__in=['judge_join','judge_claim']).delete()
             token = secrets.token_urlsafe(32)
             shared = Access.objects.create(event=event, role='judge_join', digest=judge_join_digest(token))
@@ -1124,8 +1168,8 @@ class EventView(CompetitionOfficial):
             valid(event.kind == 'quran' and s.get('question_scoring') and s['phase'] == 'ready' and
                   not s['marks'] and not any(s['rounds'].values()), 'Configure the panel before recitations begin.')
             rows = d.get('judges')
-            valid(isinstance(rows, list) and len(rows) in (3, 4) and all(isinstance(row, dict) for row in rows),
-                  'Configure three or four judges.')
+            valid(isinstance(rows, list) and 1 <= len(rows) <= 10 and all(isinstance(row, dict) for row in rows),
+                  'Configure one to ten judges.')
             lead = number(d.get('lead_index', 0), 0, len(rows)-1)
             slots = s.setdefault('judge_slots', {})
             ids = []
@@ -1212,9 +1256,9 @@ class EventView(CompetitionOfficial):
                 Access.objects.filter(event=event, role='seat', match=s['match'], seat=seat).delete()
                 token, _ = issue(event, role, seat=seat, match=s['match'])
             elif role == 'participant':
-                valid(event.kind == 'quran' and s.get('question_scoring') and s.get('current'),
+                valid(event.kind == 'quran' and s.get('question_scoring') and s['phase']!='finished' and (s.get('current') or d.get('session') is True),
                       'Call a contestant before opening the participant screen.')
-                contestant = s['current']
+                contestant = 'session' if d.get('session') is True else s['current']
                 Access.objects.filter(event=event, role=role).delete()
                 token, _ = issue(event, role, label=contestant)
             elif role == 'display':
@@ -1236,6 +1280,23 @@ class EventView(CompetitionOfficial):
                              and d.get('generation', 0) == s.get('generation', 0)
                              and d.get('phase') == s['phase'] and d.get('index') == s['index'])
         valid(d.get('version') == event.version or live_precondition, 'State changed. Refresh before repeating this action.')
+        if a == 'restart_hifz':
+            require_perm(request.user, 'correct_event')
+            valid(event.kind=='quran' and s.get('question_scoring') and s['phase']!='finished'
+                  and not s.get('paused') and d.get('confirmed') is True and not s.get('camper_points')
+                  and not s.get('house_points'), 'Only uncredited, unpublished sessions may restart.')
+            archive = deepcopy(s)
+            for key in ('early_finished','assessment_required','selected_slot','remaining','turn'):
+                s.pop(key, None)
+            s.update(phase='ready', current=None, deadline=None, rounds={k:[] for k in s['decks']},
+                     marks={}, absent=[], earned=True, criteria=earned.LIMITS, results_finalized=False)
+            persist(event, a, request.user, dict(archive=archive,reason=string(d.get('reason'),500)))
+            return self.get(request, pk)
+        if a == 'set_recitation_time':
+            valid(s.get('earned'), 'Use earned scoring first.')
+            transition(earned.configure, s, d)
+            persist(event, a, request.user, s['timers'])
+            return self.get(request, pk)
         if a == 'adjust_time':
             details = transition(engine.adjust_time, s, d, now)
             persist(event, a, request.user, details)
@@ -1356,7 +1417,7 @@ class EventView(CompetitionOfficial):
             if s.get('guided') and a == 'enable_live_hifz':
                 valid(s['phase'] == 'ready' and not s['marks'] and not any(s['rounds'].values()),
                       'Do not change judging mode once recitation has started.')
-                valid(len(s['judge_ids']) in (3, 4), 'Assign three or four judges.')
+                valid(1 <= len(s['judge_ids']) <= 10, 'Assign one to ten judges.')
                 if not s.get('question_scoring'):
                     Access.objects.filter(event=event, role='display').delete()
                 s['question_scoring'] = True
@@ -1381,7 +1442,11 @@ class EventView(CompetitionOfficial):
                 finally:
                     s['registration'] = registration
             elif s.get('question_scoring') and a == 'open_selected':
+                if s.get('earned'):
+                    valid(d.get('slot') == s.get('selected_slot'), 'Question changed.')
                 transition(recitation.open_selection, s, d)
+                if s.get('earned'):
+                    transition(earned.begin, s, now, d.get('seconds'))
             elif s.get('question_scoring') and a == 'configure_deductions':
                 valid(s['phase'] == 'ready' and not any(s['rounds'].values()),
                       'Deductions are locked once the competition begins.')
@@ -1390,16 +1455,17 @@ class EventView(CompetitionOfficial):
                 transition(recitation.set_distribution, s, d.get('category'), d.get('regions'))
             elif s.get('guided') and a in ('call','pick','absent','restore'):
                 if s.get('question_scoring') and a == 'call' and s['phase'] == 'ready':
-                    valid(len(s['judge_ids']) in (3, 4) and
+                    valid(1 <= len(s['judge_ids']) <= 10 and
                           set(configured_judge_ids(s)) == set(s['judge_ids']),
-                          'Assign three or four eligible judges before starting recitation. Camper registration can remain open meanwhile.')
+                          'Assign one to ten eligible judges before starting recitation. Camper registration can remain open meanwhile.')
                     transition(recitation.validate_decks, s)
                 transition(recitation.apply, s, a, d)
                 if s.get('question_scoring') and a in ('call','absent','restore'):
                     s['results_finalized'] = False
                 if s.get('question_scoring') and a in ('call','absent'):
                     s['selected_slot'] = None
-                    Access.objects.filter(event=event, role='participant').delete()
+                    s['turn'] = secrets.token_hex(12)
+                    Access.objects.filter(event=event, role='participant').exclude(label='session').delete()
                     if a == 'call':
                         s.setdefault('assessment_required', []).append(s['current'])
             elif s.get('guided') and a == 'registration':
@@ -1427,7 +1493,7 @@ class EventView(CompetitionOfficial):
                       'Configure named judges before starting recitations.')
                 slots = s.setdefault('judge_slots', {})
                 if a == 'add_judge_slot':
-                    valid(len(s['judge_ids']) < 4, 'At most four judges may be assigned.')
+                    valid(len(s['judge_ids']) < 10, 'At most ten judges may be assigned.')
                     name = string(d.get('name'), 80)
                     valid(name.casefold() not in {n.casefold() for n in slots.values()}, 'Choose distinct judge names.')
                     slot_id = min([0, s.get('last_judge_slot', 0), *[int(k) for k in slots]]) - 1
@@ -1446,7 +1512,7 @@ class EventView(CompetitionOfficial):
                 if s.get('question_scoring') or (s.get('guided') and d.get('live_hifz') is True):
                     panel = judge_ids(d.get('judge_ids'), 0)
                     panel.extend(v for v in s.get('judge_ids', []) if v < 0 and str(v) in s.get('judge_slots', {}))
-                    valid(len(panel) <= 4, 'Assign up to four judges.')
+                    valid(len(panel) <= 10, 'Assign up to ten judges.')
                     if not s.get('question_scoring'):
                         Access.objects.filter(event=event, role='display').delete()
                     s.update(judge_ids=panel, judges=len(panel), question_scoring=True)
@@ -1772,7 +1838,8 @@ class PlayView(PublicCompetition):
             raise NotFound('This competition has ended.')
         if access.role == 'participant' and (
                 event.kind != 'quran' or not event.state.get('question_scoring') or
-                event.state.get('current') != access.label or event.state['phase'] != 'reciting'):
+                event.state['phase'] == 'finished' or (access.label != 'session' and (
+                    event.state.get('current') != access.label or event.state['phase'] != 'reciting'))):
             raise Http404
         return access
 
@@ -1824,7 +1891,9 @@ class PlayView(PublicCompetition):
         now = timezone.now().timestamp()
         a = d.get('action')
         if access.role == 'participant' and a == 'select':
-            if transition(recitation.choose_question, s, access.label, d.get('slot')):
+            if access.label == 'session':
+                valid(s.get('current') and d.get('turn') and d.get('turn') == s.get('turn'), 'Contestant changed.')
+            if transition(recitation.choose_question, s, s['current'], d.get('slot')):
                 persist(event, a, details={'access': access.pk, 'slot': d['slot']})
             return Response(valid_event_state(event, access.role, access))
         if access.role == 'display' and event.kind == 'quest' and a == 'projector_ready':

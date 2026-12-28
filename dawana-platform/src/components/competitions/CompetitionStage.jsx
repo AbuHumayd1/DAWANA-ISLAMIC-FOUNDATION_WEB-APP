@@ -41,8 +41,8 @@ export function Clock({ game, tick }) {
     lastSecond.current = running ? seconds : null
   }, [running,seconds,tick])
   if (seconds == null) return null
-  return <div className={'cc-clock '+(seconds <= 5 ? 'cc-urgent' : '')} aria-label={seconds+' seconds remaining'}>
-    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused || game.pending_remaining != null ? 'PAUSED' : game.pending_clock ? 'READY' : 'SECONDS'}</small>
+  return <div className={'cc-clock '+(seconds <= (game.urgent??5) ? 'cc-urgent' : '')} aria-label={seconds+' seconds remaining'}>
+    <span>{String(seconds).padStart(2,'0')}</span><small>{game.paused || game.pending_remaining != null ? 'PAUSED' : game.pending_clock ? 'READY' : seconds<=game.warning?'WARNING':'SECONDS'}</small>
   </div>
 }
 

@@ -37,7 +37,7 @@ export function GameTools({game:g,action,busy}){
       e.preventDefault()
       action('adjust_time',{seconds:Number(e.currentTarget.elements.duration.value),extend:e.nativeEvent.submitter?.value==='extend'})
     }}>
-      <label>Seconds <input type="number" name="duration" defaultValue={g.round_seconds||g.seconds||(g.phase==='steal'?g.steal_seconds:g.direct_seconds)||30} min="1" max="3600" required/></label>
+      <label>Seconds <input type="number" name="duration" defaultValue={g.round_seconds||g.seconds||(g.phase==='steal'?g.steal_seconds:g.direct_seconds)||30} min="1" max="7200" required/></label>
       <button className="cc-button" disabled={busy}>Set remaining</button>
       <button className="cc-button" disabled={busy} value="extend">Add time</button>
     </form>}

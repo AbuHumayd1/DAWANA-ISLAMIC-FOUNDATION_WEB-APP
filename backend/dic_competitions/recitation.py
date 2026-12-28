@@ -217,6 +217,8 @@ def ready_to_mark(s, pid):
 
 
 def all_questions_saved(s, pid):
+    if s.get('earned'):
+        return bool(s['rounds'][pid]) and all(r['closed'] for r in s['rounds'][pid])
     return bool(s['rounds'][pid]) and all(
         r['closed'] and set(r.get('submissions', {})) == set(map(str, s['judge_ids']))
         for r in s['rounds'][pid]
@@ -275,7 +277,7 @@ def apply(s, action, d):
             absent.append(target)
             s['current'] = None
             return
-        require(not pid or len(s['marks'].get(pid,{}))==s['judges'], 'Finish scoring this contestant first.')
+        require(not pid or (s.get('earned') and ready_to_mark(s, pid)) or len(s['marks'].get(pid,{}))==s['judges'], 'Finish scoring this contestant first.')
         require(not s['rounds'][target], 'This contestant has already competed.')
         s.update(current=target, phase='reciting', registration=False)
         return
@@ -773,6 +775,16 @@ def live_projection(s, role, *, judge=None):
         info.update(interventions=official_interventions(r),
                     self_corrections=sum(a['kind'] == 'self_correction' for a in r['actions']),
                     question_submissions=len(r['submissions']))
+    if s.get('earned'):
+        info.update(round_seconds=r['seconds'], warning=r['warning'], urgent=r['urgent'])
+        if role in ('host','judge'):
+            info.update(round_id=r['revision'], close_reason=r.get('close_reason'))
+        if role == 'host':
+            info.update(assessment_submissions=list(s['marks'].get(pid, {})),
+                        judge_submissions=list(r['submissions']))
+            from .earned import scores
+            info['judge_assessments'] = {k:dict(scores=scores(r,r['sheets'][k])) for k in r['submissions']}
+        return info
     if role == 'host':
         info['assessment_submissions'] = list(s['marks'].get(pid, {}))
         info['assessment_complete'] = [str(uid) for uid in s['judge_ids']

@@ -682,7 +682,7 @@ def adjust_time(s, data, now):
     left = s.get('remaining') if s.get('paused') else (
         s['deadline'] - now if s.get('deadline') is not None else None)
     require(left is not None and left > 0, 'Clock already stopped.')
-    seconds = integer(data.get('seconds'), 1, 3600)
+    seconds = integer(data.get('seconds'), 1, 7200)
     target = left + seconds if data.get('extend') is True else seconds
     require(target <= 7200, 'Choose at most two hours.')
     if s.get('paused'):

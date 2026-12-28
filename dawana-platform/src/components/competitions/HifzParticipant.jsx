@@ -6,6 +6,8 @@ import ParticipantMic from './ParticipantMic'
 import './competition.css'
 import './recitation.css'
 
+import {RecitationClock} from './EarnedDesk'
+
 export function ParticipantBoard({ game, connected, busy, select, microphone }) {
   const { current, count = 0, used = [], selected_slot: selected, slot, phase } = game || {}
   const active = phase === 'reciting' && !game?.early_finished && !game?.closed && slot >= 0 && used.includes(slot)
@@ -13,7 +15,7 @@ export function ParticipantBoard({ game, connected, busy, select, microphone }) 
     <img src="/dawana-official-logo.png" alt="Dawana"/>
     <p className="cc-kicker">{game?.rehearsal?'QUR’AN PRACTICE · NOT OFFICIAL':'QUR’AN MEMORISATION'}</p>
     <h1>{current?.name || 'Waiting for the next contestant'}</h1>
-    {current && <p>{current.category}</p>}
+    {current && <><p>{current.category}</p><RecitationClock game={game}/></>}
     {current && <><p role="status">{game.early_finished ? 'Recitation complete. Thank you.' : selected != null ? 'Question '+(selected+1)+' selected. Wait for the host.' :
       active ? 'Question '+(slot+1)+' is open.' : game.can_select === false ? 'Waiting for the judges.' : 'Choose an available question.'}</p>
       <div className="qr-question-grid" aria-label="Question numbers">
@@ -49,7 +51,7 @@ export default function HifzParticipant() {
     if (sourceToken!==tokenRef.current) return
     if (next.kind !== 'quran' || next.role !== 'participant') throw new Error('Open a participant link from the games master.')
     acceptedVersion.current=Math.max(acceptedVersion.current,next.version)
-    setGame(previous => !previous || next.version >= previous.version ? next : previous)
+    setGame(previous => !previous || next.version >= previous.version ? {...next,receivedAt:Date.now()} : previous)
   }
   useEffect(() => {
     function changeLink() {
@@ -121,7 +123,7 @@ export default function HifzParticipant() {
     setBusy(true); setError('')
     const signal=signalRef.current
     try {
-      const next=await publicGame(url,sourceToken,{action:'select',slot,version:game.version})
+      const next=await publicGame(url,sourceToken,{action:'select',slot,turn:game.turn,version:game.version})
       if(closed.current||signalRef.current!==signal)return
       accept(next,sourceToken)
       if(tokenRef.current===sourceToken)signal?.publish(next.version)
@@ -131,6 +133,6 @@ export default function HifzParticipant() {
   }
   return <div className="cc-public">
     {(!token || error || connectionError) && <p role="alert" className="cc-alert">{error || connectionError || 'Open a participant link from the games master.'}</p>}
-    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.slot} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
+    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.turn+':'+game?.slot} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
   </div>
 }
