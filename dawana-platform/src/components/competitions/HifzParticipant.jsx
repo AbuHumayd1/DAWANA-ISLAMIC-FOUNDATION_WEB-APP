@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { createStatePoll, competitionPollDelay, publicGame } from './competitionApi'
 import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
+import ParticipantMic from './ParticipantMic'
 import './competition.css'
 import './recitation.css'
 
-export function ParticipantBoard({ game, connected, busy, select }) {
+export function ParticipantBoard({ game, connected, busy, select, microphone }) {
   const { current, count = 0, used = [], selected_slot: selected, slot, phase } = game || {}
   const active = phase === 'reciting' && !game?.closed && slot >= 0 && used.includes(slot)
   return <main className="qr-participant">
@@ -22,6 +23,7 @@ export function ParticipantBoard({ game, connected, busy, select }) {
             disabled={!connected || busy || game.can_select === false || game.paused || selected != null || status !== 'available'} onClick={() => select(index)}>{index+1}</button>
         })}
       </div></>}
+    {active && connected && !game.paused ? microphone : null}
     {game && !connected && <p role="status">Reconnecting. Selections are paused.</p>}
   </main>
 }
@@ -129,6 +131,6 @@ export default function HifzParticipant() {
   }
   return <div className="cc-public">
     {(!token || error || connectionError) && <p role="alert" className="cc-alert">{error || connectionError || 'Open a participant link from the games master.'}</p>}
-    <ParticipantBoard game={game} connected={connected} busy={busy} select={select}/>
+    <ParticipantBoard game={game} connected={connected} busy={busy} select={select} microphone={<ParticipantMic key={token+':'+game?.slot} eventId={id} token={token} enabled={Boolean(token && connected && !game?.closed && !game?.paused && game?.phase==='reciting')}/>}/>
   </div>
 }

@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { OpenRegistration, RecitationDesk, MarkForm } from './Recitation'
+import {VoiceRehearsal} from './VoiceRehearsal'
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import CompetitionStage from './CompetitionStage'
 import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } from './questSync'
@@ -596,10 +597,12 @@ export default function CompetitionCentre({user}){
   const base = '/dic/operations/competitions'
   const [initialParent,setInitialParent]=useState('')
   const [creating,setCreating]=useState(false)
+  const [voiceRehearsal,setVoiceRehearsal]=useState(false)
   const [editingSetup,setEditingSetup]=useState(false)
   const [roster,setRoster]=useState(null)
   const [events,setEvents]=useState([])
   const [game,setGame]=useState(null)
+  const [trackingConnected,setTrackingConnected]=useState(false)
   const [links,setLinks]=useState([])
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
@@ -607,12 +610,15 @@ export default function CompetitionCentre({user}){
   const competitionSignal=useRef(null)
   const latestVersion=useRef(-1)
   const competitionActionPending=useRef(false)
+  const automaticFlight=useRef(null)
+  const latestTrackingAck=useRef(null)
   const host=user.permissions.competition_host
   const canBank=user.permissions.competition_bank||user.permissions.competition_review
   const judge=user.permissions.competition_judge
   const names = {quest:'DIC Quest',live:'DIC Kahoot',quran:'Qur’an Competition',bank:'Question Studio',results:'Results'}
   const pages = [['quest',host],['live',host],['quran',host||judge],['bank',canBank],['results',host||judge]].filter(([,allowed])=>allowed)
   const tab = pages.some(([key])=>key===section) ? section : undefined
+  useEffect(()=>{setVoiceRehearsal(false)},[tab,id])
   const load=async()=>{
     if (!tab || tab==='bank') return
     await Promise.all([
@@ -622,7 +628,7 @@ export default function CompetitionCentre({user}){
   }
   useEffect(()=>{load().catch(e=>setError(e.message))},[host,judge,tab])
   useEffect(()=>{
-    setGame(null); setLinks([]);setEditingSetup(false)
+    setGame(null); setLinks([]);setEditingSetup(false);setTrackingConnected(false);latestTrackingAck.current=null;setTrackingConnected(false)
     if(!id)return
     let stopped=false
     latestVersion.current=-1
@@ -638,6 +644,7 @@ export default function CompetitionCentre({user}){
         if(result.question_scoring)delay=650
         delay=competitionPollDelay(competitionRefreshDelay(result,"host",delay,performance.now()-started),result)
         if(!stopped){
+          setTrackingConnected(true)
           latestVersion.current=Math.max(latestVersion.current,result.version)
           setGame(g=>{
             if(g && result.version<g.version)return g
@@ -650,6 +657,7 @@ export default function CompetitionCentre({user}){
       }
       catch(e){
         if(stopped)return null
+        setTrackingConnected(false)
         setError(e.message)
         if((e.status===404 && tab==='quest') || e.status===401 || e.status===403){
           setGame(null)
@@ -678,9 +686,37 @@ export default function CompetitionCentre({user}){
   async function run(fn){setError('');setBusy(true);try{await fn();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
   async function action(action,extra={}){
     const signal=competitionSignal.current
+    const automatic=action==='track_position'&&['auto_move','auto_relocalize'].includes(extra.mode)
     if(competitionActionPending.current)return false
+    if(automatic){
+      if(automaticFlight.current)return false
+      const flight=(async()=>{
+        try{
+          const next=await postOfficial(eventPath(id),{action,version:game.version,...extra},{reuseCsrf:true})
+          if(competitionSignal.current!==signal||next.tracking_only!==true||next.id!==id||next.entry!==extra.entry||next.slot!==extra.slot)return false
+          latestTrackingAck.current=next
+          latestVersion.current=Math.max(latestVersion.current,next.version)
+          setGame(g=>g&&g.id===next.id&&g.current_id===next.entry&&g.slot===next.slot&&g.version<=next.version?
+            {...g,tracking:next.tracking,version:next.version,receivedAt:Date.now()}:g)
+          signal?.publish(next.version)
+          return true
+        }catch{return false}
+      })()
+      automaticFlight.current=flight
+      try{return await flight}finally{if(automaticFlight.current===flight)automaticFlight.current=null}
+    }
     competitionActionPending.current=true
     try{return await run(async()=>{
+      // A deliberate host action never waits for audio inference, only the
+      // single already in-flight authenticated position write. Reconcile its
+      // exact same-passage acknowledgement before a manual takeover.
+      const flight=automaticFlight.current
+      if(flight)await flight
+      if(competitionSignal.current!==signal)throw new Error('The competition changed.')
+      const ack=latestTrackingAck.current
+      if(action==='track_position'&&['move','pause','resume','manual','stop_auto'].includes(extra.mode)&&ack?.id===id&&ack.entry===extra.entry&&ack.slot===extra.slot&&ack.version>=game.version&&ack.tracking.revision>extra.tracking_revision){
+        extra={...extra,tracking_revision:ack.tracking.revision}
+      }
       const next=await postOfficial(eventPath(id),{action,version:game.version,phase:game.phase,index:game.index,generation:game.generation,...extra},{reuseCsrf:true})
       if(competitionSignal.current!==signal)return
       if(next.id){
@@ -785,6 +821,8 @@ export default function CompetitionCentre({user}){
             ({quest:id?'DIC Quest tournament':'Choose a class to run its tournament or play a separate match.',live:'Play anytime with a PIN or QR code.',quran:'Individual recitation and private judging.'})[tab]}</p>
         </div>
         <div className="cc-actions">
+          {host&&!id&&!creating&&tab==='quran'&&
+            <Btn disabled={busy} onClick={()=>setVoiceRehearsal(value=>!value)}>{voiceRehearsal?'Close microphone rehearsal':'Microphone rehearsal'}</Btn>}
           {host&&!id&&!creating&&tab==='quran'&&judge&&
             <Btn disabled={busy} onClick={playNow}>Try with a sample contestant</Btn>}
           {host&&!id&&['live','quran'].includes(tab)&&
@@ -812,10 +850,11 @@ export default function CompetitionCentre({user}){
         : <p>Loading classes…</p>)}
       {!id&&!creating&&tab==='live'&&<p className="cc-action-hint">Create a new game for a fresh PIN, or open an existing lobby to keep its PIN and players.</p>}
       {!id&&!creating&&tab==='quran'&&<p className="cc-action-hint">Camper sign-up opens registration in the Camper Portal. The sample contestant is for trying out the judging controls.</p>}
+      {host&&!id&&!creating&&tab==='quran'&&voiceRehearsal&&<VoiceRehearsal onClose={()=>setVoiceRehearsal(false)}/>}
       {!id&&!creating&&tab!=='quest'&&<div className="cc-event-list">{events.filter(e=>!e.rehearsal&&e.kind===tab).map(e=><article className="cc-card cc-event" key={e.id}><div><small className="cc-event-status">{e.phase.replaceAll('_',' ')}</small><h3>{e.name}</h3><p>{e.class_label||(e.kind==='live'?'Audience game':'Individual competition')}{e.scheduled_at?' · '+new Date(e.scheduled_at).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}):' · Not scheduled'}</p></div><Btn onClick={()=>openEvent(e.id)}>{e.ended_early?'View closed session':e.phase==='finished'?'View results':e.phase==='lobby'?'Open lobby':e.phase==='ready'?'Open competition':'Resume game'}</Btn></article>)}{!events.some(e=>!e.rehearsal&&e.kind===tab)&&<Card title={tab==='live'?'No games yet':'No competitions yet'}><p>{tab==='live'?'Create a new game to open a lobby.':host?'Create a competition when its details are ready.':'Your assigned competitions will appear here.'}</p></Card>}</div>}
       {id&&game?.kind==='live'&&game.phase==='finished'&&game.parent&&<Btn primary onClick={()=>openEvent(game.parent,events.find(e=>e.id===game.parent)?.kind||'quest')}>Return to paused competition</Btn>}
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&!game.paused&&host&&<div className="cc-actions"><Btn onClick={()=>setEditingSetup(v=>!v)}>{editingSetup?'Cancel edit':'Edit categories, contestants and criteria'}</Btn></div>}
-      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host} roster={roster}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
+      {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk game={game} action={action} busy={busy} host={host} roster={roster} connected={trackingConnected}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
         {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} acceptGame={next=>setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}

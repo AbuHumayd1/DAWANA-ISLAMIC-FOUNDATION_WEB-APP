@@ -1,4 +1,5 @@
 from unittest import TestCase as PureCase
+from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -30,6 +31,97 @@ class PassageTests(PureCase):
                     used.update(span)
                 for part in parts:
                     self.assertEqual(sum(rec.verses()[i][0]==part for i,_ in deck),len(deck)//len(parts))
+
+    def test_ayah_offsets_use_original_verified_word_metadata(self):
+        for juz in (1, 15, 30):
+            first, last = rec.draw([juz])[0]
+            passage = rec.passage([first, last])
+            expected = []
+            offset = 0
+            for _, reference, _, lines in rec.verses()[first:last+1]:
+                expected.append([offset, reference])
+                offset += sum(len(words) for _, words in lines)
+            self.assertEqual(passage['ayah_starts'], expected)
+            self.assertEqual(offset, sum(map(len, passage['lines'])))
+
+    def test_closed_passage_revokes_automatic_writer(self):
+        s = rec.setup([1, 2, 3])
+        rec.register(s, 'a', 'Synthetic', [30])
+        rec.apply(s, 'call', {'entry': 'a'})
+        rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
+        payload = dict(entry='a', slot=0, mode='start_auto', tracking_revision=0,
+                       session='12345678-1234-1234-1234-123456789abc')
+        s['question_scoring'] = True
+        rec.configure_automatic_tracking(s, True)
+        rec.apply_tracking(s, payload, 1)
+        r = s['rounds']['a'][-1]
+        rec.apply(s, 'complete_question', {'entry': 'a'})
+        rec.revoke_automatic_tracking(s)
+        self.assertEqual(rec.tracking_state(r), {'position': 0, 'paused': False, 'revision': 2})
+        r['closed'] = False  # audited reopening cannot revive the previous writer
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(payload, mode='auto_move', tracking_revision=2, position=2), 1)
+
+    def test_automatic_lease_expires_without_mutating_scores(self):
+        s = rec.setup([1, 2, 3])
+        rec.register(s, 'a', 'Synthetic', [30])
+        rec.apply(s, 'call', {'entry': 'a'})
+        rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
+        payload = dict(entry='a', slot=0, mode='start_auto', tracking_revision=0,
+                       session='12345678-1234-1234-1234-123456789abc')
+        s['question_scoring'] = True
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, payload, 1)
+        rec.configure_automatic_tracking(s, True)
+        with patch.object(rec, 'time', return_value=1000):
+            rec.apply_tracking(s, payload, 1)
+        r = s['rounds']['a'][-1]
+        with patch.object(rec, 'time', return_value=1121):
+            self.assertEqual(rec.tracking_state(r), {'position': 0, 'paused': False, 'revision': 1})
+            with self.assertRaises(engine.RuleError):
+                rec.apply_tracking(s, dict(payload, mode='auto_move', tracking_revision=1, position=2), 1)
+            rec.apply_tracking(s, dict(payload, mode='move', tracking_revision=1, position=1), 2)
+        self.assertEqual(rec.tracking_state(r), {'position': 1, 'paused': False, 'revision': 2})
+        self.assertEqual(r['actions'], [])
+
+    def test_automatic_relocation_requires_exact_current_position_and_session(self):
+        s = rec.setup([1, 2, 3])
+        rec.register(s, 'a', 'Synthetic', [30])
+        rec.apply(s, 'call', {'entry': 'a'})
+        rec.apply(s, 'pick', {'entry': 'a', 'slot': 0})
+        s['question_scoring'] = True
+        rec.configure_automatic_tracking(s, True)
+        data = dict(entry='a', slot=0, session='12345678-1234-1234-1234-123456789abc')
+        rec.apply_tracking(s, dict(data, mode='start_auto', tracking_revision=0), 1)
+        r = s['rounds']['a'][-1]
+        count = sum(map(len, rec.passage(s['decks']['a'][0])['lines']))
+        self.assertGreater(count, 17)
+        jump = dict(data, mode='auto_relocalize', position=count-1,
+                    relocalized_from=0, tracking_revision=1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, relocalized_from=1), 1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, jump, 2)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, position=count), 1)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(data, mode='start_auto', tracking_revision=1), 2)
+        rec.apply_tracking(s, jump, 1)
+        rec.apply_tracking(s, dict(jump, position=0, relocalized_from=count-1,
+                                   tracking_revision=2), 1)
+        self.assertEqual(rec.tracking_state(r)['position'], 0)
+        self.assertEqual(r['actions'], [])
+        rec.apply_tracking(s, dict(data, mode='move', tracking_revision=3, position=1), 2)
+        with self.assertRaises(engine.RuleError):
+            rec.apply_tracking(s, dict(jump, tracking_revision=4, relocalized_from=1), 1)
+        self.assertEqual(rec.tracking_state(r), {'position': 1, 'paused': False, 'revision': 4})
+
+    def test_microphone_rehearsal_is_fixed_verified_surah(self):
+        rehearsal = rec.microphone_rehearsal_passage()
+        self.assertEqual(rehearsal, rec.passage((0, 6)))
+        self.assertEqual(rehearsal['start'], '1:1')
+        self.assertEqual(rehearsal['end'], '1:7')
+        self.assertEqual([ref for _, ref in rehearsal['ayah_starts']], [f'1:{n}' for n in range(1, 8)])
 
     def test_invalid(self):
         for parts in ([],[0],[1,1],[True],[31],[1,2,3,4],['1']):

@@ -1,0 +1,6 @@
+
+/* Participant audio controls contain no canonical passage data. */
+.qr-participant-mic { width:min(100%,420px); margin:16px auto 0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:15px; border:1px solid var(--line,#dbe5df); border-radius:12px; text-align:left; }
+.qr-participant-mic p { margin:4px 0 0; font-size:.85rem; }
+.qr-participant-mic [role="alert"] { flex-basis:100%; color:var(--danger,#a12d2d); }
+.qr-participant-mic button { min-height:44px; }
