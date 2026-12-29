@@ -1,4 +1,4 @@
-import {useState,useEffect} from 'react'
+import {useState,useEffect,useCallback} from 'react'
 
 export function RecitationClock({game:g}){
   const [now,set]=useState(Date.now)
@@ -10,6 +10,18 @@ export function RecitationClock({game:g}){
   if(!g.deadline&&!g.remaining)return null
   const seconds=Math.max(0,Math.ceil(g.remaining??(g.deadline-g.server_time-Math.max(0,now-(g.receivedAt??now))/1000)))
   return <strong role="timer">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')} {g.paused?'Paused':!seconds?'Time up':seconds<=g.urgent?'Final seconds':seconds<=g.warning?'Time warning':''}</strong>
+}
+
+export function GradingMode({game:g,busy,action}){
+  return <section className="qr-grading-mode">
+    <strong>Grading mode</strong>
+    <div className="cc-actions">{['manual','automatic'].map(mode=><button key={mode} type="button"
+      className={(g.grading_mode||'automatic')===mode?'cc-primary':'cc-button'}
+      aria-pressed={(g.grading_mode||'automatic')===mode}
+      disabled={busy||!g.can_configure_grading} onClick={()=>action('configure_grading',{mode})}>
+      {mode==='manual'?'Manual marks':'Automatic calculation'}</button>)}</div>
+    <small>{g.can_configure_grading?'Applies to the next contestant.':'Change after this contestant finishes.'}</small>
+  </section>
 }
 
 export function Timing({game:g,busy,action}){
@@ -52,6 +64,35 @@ export function ReadingControls({game:g,host,action,busy}){
   </div>
 }
 
+const MARK_LIMITS={Memorisation:60,Accuracy:20,Tajweed:10,Fluency:10}
+
+function ManualSheet({row,entry,busy,action,onDirty}){
+  const [values,setValues]=useState(()=>Object.fromEntries(Object.keys(MARK_LIMITS).map(k=>[k,row.sheet.manual_marks?.[k]??''])))
+  const valid=Object.entries(MARK_LIMITS).every(([k,max])=>values[k]!==''&&Number.isFinite(Number(values[k]))&&
+    Number(values[k])>=0&&Number(values[k])<=max&&Number(values[k])*2%1===0)
+  const saved=Object.keys(MARK_LIMITS).every(k=>values[k]!==''&&Number(values[k])===row.sheet.manual_marks?.[k])
+  useEffect(()=>{
+    onDirty(row.revision,!saved)
+    return ()=>onDirty(row.revision,false)
+  },[onDirty,row.revision,saved])
+  return <section className="cc-card">
+    <h3>Question {row.slot+1} · Manual marks</h3>
+    <form onSubmit={e=>{
+      e.preventDefault()
+      if(valid&&!saved)action('grade_sheet',{entry,revision:row.revision,sheet_version:row.sheet.version,
+        field:'manual_marks',value:Object.fromEntries(Object.keys(MARK_LIMITS).map(k=>[k,Number(values[k])]))})
+    }}>
+      <div className="qr-manual-marks">{Object.entries(MARK_LIMITS).map(([k,max])=><label className="cc-field" key={k}>{k} / {max}
+        <input type="number" inputMode="decimal" min="0" max={max} step=".5" required value={values[k]}
+          onChange={e=>setValues(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
+      <div className="cc-actions">
+        <strong>{valid?Object.values(values).reduce((a,b)=>a+Number(b),0):'—'} / 100</strong>
+        <button className="cc-primary" disabled={busy||!valid||saved}>{saved?'Saved':'Save marks'}</button>
+      </div>
+    </form>
+  </section>
+}
+
 function Sheet({row,entry,busy,action}){
   const {sheet,maximum,scores}=row
   const set=(field,value)=>action('grade_sheet',{entry,revision:row.revision,sheet_version:sheet.version,field,value})
@@ -83,17 +124,26 @@ function Sheet({row,entry,busy,action}){
 
 export function EarnedDesk({game:g,busy,connected,action}){
   const work=g.work||[]
+  const [dirty,setDirty]=useState({})
+  const markDirty=useCallback((id,unsaved)=>setDirty(previous=>{
+    if(Boolean(previous[id])===unsaved)return previous
+    const next={...previous}
+    if(unsaved)next[id]=true
+    else delete next[id]
+    return next
+  }),[])
   return <>
     <p role="status">{!connected?'Disconnected · check saved marks before continuing':busy?'Saving…':'Showing saved marks'}</p>
     {!work.length&&g.my_marks?.[g.current_id]&&<p>Assessment submitted to the host.</p>}
     {work.map(w=><section key={w.entry}>
       <h2>{w.name}</h2>
       {w.questions.map((q,i)=>{
-        const sheet=<Sheet row={q} entry={w.entry} action={action} busy={busy||!connected}/>
+        const sheet=q.grading_mode==='manual'?<ManualSheet key={q.revision+':'+q.sheet.version} row={q} entry={w.entry} action={action} busy={busy||!connected} onDirty={markDirty}/>:
+          <Sheet row={q} entry={w.entry} action={action} busy={busy||!connected}/>
         return w.entry===g.current_id&&i===w.questions.length-1?<div key={q.revision}>{sheet}</div>:
           <details key={q.revision}><summary>Q{q.slot+1} · {q.scores?Object.values(q.scores).reduce((a,b)=>a+b,0).toFixed(2):'Missing marks'}</summary>{sheet}</details>
       })}
-      {w.ready&&<button className="cc-primary" disabled={busy||!connected||w.questions.some(q=>!q.scores)}
+      {w.ready&&<button className="cc-primary" disabled={busy||!connected||w.questions.some(q=>!q.scores||dirty[q.revision])}
         onClick={()=>action('confirm_sheet',{entry:w.entry,versions:w.versions})}>Submit assessment to host</button>}
     </section>)}
   </>

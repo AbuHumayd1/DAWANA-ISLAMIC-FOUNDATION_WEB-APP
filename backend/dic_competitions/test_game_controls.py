@@ -53,6 +53,42 @@ class EarnedTests(TestCase):
             earned.grade(self.s,'1',dict(entry='a',action='grade_sheet',revision=self.r['revision'],
                                          sheet_version=0,field='lines',value=3))
 
+    def test_manual_grading_preserves_existing_rounds_and_panel_scores(self):
+        # Finished automatic passages and their saved sheets stay unchanged.
+        self.grade('lines',0)
+        with self.assertRaises(engine.RuleError):
+            earned.configure_grading(self.s,'manual')
+        earned.close(self.s,'manual')
+        self.assertTrue(earned.configure_grading(self.s,'manual'))
+        self.assertEqual(self.r.get('grading_mode'),'automatic')
+        self.assertEqual(earned.scores(self.r,self.r['sheets']['1'])['Memorisation'],0)
+        recitation.apply(self.s,'call',dict(entry='b'))
+        self.open()
+        self.assertEqual(self.r['grading_mode'],'manual')
+        self.assertEqual(earned.desk(self.s,'2')[-1]['questions'][0]['grading_mode'],'manual')
+        marks={'Memorisation':54,'Accuracy':17.5,'Tajweed':9,'Fluency':8}
+        def grade_manual(who, value, version=0, field='manual_marks'):
+            earned.grade(self.s,who,dict(action='grade_sheet',entry='b',revision=self.r['revision'],
+                                         sheet_version=version,field=field,value=value))
+        for value in ({**marks,'Accuracy':21}, {**marks,'Tajweed':True}, {**marks,'Accuracy':17.2}, {'Memorisation':50}):
+            with self.assertRaises(engine.RuleError):
+                grade_manual('1',value)
+        with self.assertRaises(engine.RuleError):
+            grade_manual('1',4,field='lines')
+        grade_manual('1',marks)
+        self.assertEqual(earned.scores(self.r,self.r['sheets']['1']),marks)
+        self.assertIsNone(earned.desk(self.s,'2')[-1]['questions'][0]['scores'])
+        with self.assertRaises(engine.RuleError):
+            grade_manual('1',marks)
+        grade_manual('2',dict(Memorisation=40,Accuracy=10,Tajweed=5,Fluency=5))
+        earned.close(self.s,'manual')
+        for who in ('1','2'):
+            earned.grade(self.s,who,dict(action='confirm_sheet',entry='b',versions=earned.versions([self.r],who)))
+        self.assertAlmostEqual(engine.quran_results(self.s)[0]['score'],74.25)
+        with self.assertRaises(engine.RuleError):
+            grade_manual('1',marks,version=1)
+        self.assertTrue(earned.configure_grading(self.s,'automatic'))
+
     def test_timer_pause_and_extension(self):
         engine.pause(self.s,120)
         engine.adjust_time(self.s,dict(seconds=25,extend=True),150)

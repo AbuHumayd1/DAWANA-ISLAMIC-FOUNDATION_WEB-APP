@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
-import {EarnedDesk,ReadingControls} from './EarnedDesk'
+import {EarnedDesk,GradingMode,ReadingControls} from './EarnedDesk'
 import { findEligibleCampers, toggleMemorisedJuz, validMemorisedSelection } from '../../services/hifzRegistration.js'
 import {AutomaticTracking,ParticipantMicPreflight} from './RecitationTracking'
 
@@ -261,6 +261,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true,ma
     {host&&g.rehearsal&&(!id||finished)&&g.entries.map(e=><div className="qr-row" key={e.id}><span>{e.name} · Juz {e.parts.join(', ')}</span>
       {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.judges>0&&g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>action('call',{entry:e.id})}>Start recitation</button>}</div>)}
     {g.earned&&<>
+      {host&&g.phase!=='finished'&&<GradingMode game={g} busy={busy} action={action}/>}
       <ReadingControls game={g} host={host} busy={busy} action={action}/>
       {!host&&<>
         {g.passage&&<Passage game={g} selectedIndex={null} containedTracking/>}

@@ -28,7 +28,26 @@ def settings(s):
     return timers.get(pid, timers.get(category, timers.get('session', DEFAULT)))
 
 
-def begin(s, now, seconds=None):
+def grading_mode(s):
+    return s.get('grading_mode', 'automatic')
+
+
+def can_configure_grading(s):
+    pid = s.get('current')
+    return bool(s.get('earned') and not s.get('paused') and s['phase'] in ('ready', 'reciting')
+                and (not pid or not s['rounds'][pid] or recitation.ready_to_mark(s, pid)))
+
+
+def configure_grading(s, mode):
+    require(mode in ('automatic', 'manual'), 'Choose manual or automatic grading.')
+    if grading_mode(s) == mode:
+        return False
+    require(can_configure_grading(s), 'Change grading before the next contestant starts.')
+    s['grading_mode'] = mode
+    return True
+
+
+def begin(s, now, seconds=None, mode=None):
     pid = s['current']
     r = s['rounds'][pid][-1]
     lines = len(recitation.passage(s['decks'][pid][r['slot']])['lines'])
@@ -39,6 +58,7 @@ def begin(s, now, seconds=None):
         seconds = 90 if lines <= 5 else 180 if lines <= 10 else 270
     seconds = integer(seconds, 0, 7200)
     r.update(lines=lines, sheets={}, revision=token_hex(12), seconds=seconds,
+             grading_mode=mode or grading_mode(s),
              warning=config['warning'], urgent=config['urgent'])
     s.update(deadline=now+seconds if seconds else None, remaining=None)
 
@@ -60,12 +80,16 @@ def expire(s, now):
 
 
 def scores(r, sheet):
+    if r.get('grading_mode') == 'manual':
+        return dict(sheet['manual_marks'])
     fraction = sheet['lines']/r['lines']
     return dict(Memorisation=60*fraction, Accuracy=max(0, 20*fraction-sum(COST[k] for k in sheet['errors'])),
                 Fluency=sheet['fluency']*fraction, Tajweed=sheet['tajweed']*fraction)
 
 
-def complete(sheet):
+def complete(r, sheet):
+    if r.get('grading_mode') == 'manual':
+        return 'manual_marks' in sheet
     return sheet.get('lines') == 0 or all(k in sheet for k in ('lines','fluency','tajweed'))
 
 
@@ -92,6 +116,14 @@ def grade(s, who, d):
     require(d.get('sheet_version') == sheet['version'], 'Assessment changed. Review the latest marks.')
     field = d.get('field')
     value = d.get('value')
+    manual = r.get('grading_mode') == 'manual'
+    require(field == 'undo' or (field == 'manual_marks' if manual else field != 'manual_marks'),
+            'Use the grading mode selected for this question.')
+    if field == 'manual_marks':
+        require(isinstance(value, dict) and set(value) == set(LIMITS)
+                and all(type(v) in (float, int) and 0 <= v <= LIMITS[k]
+                        and v * 2 == int(v * 2) for k, v in value.items()),
+                'Enter each criterion within its limit, in half-mark increments.')
     history = sheet.setdefault('history', [])
     if field == 'undo':
         require(history, 'No changes to undo.')
@@ -100,7 +132,9 @@ def grade(s, who, d):
     else:
         history.append({k:deepcopy(v) for k,v in sheet.items() if k not in ('version','history')})
         del history[:-40]
-        if field == 'lines':
+        if field == 'manual_marks':
+            sheet[field] = value.copy()
+        elif field == 'lines':
             require(type(value) in (int,float) and 0 <= value <= r['lines'] and value*2 == int(value*2),
                     'Enter completed whole or half lines.')
             sheet[field] = value
@@ -114,7 +148,7 @@ def grade(s, who, d):
             sheet['errors'].append(value)
     sheet['version'] += 1
     r['submissions'].pop(who, None)
-    if complete(sheet):
+    if complete(r, sheet):
         r['submissions'][who] = True
 
 
@@ -134,7 +168,8 @@ def desk(s, who):
             sheet = r['sheets'].get(who, blank())
             questions.append(dict(slot=r['slot'], revision=r['revision'], maximum=r['lines'],
                                   sheet=dict({k:v for k,v in sheet.items() if k!='history'},canUndo=bool(sheet.get('history'))),
-                                  scores=scores(r,sheet) if complete(sheet) else None))
+                                  grading_mode=r.get('grading_mode', 'automatic'),
+                                  scores=scores(r,sheet) if complete(r,sheet) else None))
         work.append(dict(entry=pid, name=e['name'], questions=questions, versions=versions(rows,who),
                          ready=recitation.ready_to_mark(s,pid)))
     return work
@@ -154,7 +189,7 @@ def control(s, d, now):
         recitation.revoke_automatic_tracking(s)
         s['rounds'][pid][-1] = dict(slot=r['slot'], closed=False, actions=[], cursor=0,
                                     submissions={}, private_actions={}, retired={}, private_scoring=True)
-        begin(s, now, r['seconds'])
+        begin(s, now, r['seconds'], mode=r.get('grading_mode', 'automatic'))
         return
     if action == 'reopen_passage':
         require(r['closed'] and len(r['actions'])<3, 'Undo the last intervention first.')

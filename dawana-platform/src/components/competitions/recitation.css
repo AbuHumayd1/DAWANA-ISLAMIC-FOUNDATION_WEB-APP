@@ -326,3 +326,7 @@
 .qr-simple-judging .qr-voice-choices button{min-width:0;padding:.3rem;min-height:44px}
 .qr-simple-judging .qr-voice-choices button[aria-pressed=true]{background:var(--brand-solid,#103e30);color:var(--on-brand,#fff)}
 .qr-voice-submit p{font-size:.83rem;margin:.15rem 0}
+
+.qr-manual-marks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+.qr-grading-mode { margin-block: .8rem; }
+.qr-grading-mode .cc-actions { margin-block:.4rem; }
