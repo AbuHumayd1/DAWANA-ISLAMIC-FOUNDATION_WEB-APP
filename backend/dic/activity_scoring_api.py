@@ -10,7 +10,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from dic_scoring.models import ActivityAward
-from .activity_scoring import activity_storage_ready, eligible_members, record_activity, record_daily_batch
+from .activity_scoring import activity_storage_ready, eligible_members, record_activity, record_daily_batch, record_daily_activity_batch
 from .models import HouseAllocation, HouseScoreTransaction, RegistrationOrderItem, CampEdition, LAGOS_TIME_ZONE
 from .operations_api import OperationsBaseView
 from .participant_api import PortalView, authorized_grant, scoped_orders
@@ -23,7 +23,7 @@ from .scoring_services import require_scoring_staff, scoring_houses, combined_le
 class StrictInput(serializers.Serializer):
     def to_internal_value(self, data):
         if not isinstance(data, dict) or set(data) - set(self.fields):
-            raise ValidationError('Only the documented activity fields are accepted.')
+            raise serializers.ValidationError({'non_field_errors': ['Only the documented activity fields are accepted.']})
         return super().to_internal_value(data)
 
 
@@ -52,6 +52,17 @@ class ActivityInput(StrictInput):
     note = serializers.CharField(max_length=600, allow_blank=True, default='')
     request_id = serializers.UUIDField()
 
+
+
+class IndividualActivityBatchInput(StrictInput):
+    activities = serializers.ListField(child=serializers.CharField(max_length=80),
+        min_length=1, max_length=4)
+    date = serializers.DateField()
+    participant = serializers.UUIDField()
+    house = serializers.IntegerField(min_value=1)
+    verified = serializers.BooleanField()
+    note = serializers.CharField(max_length=600, allow_blank=True, default='')
+    request_id = serializers.UUIDField()
 
 def daily_summary(edition, day, known_version=None):
     if edition.year != 2026 or not activity_storage_ready():
@@ -102,6 +113,15 @@ class ActivityScoringView(OperationsBaseView):
     def post(self, request):
         require_scoring_staff(request.user, 'can_record_dic_scores')
         edition = write_edition(request)
+        if isinstance(request.data, dict) and 'activities' in request.data:
+            data = IndividualActivityBatchInput(data=request.data)
+            data.is_valid(raise_exception=True)
+            rows = record_daily_activity_batch(edition, request.user, data.validated_data)
+            created = any(created for _, created in rows)
+            return Response(dict(ids=[row.pk for row, _ in rows], count=len(rows),
+                points=sum(row.ledger_entry.points for row, _ in rows), created=created,
+                daily=daily_summary(edition, data.validated_data['date'])),
+                status=201 if created else 200)
         data = ActivityInput(data=request.data)
         data.is_valid(raise_exception=True)
         if 'participants' in data.validated_data:

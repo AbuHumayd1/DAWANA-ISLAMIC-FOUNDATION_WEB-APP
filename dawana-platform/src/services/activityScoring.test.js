@@ -96,3 +96,19 @@ test('daily award payload handles distinct eligible multi-selection and fixed ho
   assert.equal(dailyAwardState([{activity:'D26H01',kind:'collective',house:2}], 'D26H01').houseTaken, true)
   assert.throws(() => dailyAwardPayload(values, collective, eligible, homes, [{activity:'D26H01',kind:'collective'}]))
 })
+
+test('house-first multi-activity entry is scoped by ID and submits one stable payload', async () => {
+  const { individualHouseRoster, individualAwardPayload } = await import('./activityScoring.js')
+  const members = [{id:'b',name:'Zainab',house:1}, {id:'a',name:'Amina',house:1}, {id:'c',name:'Amina',house:2}]
+  const houses = [{id:1},{id:2}]
+  const activities = ['D26I01','D26I02','D26I03','D26I04'].map(code => ({code,kind:'individual',mode:'daily_award'}))
+  assert.deepEqual(individualHouseRoster(members,'1').map(row => row.id), ['a','b'])
+  assert.deepEqual(individualHouseRoster(members,'2').map(row => row.id), ['c'])
+  assert.deepEqual(individualHouseRoster(members,'').map(row => row.id), [])
+  const form = {house:'1',participant:'a',activities:['D26I03','D26I01'],date:'2026-12-29',note:'  '}
+  assert.deepEqual(individualAwardPayload(form,activities,members,houses),
+    {house:1,participant:'a',activities:['D26I01','D26I03'],date:'2026-12-29',note:'',verified:true})
+  for (const bad of [{participant:'c'},{house:'2'},{activities:[]},{activities:['D26I01','D26I01']},{activities:['D26H01']}]) {
+    assert.throws(() => individualAwardPayload({...form,...bad},activities,members,houses))
+  }
+})

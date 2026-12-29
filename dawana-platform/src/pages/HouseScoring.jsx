@@ -117,9 +117,9 @@ export default function HouseScoring({ user, mode = 'house' }) {
       const result = await postOperationsData(endpoint, payload)
       if (currentPath.current === submittedPath) {
         setNotice({ path: submittedPath, message: result.created ? (entryId ? 'Entry reversed. The original remains in history.' : 'Points recorded.') : 'This submission was already saved. No duplicate was added.' })
-        setCorrection(null); reload()
+        setCorrection(null); if (!(mode === 'individual' && activity)) reload()
       }
-      return true
+      return result
     } catch (failure) {
       if (currentPath.current === submittedPath) setNotice({ path: submittedPath, message: failure.message })
       if (activity) throw failure
