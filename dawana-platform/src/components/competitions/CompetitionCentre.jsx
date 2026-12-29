@@ -117,6 +117,7 @@ export function QuestFixturePicker({game,busy,action}) {
 }
 
 function QuestClasses({roster, busy, open, create}) {
+  const [settings,setSettings]=useState({})
   const order = ["Ta'lim",'Tahdheeb Lower','Tahdheeb Upper',"Da'wah"]
   const classes = order.map(name=>roster.classes.find(item=>item.name===name)).filter(Boolean)
   const houses = roster.houses || []
@@ -127,7 +128,11 @@ function QuestClasses({roster, busy, open, create}) {
       {classes.map(item=>{
         const event = roster.quests?.[item.id]
         const counts = roster.readiness?.[item.name]
-        const perMatch = roster.quest_questions || 20
+        const senior = /upper|da.wah/i.test(item.name)
+        const options = settings[item.id] || {questions:roster.quest_questions||20,direct_seconds:senior?60:30,steal_seconds:senior?30:15}
+        const update = (key,value)=>setSettings(current=>({...current,[item.id]:{...options,[key]:Number(value)}}))
+        const perMatch = options.questions
+        const validTiming = [options.direct_seconds,options.steal_seconds].every(v=>Number.isInteger(v)&&v>=5&&v<=3600)
         const shortfalls = counts && [
           [perMatch * 49 / 10 - counts.general, 'general'],
           [perMatch * 21 / 10 - counts.camp, 'camp'],
@@ -139,12 +144,17 @@ function QuestClasses({roster, busy, open, create}) {
         return <article className="cc-card cc-quest-class" key={item.id}>
           <h3>{item.name}</h3>
           <p>{existing ? (event.phase==='finished'?'Tournament complete':event.paused?'Match paused':'Tournament in progress') : bankStatus}</p>
+          <Fields>
+            <Field label="Questions per match"><select value={options.questions} onChange={e=>update('questions',e.target.value)}>{[10,20,30].map(n=><option key={n} value={n}>{n}</option>)}</select></Field>
+            <Field label="Answer time (sec)"><input type="number" min={5} max={3600} value={options.direct_seconds||''} onChange={e=>update('direct_seconds',e.target.value)}/></Field>
+            <Field label="Steal time (sec)"><input type="number" min={5} max={3600} value={options.steal_seconds||''} onChange={e=>update('steal_seconds',e.target.value)}/></Field>
+          </Fields>
           <div className="cc-actions">
-            <Btn primary disabled={busy||(!existing&&(!available||!ready))}
-              onClick={()=>existing?open(event.id):create(item,false)}>
+            <Btn primary disabled={busy||(!existing&&(!available||!ready||!validTiming))}
+              onClick={()=>existing?open(event.id):create(item,false,options)}>
               {existing?(event.phase==='finished'?'View results':event.paused?'Return to paused match':'Open official match'):'Start tournament'}
             </Btn>
-            <Btn disabled={busy||!available} onClick={()=>create(item,true)}>Play separate match</Btn>
+            <Btn disabled={busy||!available||!validTiming} onClick={()=>create(item,true,options)}>Play separate match</Btn>
           </div>
         </article>
       })}
@@ -202,7 +212,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
     create(data)
   }
   if (kind==='live') {
-    const validSettings = name.trim() && count>=1 && count<=20 && seconds>=5 && seconds<=3600 &&
+    const validSettings = name.trim() && Number.isInteger(Number(count)) && count>=1 && count<=50 && seconds>=5 && seconds<=3600 &&
       accuracyPoints>=1 && accuracyPoints<=1000 && speedPoints!=='' && speedPoints>=0 && speedPoints<=1000
     const needsTarget = (mode==='classroom'&&!classId) || (mode==='intermission'&&!parent)
     return <Card title="New game" className="cc-kahoot-setup">
@@ -214,8 +224,11 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
             <label><input type="radio" name="game-format" checked={format==='sprint'} onChange={()=>chooseFormat('sprint')}/><span>Sprint</span></label>
           </div>
         </fieldset>
+        <Fields>
+          <Field label="Questions"><input required type="number" min={1} max={50} value={count} onChange={e=>setCount(e.target.value)}/></Field>
+          <Field label="Seconds per question"><input required type="number" min={5} max={3600} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field>
+        </Fields>
         <div className="cc-kahoot-defaults">
-          <p><strong>{count || '—'}</strong> questions <span aria-hidden="true">·</span> <strong>{seconds || '—'}</strong> sec each</p>
           <p>{mode==='classroom'?selectedClass?.name||'Classroom':mode==='intermission'?'Intermission':'Public audience · anyone with the PIN'} <span aria-hidden="true">·</span> {ranked?'Counts toward camper leaderboard':'No camper points'}</p>
         </div>
         {pool&&<p className="cc-bank-availability">{pool.approved} approved · {pool.unused} unused · {pool.available} available now</p>}
@@ -243,8 +256,6 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
               <option value="">Choose a paused competition</option>{events.filter(e=>['quest','quran'].includes(e.kind)&&e.paused&&e.phase!=='finished').map(e=><option value={e.id} key={e.id}>{e.name}{e.class_label?' · '+e.class_label:''}</option>)}
             </select></Field>}
             <Fields>
-              <Field label="Questions"><input required type="number" min={1} max={20} value={count} onChange={e=>setCount(e.target.value)}/></Field>
-              <Field label="Seconds per question"><input required type="number" min={5} max={3600} value={seconds} onChange={e=>setSeconds(e.target.value)}/></Field>
               <Field label="Game name"><input required value={name} onChange={e=>setName(e.target.value)}/></Field>
 
               <Field label="Correct answer points"><input required type="number" min={1} max={1000} value={accuracyPoints} onChange={e=>setAccuracyPoints(e.target.value)}/></Field>
@@ -803,8 +814,8 @@ export default function CompetitionCentre({user}){
     navigate(base+'/'+destination+'/'+eventId)
   }
   const sectionEvents = events.filter(event=>!event.rehearsal&&!event.ended_early&&event.phase==='finished')
-  const startQuest = (item, openPlay) => run(async()=>{
-    const next = await postOfficial('/events/',{kind:'quest',name:'DIC Quest',class_id:item.id,
+  const startQuest = (item, openPlay, options) => run(async()=>{
+    const next = await postOfficial('/events/',{kind:'quest',name:'DIC Quest',class_id:item.id,...options,
       ...(openPlay?{open_play:true}:{automatic:true})})
     openEvent(next.id)
     await load()

@@ -23,7 +23,22 @@ export function GameTools({game:g,action,busy}){
     const reason=window.prompt('Reason for this correction (recorded in match history)')
     if(reason?.trim())action('repair_quest',{mode,row,attempt,reason})
   }
+  const initialSetup=quest?g.can_configure_game:g.kind==='live'&&g.phase==='lobby'
   return <>
+    {initialSetup&&<section aria-label="Game setup">
+      <h3>Game setup</h3>
+      <form key={[g.id,g.match,g.question_count,g.count,g.seconds,g.direct_seconds,g.steal_seconds].join(':')} onSubmit={e=>{
+        e.preventDefault()
+        action('configure_game',Object.fromEntries([...new FormData(e.currentTarget)].map(([key,value])=>[key,Number(value)])))
+      }}>
+        <div className="cc-fields">
+          <label className="cc-field">Questions{quest?<select name="questions" defaultValue={g.question_count}>{[10,20,30].map(n=><option key={n} value={n}>{n}</option>)}</select>:<input name="questions" type="number" min="1" max="50" defaultValue={g.count} required/>}</label>
+          {(quest?['direct_seconds','steal_seconds']:['seconds']).map(k=><label key={k} className="cc-field">{k==='direct_seconds'?'Answer time (sec)':k==='steal_seconds'?'Steal time (sec)':'Seconds per question'}
+            <input name={k} defaultValue={g[k]} type="number" min="5" max="3600" required/></label>)}
+        </div>
+        <button className="cc-primary" disabled={busy}>Save game settings</button>
+      </form>
+    </section>}
     {g.kind!=='quran'&&configure.includes(g.phase)&&<details><summary>Question timing</summary>
       <form key={g.phase} onSubmit={e=>{
         e.preventDefault()

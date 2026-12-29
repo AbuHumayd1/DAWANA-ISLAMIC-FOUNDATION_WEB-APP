@@ -595,25 +595,32 @@ def start_quest(e, state):
 AUTOMATIC_QUEST_QUESTIONS = 20
 
 
-def class_quest_state(e, cls, open_play=False, previous=None):
+def class_quest_state(e, cls, open_play=False, previous=None, options=None):
+    options = options or {}
+    count = number(options.get('questions', AUTOMATIC_QUEST_QUESTIONS), 10, 30)
+    valid(count in (10, 20, 30), 'Choose 10, 20 or 30 questions per match.')
+    default_direct, default_steal = engine.quest_durations(cls.name, 30, 30)
+    direct_seconds = number(options.get('direct_seconds', default_direct), 5, 3600)
+    steal_seconds = number(options.get('steal_seconds', default_steal), 5, 3600)
     teams = automatic_quest_teams(quest_houses(e))
     if open_play:
         # Loaded drafts are usable for a private run while the official bank is being reviewed.
         primary, ties = questions(e, cls.name), questions(e, 'tie:' + cls.name)
-        if sum(not q['camp'] for q in primary) < 14 or sum(q['camp'] for q in primary) < 6 or not ties:
+        if sum(not q['camp'] for q in primary) < count*7//10 or sum(q['camp'] for q in primary) < count*3//10 or not ties:
             primary = [snapshot(q) for q in Question.objects.filter(edition=e, bank=cls.name).exclude(aptitude_question_filter())]
             ties = [snapshot(q) for q in Question.objects.filter(edition=e, bank='tie:' + cls.name).exclude(aptitude_question_filter())]
     else:
         primary, ties = quest_readiness(e, {'class_label': cls.name})
     try:
-        direct_seconds, steal_seconds = engine.quest_durations(cls.name, 30, 30)
-        state = engine.quest_state(teams, primary, ties, 10, 5, AUTOMATIC_QUEST_QUESTIONS,
+        state = engine.quest_state(teams, primary, ties, 10, 5, count,
                                    direct_seconds, steal_seconds, fixed_pairings=True, single_match=open_play,
                                    usage=quest_usage(e, cls.name, practice=open_play),
                                    previous=[q['id'] for q in previous.state.get('bank', [])] if previous else ())
     except engine.RuleError as exc:
         raise ValidationError({'detail': str(exc)}) from exc
     state.update(class_id=cls.pk, class_label=cls.name, instant=True, staged_selection=True)
+    if 'direct_seconds' in options or 'steal_seconds' in options:
+        state['custom_timing'] = True
     if open_play:
         state.update(open_play=True, rehearsal=True, single_match=True)
         if previous:
@@ -839,7 +846,7 @@ class EventsView(CompetitionOfficial):
                 existing = existing.filter(state__class_id=cls.pk).first()
                 if existing is not None:
                     return Response(valid_event_state(existing, 'host'))
-                state = class_quest_state(e, cls, open_play=True)
+                state = class_quest_state(e, cls, open_play=True, options=d)
             else:
                 existing = existing.filter(state__class_id__isnull=True)
                 existing = (existing.filter(state__live_practice=True) if live_practice else
@@ -864,7 +871,7 @@ class EventsView(CompetitionOfficial):
             if d.get('automatic') is True:
                 if existing is not None and existing.state['phase'] != 'draft':
                     return Response(valid_event_state(existing, 'host'))
-                state = class_quest_state(e, cls)
+                state = class_quest_state(e, cls, options=d)
                 if existing is not None:
                     existing.state = state
                     persist(existing, 'start_tournament', request.user)
@@ -901,7 +908,7 @@ class EventsView(CompetitionOfficial):
             ranked = d.get('counts_toward_leaderboard', False)
             valid(type(ranked) is bool and (not ranked or format_name in ('classic','sprint')),
                   'Select Classic or Sprint for ranked play.')
-            count = number(d.get('questions', 15), 1, 20)
+            count = number(d.get('questions', 15), 1, 50)
             difficulty = string(d.get('difficulty', ''), 20, False).casefold()
             reuse = d.get('allow_question_reuse', False)
             valid(type(reuse) is bool, 'Choose whether previously used questions may be reused.')
@@ -1017,7 +1024,7 @@ class EventView(CompetitionOfficial):
         d = request.data
         valid(isinstance(d, dict), 'Send a JSON object.')
         a = d.get('action')
-        if a == 'reset' and not self.judge_only:
+        if a in ('reset', 'configure_game') and not self.judge_only:
             CampEdition.objects.select_for_update().get(pk=edition(request).pk)
         event = self.get_event(request, pk, lock=True)
         if self.judge_only and a not in (*recitation.LEAD_ACTIONS, *recitation.LIVE_JUDGE_ACTIONS, 'judge', 'track_position',
@@ -1325,6 +1332,43 @@ class EventView(CompetitionOfficial):
             transition(earned.configure, s, d)
             persist(event, a, request.user, s['timers'])
             return self.get(request, pk)
+        if a == 'configure_game':
+            if event.kind == 'quest':
+                if s.get('open_play') and event.created_by_id != request.user.pk:
+                    raise PermissionDenied('Only the host who opened this match can configure it.')
+                valid('class_label' in s, 'Choose a class match first.')
+                if s.get('open_play'):
+                    primary = questions(event.edition, s['class_label'])
+                    if not primary:
+                        primary = s['bank']
+                elif s.get('rehearsal'):
+                    primary = s['bank']
+                else:
+                    primary, _ = quest_readiness(event.edition, s, excluding=event.pk)
+                transition(engine.configure_quest_fixture, s, d.get('questions'), d.get('direct_seconds'),
+                           d.get('steal_seconds'), primary,
+                           quest_usage(event.edition, s['class_label'], practice=bool(s.get('rehearsal'))))
+                details = {key: s[key] for key in ('match', 'round_size', 'direct_seconds', 'steal_seconds')}
+            elif event.kind == 'live':
+                valid(s['phase'] == 'lobby' and s['index'] == -1, 'Configure the game before its first question.')
+                count = number(d.get('questions'), 1, 50)
+                seconds = number(d.get('seconds'), 5, 3600)
+                if count != len(s['bank']):
+                    if s.get('rehearsal'):
+                        from .rehearsal import sample_bank
+                        bank = sample_bank(count)
+                    else:
+                        key = 'live:' + s['class_label'] if s.get('mode') == 'classroom' else 'live'
+                        bank = select_kahoot_bank(event.edition, key, count, s.get('difficulty_filter', ''),
+                                                  s.get('allow_question_reuse', not s.get('counts_toward_leaderboard')), event.pk)
+                    s['bank'] = bank
+                    s.pop('schedule', None)
+                s['seconds'] = seconds
+                details = dict(questions=count, seconds=seconds)
+            else:
+                raise ValidationError('Choose Quest or DIC Live.')
+            persist(event, a, request.user, details)
+            return Response(valid_event_state(event, 'host'))
         if a == 'adjust_time':
             details = transition(engine.adjust_time, s, d, now)
             persist(event, a, request.user, details)
@@ -1372,7 +1416,8 @@ class EventView(CompetitionOfficial):
             if event.kind == 'quest':
                 valid(s.get('class_id'), 'Open Quest from its class page to use the camp questions.')
                 cls = get_object_or_404(AcademicClass, pk=s['class_id'], edition=event.edition, active=True)
-                event.state = class_quest_state(event.edition, cls, open_play=True, previous=event)
+                event.state = class_quest_state(event.edition, cls, open_play=True, previous=event,
+                    options=dict(questions=s['round_size'], direct_seconds=s['direct_seconds'], steal_seconds=s['steal_seconds']))
             else:
                 event.state = make_live_hifz_practice() if s.get('live_practice') else make_open_play_state(event.kind, request.user.pk)
             if s.get('live_practice'):
@@ -1967,7 +2012,7 @@ class PlayView(PublicCompetition):
             existing = s['answers'].get(player)
             if existing and existing['option'] == d.get('option'):
                 return Response(valid_event_state(event, access.role, access))
-            transition(engine.live_answer, s, player, d.get('option'), now)
+            transition(engine.live_answer, s, player, d.get('option'), now, d.get('answer_revision'))
             engine.advance_arena(s, 'live', now)
         else:
             raise PermissionDenied('This link cannot change the game.')

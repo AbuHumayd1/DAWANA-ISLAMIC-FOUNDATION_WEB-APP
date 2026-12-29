@@ -85,15 +85,17 @@ def refresh_quest_general(state, pool, usage, rng):
     """Reallocate only unopened fixtures; preserve each fixture's camp/tie slots."""
     if state['phase'] not in ('board', 'between') or state.get('paused') or state.get('used') or state.get('history') or state.get('selected') is not None or any(state['scores']):
         return False
-    size = state['round_size']
     bank = state['bank']
-    if len(bank) % size or len(bank) < size:
+    spans = fixture_spans(state)
+    if not spans or spans[-1][1] != len(bank):
         return False
     frozen = set(completed_fixtures(state))
     eligible = [q for q in pool if not q.get('camp')]
-    frozen_ids = {q['id'] for fixture in frozen for q in bank[fixture*size:(fixture+1)*size]}
+    frozen_ids = {q['id'] for fixture, (start, end) in enumerate(spans)
+                  if fixture in frozen for q in bank[start:end]}
     eligible = [q for q in eligible if q['id'] not in frozen_ids]
-    slots = [i for i, q in enumerate(bank) if i//size not in frozen and not q.get('camp')]
+    slots = [i for fixture, (start, end) in enumerate(spans) if fixture not in frozen
+             for i in range(start, end) if not bank[i].get('camp')]
     if not slots or len(eligible) < len(slots):
         return False
     existing = {bank[i]['id'] for i in slots}
@@ -109,7 +111,8 @@ def refresh_quest_general(state, pool, usage, rng):
     for index, replacement in zip(slots, replacements):
         bank[index] = replacement
     fixture = state['match']
-    state['board'] = bank[fixture*size:(fixture+1)*size]
+    start, end = spans[fixture]
+    state['board'] = bank[start:end]
     state['quest_general_pool'] = full_signature
     return True
 
@@ -253,11 +256,63 @@ def available_fixtures(state):
     return [i for i, pair in enumerate(state['pairs']) if i not in completed and len(pair) == 2]
 
 
+def fixture_spans(state):
+    sizes = state.get('fixture_sizes')
+    if sizes is None:
+        size = state['round_size']
+        sizes = [size] * (len(state['bank']) // size)
+    spans = []
+    start = 0
+    for size in sizes:
+        spans.append((start, start + size))
+        start += size
+    return spans
+
+
+def quest_configurable(state):
+    return (state['phase'] in ('board', 'between') and not state.get('paused')
+            and not state['used'] and not state['history'] and state['selected'] is None
+            and not any(state['scores']) and state['match'] not in completed_fixtures(state))
+
+
+def configure_quest_fixture(state, count, direct, steal, pool, usage):
+    require(quest_configurable(state), 'Configure the match before selecting its first question.')
+    require(type(count) is int and count in (10, 20, 30), 'Choose 10, 20 or 30 questions for an exact 70/30 split.')
+    integer(direct, 5, 3600)
+    integer(steal, 5, 3600)
+    spans = fixture_spans(state)
+    start, end = spans[state['match']]
+    original = state['bank'][start:end]
+    if count != len(original):
+        blocked = {q['id'] for q in state['bank'][:start] + state['bank'][end:] + state['ties']}
+        blocked.update(r['question'] for history in state['match_history'] for r in history)
+        rng = secrets.SystemRandom()
+        # Keep the existing approved allocation where possible; only use new
+        # unreserved questions to fill a larger board.
+        extra = quest_rotation_deck([q for q in pool if q['id'] not in blocked
+                                     and q['id'] not in {x['id'] for x in original}], usage, rng)
+        board = []
+        for camp, needed in ((False, count * 7 // 10), (True, count * 3 // 10)):
+            candidates = [q for q in original if bool(q.get('camp')) == camp]
+            candidates += [q for q in extra if bool(q.get('camp')) == camp]
+            require(len(candidates) >= needed,
+                    f'Not enough unreserved {"camp-material" if camp else "general"} questions for this match.')
+            board.extend(candidates[:needed])
+        rng.shuffle(board)
+        sizes = [b-a for a,b in spans]
+        sizes[state['match']] = count
+        state['fixture_sizes'] = sizes
+        state['bank'][start:end] = board
+        state['board'] = board[:]
+        state['round_size'] = count
+    state.update(direct_seconds=direct, steal_seconds=steal, custom_timing=True)
+
+
 def load_fixture(state, fixture, phase):
-    size = state['round_size']
+    start, end = fixture_spans(state)[fixture]
     state.update(match=fixture, phase=phase, scores=[0, 0], used=[], active=0, history=[],
                  selected=None, answer=None, question=None, deadline=None, attempt=[],
-                 answer_generation=0, board=state['bank'][fixture*size:(fixture+1)*size])
+                 answer_generation=0, board=state['bank'][start:end], round_size=end-start)
     state.pop('pending_remaining', None)
     state.pop('pending_clock', None)
     state.pop('last_clock_id', None)
@@ -384,17 +439,26 @@ def live_state(bank, seconds, accuracy_points=500, speed_points=500):
                 accuracy_points=accuracy_points, speed_points=speed_points)
 
 
-def live_answer(state, player, option, now):
+def live_answer(state, player, option, now, revision=None):
     integer(option, 0, 3)
     require(player in state['players'], 'Join the game first.')
     require(state['phase'] == 'question' and not state['paused'] and now <= state['deadline'], 'Answers are closed.')
-    if player in state['answers']:
-        require(state['answers'][player]['option'] == option, 'Your answer is already locked.')
+    prior = state['answers'].get(player)
+    if prior and prior['option'] == option:
         return
+    changeable = state.get('format') in ('classic', 'sprint')
+    if prior:
+        require(changeable, 'Your answer is already locked.')
+        require(type(revision) is int and revision == prior.get('revision', 1),
+                'Your answer changed. Refresh before changing it again.')
+    elif revision is not None:
+        require(type(revision) is int and revision == 0, 'Your answer changed. Refresh before answering.')
     points = 0
     if option == state['question']['correct']:
         points = state.get('accuracy_points',500) + round(state.get('speed_points',500) * min(1, max(0, (state['deadline']-now-state.get('speed_offset', 0))/state.get('round_seconds',state['seconds']))))
     state['answers'][player] = dict(option=option, points=points)
+    if changeable:
+        state['answers'][player]['revision'] = prior.get('revision', 1) + 1 if prior else 1
 
 
 def live_action(state, action, now):
@@ -517,6 +581,7 @@ def projection(state, kind, role, now, access=None):
             result['pairings'] = [[{k: t[k] for k in ('id', 'name', 'colour')} for t in pair]
                                   for pair in state['pairs']]
             result['available_fixtures'] = available_fixtures(state)
+            result.update(question_count=state['round_size'], can_configure_game=quest_configurable(state))
         if state['question']:
             question = state['question']
             result['question'] = dict(prompt=question['prompt'], options=question['options'])
@@ -563,6 +628,9 @@ def projection(state, kind, role, now, access=None):
             if not format_name or (format_name == 'classic' and phase not in ('finale', 'finished')):
                 result['me']['score'] = state['players'][player]['score']
             result['submitted'] = player in state['answers']
+            if format_name:
+                result['answer_revision'] = state['answers'].get(player, {}).get('revision', 1 if result['submitted'] else 0)
+                result['can_change_answer'] = phase == 'question' and not state.get('paused') and now < (state.get('deadline') or 0)
             if result['submitted']:
                 result['selected_answer'] = state['answers'][player]['option']
             if format_name == 'classic' and phase in ('reveal', 'leaderboard'):

@@ -404,3 +404,74 @@ class QuestRotationTests(unittest.TestCase):
         latest = quest_exposures(second, 0)
         self.assertEqual(sum(v[0] for v in latest.values()), 9)
         self.assertEqual(latest[str(second['question']['id'])][1],400)
+
+class ConfigurableGameTests(unittest.TestCase):
+    def test_fixture_size_change_keeps_other_decks_and_history(self):
+        from .engine import configure_quest_fixture, fixture_spans, load_fixture, refresh_quest_general
+        import random
+        source = QuestRotationTests().pool()
+        s = QuestRotationTests().state(source, fixed_pairings=True)
+        first, other = deepcopy(s['bank'][:20]), deepcopy(s['bank'][40:])
+        s['matches'] = [{'fixture': 0, 'scores': [10, 0]}]
+        s['match_history'] = [[{'question':first[0]['id']}]]
+        load_fixture(s, 1, 'between')
+        configure_quest_fixture(s, 10, 45, 12, source, {})
+        self.assertEqual(s['round_size'], 10)
+        self.assertEqual(sum(q['camp'] for q in s['board']), 3)
+        self.assertEqual(s['bank'][:20], first)
+        self.assertEqual(s['bank'][30:], other)
+        self.assertEqual(s['matches'], [{'fixture': 0, 'scores': [10, 0]}])
+        configure_quest_fixture(s, 20, 45, 12, source, {})
+        self.assertEqual(sum(q['camp'] for q in s['board']), 6)
+        self.assertEqual(s['bank'][:20], first)
+        self.assertEqual(s['bank'][40:], other)
+        self.assertEqual(len({q['id'] for q in s['bank']}), len(s['bank']))
+        # An extra large match requires sufficient unreserved camp questions.
+        previous = deepcopy(s)
+        with self.assertRaises(RuleError):
+            configure_quest_fixture(s, 30, 45, 12, source, {})
+        self.assertEqual(s, previous)
+        configure_quest_fixture(s, 10, 45, 12, source, {})
+        refresh_quest_general(s, QuestRotationTests().pool(251), {}, random.Random(9))
+        self.assertEqual(s['bank'][:20], first)
+        self.assertEqual(len({q['id'] for q in s['bank']}), len(s['bank']))
+        self.assertEqual([end-start for start,end in fixture_spans(s)], [20,10,20,20,20,20,20])
+        self.assertEqual(s['board'], s['bank'][20:30])
+        quest_action(s,'start_match',{},100)
+        quest_select(s,0,s['active'])
+        quest_action(s,'reveal_question',{},100)
+        self.assertEqual(s['deadline'],145)
+        with self.assertRaises(RuleError):
+            configure_quest_fixture(s,20,30,15,source,{})
+        quest_submit(s,0,s['active'],101)
+        quest_action(s,'resolve',{},102)
+        self.assertEqual(s['deadline'],114)
+
+    def test_live_answer_revision_and_final_choice_only(self):
+        from .engine import advance_arena, live_command
+        for fmt in ('classic','sprint'):
+            with self.subTest(fmt=fmt):
+                s=live_state([q(1)],20)
+                s.update(format=fmt,players={'1':dict(label='Guest',score=0)})
+                live_command(s,'start',100)
+                live_answer(s,'1',0,102,0)
+                self.assertFalse(advance_arena(s,'live',103))
+                self.assertEqual(s['players']['1']['score'],0)
+                live_answer(s,'1',1,110,1)
+                out=projection(s,'live','player',111,SimpleNamespace(pk=1))
+                self.assertEqual(out['answer_revision'],2)
+                self.assertEqual(out['selected_answer'],1)
+                self.assertTrue(out['can_change_answer'])
+                self.assertNotIn('correct',out['question'])
+                with self.assertRaises(RuleError):
+                    live_answer(s,'1',0,111,1)
+                live_answer(s,'1',1,112,1)  # Lost response is idempotent.
+                self.assertEqual(s['answers']['1']['points'],750)
+                with self.assertRaises(RuleError):
+                    live_answer(s,'1',0,121,2)
+                if fmt=='classic':
+                    live_command(s,'resolve',120)
+                else:
+                    self.assertTrue(advance_arena(s,'live',120))
+                self.assertEqual(s['players']['1']['score'],750)
+                self.assertEqual(len(s['history']),1)
