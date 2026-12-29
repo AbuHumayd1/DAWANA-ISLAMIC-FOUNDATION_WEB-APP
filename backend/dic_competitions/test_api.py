@@ -468,3 +468,63 @@ class KahootPortalTests(PortalFixtures, TestCase):
         self.assertEqual(response.json()['me']['label'],'Camper 001')
         self.assertNotIn(str(person.pk),str(response.json()))
         self.assertNotIn(person.full_name,str(response.json()))
+
+@override_settings(DIC_COMPETITIONS_ENABLED=True)
+class ConfigurableKahootTests(TestCase):
+    setUp = CompetitionAccessTests.setUp
+
+    def test_lobby_settings_and_answer_revisions(self):
+        from .models import Question
+        from django.utils import timezone
+        from datetime import timedelta
+        from unittest.mock import patch
+        for i in range(12):
+            Question.objects.create(edition=self.edition, bank='live', prompt=f'Game question {i}',
+                options=['A','B','C','D'], correct=1, reference='Synthetic',
+                created_by=self.host, approved_by=self.host)
+        self.client.force_login(self.host)
+        base = '/api/v1/dic/operations/competitions/events/'
+        query = f'?edition={self.edition.pk}'
+        game_response = self.client.post(base+query, dict(kind='live',name='Custom',format='classic',questions=2,seconds=20),format='json')
+        self.assertEqual(game_response.status_code,201,game_response.data)
+        game=Event.objects.get(pk=game_response.data['id'])
+        player=APIClient()
+        joined=player.post('/api/v1/dic/competitions/join/',dict(pin=game.pin,name='Player'),format='json')
+        self.assertEqual(joined.status_code,201,joined.data)
+        player.credentials(HTTP_AUTHORIZATION='Bearer '+joined.data['token'])
+        url=f'/api/v1/dic/competitions/play/{game.pk}/'
+        official=base+str(game.pk)+'/'+query
+        def config(**fields):
+            game.refresh_from_db()
+            return self.client.post(official,dict(action='configure_game',version=game.version,**fields),format='json')
+        response=config(questions=5,seconds=35)
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual((response.data['count'],response.data['seconds'],response.data['players']),(5,35,1))
+        self.assertEqual(response.data['pin'],game.pin)
+        self.assertEqual(config(questions=50,seconds=35).status_code,400)
+        game.refresh_from_db()
+        self.assertEqual(len(game.state['bank']),5)
+        self.assertEqual(player.get(url).data['count'],5)
+        start=timezone.now()
+        with patch('dic_competitions.views.timezone.now',return_value=start):
+            response=self.client.post(official,dict(action='start',version=game.version),format='json')
+            self.assertEqual(response.status_code,200,response.data)
+            self.assertEqual(response.data['deadline'],start.timestamp()+35)
+            self.assertEqual(config(questions=1,seconds=10).status_code,400)
+            self.assertEqual(player.post(url,dict(action='answer',index=0,option=0,answer_revision=0),format='json').status_code,200)
+        with patch('dic_competitions.views.timezone.now',return_value=start+timedelta(seconds=5)):
+            result=player.post(url,dict(action='answer',index=0,option=1,answer_revision=1),format='json')
+            self.assertEqual(result.status_code,200,result.data)
+            self.assertEqual(result.data['selected_answer'],1)
+            self.assertEqual(result.data['answer_revision'],2)
+            self.assertEqual(result.data['phase'],'question')
+            self.assertTrue(result.data['can_change_answer'])
+            self.assertNotIn('correct',result.data['question'])
+            self.assertEqual(player.post(url,dict(action='answer',index=0,option=0,answer_revision=1),format='json').status_code,400)
+        game.refresh_from_db()
+        with patch('dic_competitions.views.timezone.now',return_value=start+timedelta(seconds=35)):
+            result=self.client.post(official,dict(action='resolve',version=game.version),format='json')
+            self.assertEqual(result.status_code,200,result.data)
+            self.assertEqual(result.data['distribution'],[0,1,0,0])
+            self.assertEqual(player.get(url).data['feedback']['points'],929)
+            self.assertEqual(player.post(url,dict(action='answer',index=0,option=0,answer_revision=2),format='json').status_code,400)

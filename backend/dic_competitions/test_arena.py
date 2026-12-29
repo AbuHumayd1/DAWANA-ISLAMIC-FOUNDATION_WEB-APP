@@ -260,6 +260,37 @@ class MultiplayerArenaTests(TransactionTestCase):
         self.assertEqual([q for q in legacy.state['bank'] if q['camp']], [q for q in old_state['bank'] if q['camp']])
         self.assertNotIn('correct', selected.json()['question'])
 
+    def test_custom_class_quest_setup_and_fixture_change(self):
+        cls = AcademicClass.objects.create(edition=self.edition, name='Tahdheeb Lower')
+        official = get_user_model().objects.get(username='host-arena')
+        House.objects.bulk_create([House(edition=self.edition, gender=gender, name=f'{gender} {n}')
+                                   for gender in ('female','male') for n in range(4)])
+        Question.objects.bulk_create([
+            Question(edition=self.edition, bank=bank, prompt=f'{bank} example {i}',
+                     options=['A','B','C','D'], correct=1,
+                     reference='[camp] Day 1 lesson' if bank==cls.name and i>=98 else 'General',
+                     created_by=official, approved_by=official)
+            for bank, size in ((cls.name,140),('tie:'+cls.name,7)) for i in range(size)])
+        result = self.host.post(self.base+self.query, dict(kind='quest',name='Short tournament',
+                                class_id=cls.pk,automatic=True,questions=10,direct_seconds=45,steal_seconds=12),format='json')
+        self.assertEqual(result.status_code,201,result.data)
+        game=Event.objects.get(pk=result.data['id'])
+        self.assertEqual(result.data['question_count'],10)
+        self.assertEqual((result.data['direct_seconds'],result.data['steal_seconds']),(45,12))
+        self.assertEqual(len(game.state['bank']),70)
+        external=game.state['bank'][10:]
+        change=self.command(game,'configure_game',questions=20,direct_seconds=50,steal_seconds=25)
+        self.assertEqual((change['question_count'],change['tiles']),(20,20))
+        game.refresh_from_db()
+        self.assertEqual(game.state['bank'][20:],external)
+        self.assertEqual(sum(q['camp'] for q in game.state['board']),6)
+        self.assertEqual(len({q['id'] for q in game.state['bank']}),80)
+        self.command(game,'select',tile=0)
+        game.refresh_from_db()
+        invalid=self.host.post(self.base+str(game.pk)+'/'+self.query,
+            dict(action='configure_game',version=game.version,questions=10,direct_seconds=30,steal_seconds=15),format='json')
+        self.assertEqual(invalid.status_code,400)
+
     def test_automatic_class_quest_uses_real_houses_and_question_banks(self):
         camp_class = AcademicClass.objects.create(edition=self.edition, name='Tahdheeb Upper')
         houses = House.objects.bulk_create([

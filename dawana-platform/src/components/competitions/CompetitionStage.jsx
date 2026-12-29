@@ -81,7 +81,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   const stageRef = useRef(null)
   const key = game ? [game.id, game.match, game.index, game.selected, game.active, game.answer_generation].join(':') : ''
   useEffect(() => setSelected(null), [key])
-  useEffect(() => { if (game?.kind==='quest' && !submitting) setSelected(null) }, [game?.kind, submitting])
+  useEffect(() => { if (!submitting) setSelected(null) }, [game?.kind, submitting])
   const questSound = useQuestTickSound()
   const readiness = useRef(null)
   const readyCallback = role==='display' ? onProjectionReady : role==='host' && !game?.projector_access_id
@@ -109,14 +109,14 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   const player = role === 'player'
   const host = role === 'host' && game.kind === 'quest' && Boolean(onAction)
   const canAnswer = connected && !submitting && !game.paused && !game.pending_clock && ((seat && game.seat === game.active && game.seat_match === game.match && ['question','steal'].includes(game.phase)) ||
-      (player && game.phase === 'question' && !game.submitted) || (host && ['question','steal'].includes(game.phase)))
+      (player && game.phase === 'question' && (!game.submitted || game.can_change_answer)) || (host && ['question','steal'].includes(game.phase)))
   const canSelect = connected && !submitting && (host || seat && game.active===game.seat) && game.phase === 'board' && !game.paused
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
   const status = game.ended_early ? 'SESSION ENDED' : game.paused ? 'MATCH PAUSED' : game.pending_clock ? 'QUESTION READY' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'AWAITING CONFIRMATION',answer:'AWAITING CONFIRMATION',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
   const selectAnswer = option => {
     setSelected(option)
-    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index,answer_generation:game.answer_generation})
+    onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index,answer_generation:game.answer_generation,answer_revision:game.answer_revision})
   }
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
@@ -149,11 +149,11 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
-        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : submitting ? selected : null) : game.selected_answer ?? selected}/>
+        <Options game={game} select={selectAnswer} disabled={!canAnswer} selected={game.kind==='quest' ? (['answer','steal_answer'].includes(game.phase) ? game.pending_answer : submitting ? selected : null) : submitting ? selected : game.selected_answer}/>
         {game.kind==='quest' && ['answer','steal_answer'].includes(game.phase) && <p className="cc-lock" role="status">Awaiting confirmation</p>}
         {game.kind==='live' && !player && game.phase==='question' && <p>{game.answered} / {game.players} answered</p>}
         {(player || seat) && <div className="cc-feedback" aria-live="polite">
-          {submitting ? 'Saving answer…' : game.submitted && game.phase!=='reveal' ? '✓ Answer saved' : ''}
+          {submitting ? 'Saving answer…' : game.submitted && game.phase!=='reveal' ? (player && game.can_change_answer ? '✓ Answer saved · Tap another option to change' : '✓ Answer saved') : ''}
         </div>}
         {player && game.feedback && <p className="cc-feedback">{game.feedback.correct ? 'Correct' : 'Incorrect'} · +{game.feedback.points} · Rank {game.feedback.rank} · Streak {game.feedback.streak}</p>}
         {game.distribution && <div className="cc-statistics" aria-label="Answer distribution">{game.distribution.map((count,i)=><span key={i}>{'ABCD'[i]} · {count}</span>)}</div>}
