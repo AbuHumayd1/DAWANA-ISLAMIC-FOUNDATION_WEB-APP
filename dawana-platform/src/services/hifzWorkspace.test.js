@@ -55,16 +55,14 @@ test('all assigned question-scoring judges have correction and completion contro
   assert.doesNotMatch(markup(false), /Open question/)
 })
 
-test('Manage Judges initially exposes three names, lead choices and optional fourth without staff credentials', () => {
+test('Manage Judges starts with one collective desk and supports adding judges without staff credentials', () => {
   const game={id:'demo',phase:'ready',question_scoring:true,judge_ids:[],judge_slots:{}}
   const html=renderToStaticMarkup(createElement(JudgeInvitations,{game,busy:false,roster:{judges:[]}}))
   assert.match(html,/Manage Judges/)
-  for(let n=1;n<=3;n++) {
-    assert.match(html,new RegExp('Judge '+n+' name'))
-    assert.match(html,new RegExp('Lead judge '+n))
-  }
-  assert.doesNotMatch(html,/Judge 4 name|Username|Password|Email/)
-  assert.match(html,/Add fourth judge/)
+  assert.match(html,/Judge 1 name/)
+  assert.match(html,/Lead judge 1/)
+  assert.doesNotMatch(html,/Judge 2 name|Username|Password|Email/)
+  assert.match(html,/Add judge/)
   assert.match(html,/Save judges &amp; generate invitations/)
   assert.match(html,/type="submit"[^>]*disabled/)
 })
@@ -100,13 +98,15 @@ test('new independent assessment gives every judge private corrections and only 
   assert.match(markup(true),/Undo official intervention/)
   assert.match(markup(true),/Finish passage/)
 })
-test('pre-start named fourth judge removal is available only for a saved four-member panel', () => {
+test('named judges can be removed before the first recitation only', () => {
   const game={id:'demo',phase:'ready',question_scoring:true,judge_ids:[-4,-3,-2,-1],lead_id:-4,
     judge_slots:{'-4':'Zayd','-3':'Umar','-2':'Amr','-1':'Bilal'}}
   const render=props=>renderToStaticMarkup(createElement(JudgeInvitations,{game:{...game,...props},busy:false,roster:{judges:[]}}))
   assert.match(render({}),/>Remove judge</)
   assert.doesNotMatch(render({phase:'reciting'}),/>Remove judge</)
-  assert.doesNotMatch(render({judge_ids:[-4,-3,-2]}),/>Remove judge</)
+  assert.match(render({judge_ids:[-4,-3,-2]}),/>Remove judge</)
+  assert.match(render({judge_ids:[-4]}),/Create shared link/)
+  assert.doesNotMatch(render({phase:'reciting',judge_ids:[-4]}),/>Remove judge</)
 })
 
 test('Quest fixture picker lists only server-authorised pending fixtures and never active/completed fixtures', () => {

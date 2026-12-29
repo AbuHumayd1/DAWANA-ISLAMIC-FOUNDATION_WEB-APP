@@ -61,7 +61,7 @@ export default function JudgeDesk() {
   function accept(next) {
     if (next.version < acceptedVersion.current) return
     acceptedVersion.current = next.version
-    setGame(previous=>previous && previous.version>next.version ? previous : next)
+    setGame(previous=>previous && previous.version>next.version ? previous : {...next,receivedAt:Date.now()})
     setPending(previous => previous && (next.current_id!==previous.entry || next.slot!==previous.slot ||
       next.my_question?.actions?.some(mark=>mark.id===previous.action_id)||
       next.my_question?.official_actions?.some(mark=>mark.id===previous.action_id)) ? null : previous)
@@ -204,7 +204,7 @@ export default function JudgeDesk() {
       </form> : <>
         {!connected&&<p role="status">Reconnecting. Your marks will stay on this screen.</p>}
         {game.phase==='finished' ? <p>Judging has ended.</p> : game.paused ? <p>Competition paused.</p> :
-          !game.current_id ? <p>Waiting for the games master to start a recitation.</p> : <>
+          !game.current_id&&!game.work?.length ? <p>Waiting for the games master to start a recitation.</p> : <>
             <RecitationDesk game={game} host={false} busy={busy||!connected||!!pending} action={action} connected={connected} markFeedback={markFeedback}/>
             <MarkForm game={game} action={action} busy={busy||!connected}/>
           </>}

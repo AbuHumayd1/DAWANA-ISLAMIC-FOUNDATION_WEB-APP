@@ -79,6 +79,14 @@ def review_rows(event, category):
                 shared = r.get('actions', [])
                 append_actions(prefix, 'Shared panel', 'Official / shared', shared)
                 for judge, name in names.items():
+                    if state.get('earned'):
+                        from .earned import scores as calculate, COST
+                        sheet = r['sheets'].get(judge, {})
+                        points = calculate(r, sheet) if judge in r['submissions'] else {}
+                        questions.append([*prefix, name, 'Saved' if points else 'Incomplete', 60,
+                                          *[points.get(k,'') for k in ('Memorisation','Tajweed','Fluency','Accuracy')]])
+                        append_actions(prefix, name, 'Private', [dict(kind=k,cost=COST[k]) for k in sheet.get('errors',[])])
+                        continue
                     submitted = judge in r.get('submissions', {})
                     own = r.get('private_actions', {}).get(judge, [])
                     append_actions(prefix, name, 'Private', own)
@@ -110,7 +118,7 @@ def review_rows(event, category):
                 assessment_status += ' | ' + early
             assessments.append([*identity, name, assessment_status,
                                 memory, mark.get('Tajweed', ''), mark.get('Fluency', ''),
-                                mark.get('Voice', ''), round(total, 2)])
+                                mark.get('Accuracy', mark.get('Voice', '')), round(total, 2)])
     return questions, deductions, assessments
 
 
@@ -166,6 +174,10 @@ def result_rows(event, category):
 
 
 def export_results(event, category, format_name):
+    question_headers, assessment_headers = QUESTION_HEADINGS, ASSESSMENT_HEADINGS
+    if event.state.get('earned'):
+        question_headers = [*QUESTION_HEADINGS[:7], 'Tajweed / 10','Fluency / 10','Accuracy / 20']
+        assessment_headers = [*ASSESSMENT_HEADINGS[:4], 'Memory / 60','Tajweed / 10','Fluency / 10','Accuracy / 20','Total / 100']
     headers, rows, corrections = result_rows(event, category)
     question_rows, deduction_rows, assessment_rows = review_rows(event, category)
     title = "DAWANA Islamic Foundation | DIC 2026"
@@ -196,9 +208,9 @@ def export_results(event, category, format_name):
             audit.append(row)
         detail_sheets = []
         for sheet_name, headings, detail_rows, widths in [
-                ('Question review', QUESTION_HEADINGS, question_rows, [14, 30, 12, 23, 27, 15, 15, 17, 17, 16]),
+                ('Question review', question_headers, question_rows, [14, 30, 12, 23, 27, 15, 15, 17, 17, 16]),
                 ('Recorded deductions', DEDUCTION_HEADINGS, deduction_rows, [14, 30, 12, 23, 21, 23, 10, 18]),
-                ('Submitted assessments', ASSESSMENT_HEADINGS, assessment_rows, [14, 30, 23, 27, 17, 17, 17, 17, 17])]:
+                ('Submitted assessments', assessment_headers, assessment_rows, [14, 30, 23, 27, 17, 17, 17, 17, 17])]:
             if detail_rows:
                 detail = book.create_sheet(sheet_name)
                 detail.append([status + ' | Private judging detail - authorised host only'])
@@ -380,7 +392,7 @@ def export_results(event, category, format_name):
         story.extend([Spacer(1,8), para('No contestants in this category.', 'small')])
     if question_rows:
         story += [Spacer(1,18), para('Question review', 'section'),
-                  para('Private judging detail. Only opened questions. Provisional balances reflect recorded deductions; blank marks have not been entered.', 'detail'), table(QUESTION_HEADINGS, question_rows,
+                  para('Private judging detail. Only opened questions. Provisional balances reflect recorded deductions; blank marks have not been entered.', 'detail'), table(question_headers, question_rows,
                                       detail_weights=[1.0, 2.0, .9, 1.35, 1.65, .9, .9, 1, 1, 1],
                                       numeric_columns=(2, 5, 6, 7, 8, 9))]
     if deduction_rows:
@@ -390,7 +402,7 @@ def export_results(event, category, format_name):
                                       numeric_columns=(2, 6, 7))]
     if assessment_rows:
         story += [Spacer(1,18), para('Submitted assessments', 'section'),
-                  para('Private judging detail. Individual final assessments saved by judges. Overall results and ranks appear once the panel is complete. For early finishers, final memorisation is normalised over answered questions only.', 'detail'), table(ASSESSMENT_HEADINGS, assessment_rows,
+                  para('Private judging detail. Individual final assessments saved by judges. Overall results and ranks appear once the panel is complete. For early finishers, final memorisation is normalised over answered questions only.', 'detail'), table(assessment_headers, assessment_rows,
                                       detail_weights=[1.05, 2.25, 1.5, 1.7, 1, 1, 1, 1, 1.05],
                                       numeric_columns=(4, 5, 6, 7, 8))]
     if corrections:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './recitation.css'
+import {EarnedDesk,ReadingControls} from './EarnedDesk'
 import { findEligibleCampers, toggleMemorisedJuz, validMemorisedSelection } from '../../services/hifzRegistration.js'
 import {AutomaticTracking,ParticipantMicPreflight} from './RecitationTracking'
 
@@ -8,13 +9,13 @@ export function OpenRegistration({roster,create,busy}){
   return <section className="cc-card">
     <h2>Camper sign-up</h2>
     <p>Campers choose their ajzā’ in the Camper Portal. Sign-up closes when you start the first recitation.</p>
-    <p>No judges are needed to open registration. Configure three or four judges before starting the first recitation.</p>
+    <p>No judges are needed to open registration. Configure one or more judges before starting the first recitation.</p>
     <details><summary>Competition details</summary>
       <label className="cc-field">Name<input value={name} onChange={e=>setName(e.target.value)}/></label>
       <p>1 juz · 4 × 10 lines<br/>2 or 3 ajzā’ · 6 × 15 lines</p>
-      <p>Memorisation 50 · Tajweed 30 · Fluency 10 · Voice 10</p>
+      <p>Memorisation 60 · Accuracy 20 · Tajweed 10 · Fluency 10</p>
     </details>
-    <button className="cc-primary" disabled={busy||!name.trim()} onClick={()=>create({kind:'quran',guided:true,live_hifz:true,private_projection:true,name,judge_ids:[]})}>Open camper sign-up</button>
+    <button className="cc-primary" disabled={busy||!name.trim()} onClick={()=>create({kind:'quran',guided:true,live_hifz:true,earned:true,private_projection:true,name,judge_ids:[]})}>Open camper sign-up</button>
   </section>
 }
 
@@ -127,7 +128,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
   const entries=(g.entries??[]).map(entry=>{
     const info=campers.find(c=>c.id===entry.id)??{}
     const completed=g.judges>0&&(g.scored?.[entry.id]??0)>=g.judges
-    const status=completed?'Completed':g.absent?.includes(entry.id)?'Absent':g.current_id===entry.id?'Currently competing':g.phase==='ready'?'Registered':'Awaiting turn'
+    const status=completed?'Completed':g.completed_turns?.includes(entry.id)?'Awaiting marks':g.absent?.includes(entry.id)?'Absent':g.current_id===entry.id?'Currently competing':g.phase==='ready'?'Registered':'Awaiting turn'
     return {...info,...entry,status}
   })
   const matchesText=(entry,value)=>[entry.name,entry.participant_number].some(field=>String(field??'').toLocaleLowerCase().includes(value.trim().toLocaleLowerCase()))
@@ -220,7 +221,7 @@ export function ContestantManagement({game:g,roster,action,busy}){
         <div className="cc-actions">
           {ready&&g.guided&&<button type="button" className="cc-button" disabled={busy||!campers.some(c=>c.id===entry.id)} onClick={()=>selectCamper(entry.id)}>Edit category</button>}
           {entry.status==='Absent'?<button className="cc-button" disabled={busy||g.paused||g.phase==='finished'} onClick={()=>action('restore',{entry:entry.id})}>Restore</button>:
-            ['Registered','Awaiting turn'].includes(entry.status)&&group.key!=='Unassigned'&&<button className="cc-primary" disabled={busy||active||g.paused||g.phase==='finished'||(!g.rehearsal&&g.question_scoring&&![3,4].includes(g.judges))} onClick={()=>{
+            ['Registered','Awaiting turn'].includes(entry.status)&&group.key!=='Unassigned'&&<button className="cc-primary" disabled={busy||active||g.paused||g.phase==='finished'||(!g.rehearsal&&g.question_scoring&&!g.judges)} onClick={()=>{
               if(!g.registration||window.confirm('Close camper sign-up and start '+entry.name+'’s recitation?'))action('call',{entry:entry.id})
             }}>Start recitation</button>}
         </div>
@@ -255,10 +256,17 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true,ma
     </form></details>}
     {host&&!g.rehearsal&&!id&&g.phase==='ready'&&<div className="cc-actions"><strong>{g.entries.length} registered</strong>
       <button className="cc-button" disabled={busy} onClick={()=>action('registration',{open:!g.registration})}>{g.registration?'Close registration':'Reopen registration'}</button></div>}
-    {host&&!g.rehearsal&&g.phase==='ready'&&g.question_scoring&&![3,4].includes(g.judges)&&<p role="status">Assign three or four judges before starting recitation.</p>}
+    {host&&!g.rehearsal&&g.phase==='ready'&&g.question_scoring&&!g.judges&&<p role="status">Assign one or more judges before starting recitation.</p>}
     {host&&!g.rehearsal&&(id&&!finished?<details><summary>Contestant queue</summary><ContestantManagement game={g} roster={roster} action={action} busy={busy}/></details>:<ContestantManagement game={g} roster={roster} action={action} busy={busy}/>)}
     {host&&g.rehearsal&&(!id||finished)&&g.entries.map(e=><div className="qr-row" key={e.id}><span>{e.name} · Juz {e.parts.join(', ')}</span>
       {g.absent?.includes(e.id)?<button className="cc-button" disabled={busy} onClick={()=>action('restore',{entry:e.id})}>Absent · Restore</button>:g.judges>0&&g.scored[e.id]===g.judges?<strong>Scored</strong>:<button className="cc-primary" disabled={busy} onClick={()=>action('call',{entry:e.id})}>Start recitation</button>}</div>)}
+    {g.earned&&<>
+      <ReadingControls game={g} host={host} busy={busy} action={action}/>
+      {!host&&<>
+        {g.passage&&<Passage game={g} selectedIndex={null} containedTracking/>}
+        <EarnedDesk game={g} busy={busy} connected={connected} action={action}/>
+      </>}
+    </>}
     {id&&!finished&&<><h2>{g.current?.name}</h2>
       {host&&g.question_scoring&&<>
         <QuestionProgress game={g} roster={roster} busy={busy} send={send}/>
@@ -267,7 +275,7 @@ export function RecitationDesk({game:g,host,action,busy,roster,connected=true,ma
           selectedIndex={null}/></>}
 
       </>}
-      {!host&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected} feedback={markFeedback}/>}
+      {!host&&!g.earned&&g.question_scoring&&g.passage&&<QuestionMarking game={g} action={action} busy={busy} connected={connected} feedback={markFeedback}/>}
       {!host&&g.question_scoring&&!g.passage&&<p role="status">Waiting for the host to open the first question.</p>}
       {!host&&g.my_assessment&&<AssessmentReview game={g} action={action} busy={busy}/>}
       {host&&!g.question_scoring&&g.passage&&!g.closed&&<>
@@ -308,9 +316,10 @@ export function QuestionProgress({game:g,roster,busy,send}) {
   const [bellSounded,setBellSounded]=useState(false)
   const ids=g.judge_ids||[]
   const used=g.used||[]
+  const [seconds,setSeconds]=useState('')
   const selected=g.selected_slot
   const active=Boolean(g.passage&&!g.closed&&!g.early_finished)
-  const final=Boolean(g.early_finished||g.closed&&used.length===g.count&&g.count>0&&(g.question_submissions??0)===g.judges)
+  const final=Boolean(g.early_finished||g.closed&&used.length===g.count&&g.count>0&&(g.earned||(g.question_submissions??0)===g.judges))
   const available=!g.early_finished&&!active&&selected==null&&g.can_select!==false
   const saved=final?(g.assessment_submissions||[]):(g.judge_submissions||[])
   const waiting=ids.map((id,index)=>({
@@ -328,16 +337,23 @@ export function QuestionProgress({game:g,roster,busy,send}) {
     })}</div>
     {active?<div className="cc-actions">
       <button type="button" className="cc-button" onClick={()=>{ringBell();setBellSounded(true)}}>Signal bell</button>
-      <button type="button" className="cc-primary" disabled={busy} onClick={()=>send('finish_passage',{slot:g.slot})}>Finish passage</button>
+      <button type="button" className="cc-primary" disabled={busy} onClick={()=>send('finish_passage',{slot:g.slot,revision:g.round_id})}>Finish passage</button>
       {bellSounded&&<span className="cc-sr-only" role="status">Signal bell sounded.</span>}
-    </div>:selected!=null&&!g.early_finished?<button type="button" className="cc-primary" disabled={busy} onClick={()=>send('open_selected',{slot:selected})}>Open question {selected+1}</button>:
+    </div>:selected!=null&&!g.early_finished?<form onSubmit={e=>{
+        e.preventDefault()
+        send('open_selected',{slot:selected,...(seconds!==''?{seconds:Number(seconds)}:{})})
+        setSeconds('')
+      }}>
+        {g.earned&&<label className="cc-field">This passage only · seconds (0 for untimed)
+          <input type="number" min="0" max="7200" value={seconds} placeholder={String(g.timing.seconds??'By length')} onChange={e=>setSeconds(e.target.value)}/></label>}
+        <button type="submit" className="cc-primary" disabled={busy}>Open question {selected+1}</button></form>:
       !final&&available?<p role="status">Contestant may choose an available number.</p>:null}
     {!active&&g.passage&&selected==null&&(!available||final)&&<p role="status">{final?'Waiting for final assessments.':'Waiting for judges to save this question.'}</p>}
     {g.passage&&waiting.length>0&&<div className="qr-judge-progress" aria-label={final?'Final assessment status':'Question save status'}>
       {waiting.map(judge=><span key={judge.id}><b>{judge.name}</b><small data-saved={judge.done}>{judge.done?'Saved':final?'Final pending':'Save pending'}</small></span>)}
     </div>}
     {g.can_finish_early===true&&!g.early_finished&&<button type="button" className="cc-button" disabled={busy} onClick={()=>{
-      if(window.confirm('End after '+g.answered_count+' of '+g.count+' questions? Only answered questions count; memorisation is converted to /50. Judges must submit their final assessments.'))send('finish_contestant_early')
+      if(window.confirm('End after '+g.answered_count+' of '+g.count+' questions? Only answered questions count. Judges must submit their final assessments.'))send('finish_contestant_early')
     }}>Finish contestant early</button>}
   </section>
 }

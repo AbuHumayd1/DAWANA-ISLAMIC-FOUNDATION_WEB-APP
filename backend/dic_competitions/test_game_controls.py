@@ -1,0 +1,99 @@
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+from . import engine, earned, recitation
+
+
+class EarnedTests(TestCase):
+    def setUp(self):
+        self.s = recitation.setup([1,2])
+        self.s.update(phase='reciting', current='a', earned=True, question_scoring=True,
+                      entries=[dict(id=p,name=p,category='1 Juz') for p in 'ab'],
+                      rounds={'a':[],'b':[]}, decks={'a':[[0,1]],'b':[[2,3]]})
+        self.open()
+
+    def open(self):
+        s = self.s
+        recitation.choose_question(s,s['current'],0)
+        recitation.open_selection(s, dict(entry=s['current']))
+        with patch.object(recitation,'passage',return_value=dict(lines=[['word']]*5)):
+            earned.begin(s,100)
+        self.r = s['rounds'][s['current']][-1]
+
+    def grade(self, field, value, who='1'):
+        earned.grade(self.s, who, dict(action='grade_sheet',entry='a',revision=self.r['revision'],
+                                        sheet_version=self.r['sheets'].get(who,{}).get('version',0),
+                                        field=field,value=value))
+
+    def test_expiry_and_progression_with_missing_marks(self):
+        self.assertEqual(self.s['deadline'],190)
+        self.grade('lines',3)
+        self.grade('fluency',10)
+        self.grade('tajweed',10)
+        for _ in range(3):
+            self.grade('error','phrase')
+        self.assertTrue(earned.expire(self.s,190))
+        self.assertFalse(earned.expire(self.s,191))
+        self.assertEqual(sum(earned.desk(self.s,'1')[0]['questions'][0]['scores'].values()),54)
+        self.assertIsNone(earned.desk(self.s,'2')[0]['questions'][0]['scores'])
+        recitation.apply(self.s,'call',dict(entry='b'))
+        self.grade('lines',0,'2')
+        for who in ('1','2'):
+            earned.grade(self.s,who,dict(action='confirm_sheet',entry='a',
+                                           versions=earned.versions([self.r],who)))
+            self.assertEqual(len(engine.quran_results(self.s)),int(who=='2'))
+        self.assertEqual(engine.quran_results(self.s)[0]['score'],27)
+
+    def test_missing_zero_stale_and_undo(self):
+        self.grade('lines',0)
+        self.assertEqual(sum(earned.scores(self.r,self.r['sheets']['1']).values()),0)
+        self.grade('undo',None)
+        self.assertNotIn('1',self.r['submissions'])
+        with self.assertRaises(engine.RuleError):
+            earned.grade(self.s,'1',dict(entry='a',action='grade_sheet',revision=self.r['revision'],
+                                         sheet_version=0,field='lines',value=3))
+
+    def test_timer_pause_and_extension(self):
+        engine.pause(self.s,120)
+        engine.adjust_time(self.s,dict(seconds=25,extend=True),150)
+        engine.resume(self.s,200)
+        self.assertEqual(self.s['deadline'],295)
+        earned.configure(self.s,dict(target='a',seconds=0,warning=15,urgent=3))
+        self.assertEqual(earned.settings(self.s)['seconds'],0)
+
+    def test_interventions_keep_lines(self):
+        self.grade('lines',2.5)
+        for _ in range(3):
+            earned.control(self.s,dict(action='prompt_given',entry='a',revision=self.r['revision']),110)
+        self.assertTrue(self.r['closed'])
+        self.assertEqual(self.r['sheets']['1']['lines'],2.5)
+
+
+class GameControlTests(TestCase):
+    def test_classic_tie_and_private_review(self):
+        s = engine.live_state([dict(id=1,correct=0,options=list('ABCD'),prompt='test',explanation='source')],10)
+        s.update(format='classic', players={str(i):dict(label=str(i),score=0) for i in range(7)})
+        engine.live_command(s,'start',100)
+        engine.live_answer(s,'1',2,103)
+        engine.live_answer(s,'2',0,104)
+        engine.live_command(s,'resolve',111)
+        engine.live_command(s,'leaderboard',112)
+        def read():
+            return engine.projection(s,'live','player',113,SimpleNamespace(pk=1))
+        self.assertEqual(len(read()['leaderboard']),5)
+        self.assertEqual(read()['feedback']['rank'],2)
+        engine.live_command(s,'start',114)
+        for _ in range(3):
+            self.assertNotIn('review',read())
+            engine.live_command(s,'reveal_place',115)
+        self.assertNotIn('review',engine.projection(s,'live','display',116))
+        self.assertEqual(read()['review']['rows'][0]['selected'],2)
+        self.assertIsNone(engine.personal_review(s,'3')['rows'][0]['selected'])
+
+    def test_reverse_steal_once(self):
+        s = dict(phase='reveal',scores=[0,5],direct=10,steal=5,history=[
+            dict(scores=[0,5],attempts=[dict(seat=0,correct=False),dict(seat=1,correct=True)])])
+        engine.repair_quest(s,dict(mode='void',row=0),1)
+        self.assertEqual(s['scores'],[0,0])
+        with self.assertRaises(engine.RuleError):
+            engine.repair_quest(s,dict(mode='void',row=0),2)

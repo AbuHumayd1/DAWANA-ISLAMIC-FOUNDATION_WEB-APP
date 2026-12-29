@@ -224,3 +224,59 @@ class HifzCompletionTests(PortalFixtures, TestCase):
         response = staff.get(url)
         self.assertEqual(response.status_code,200)
         self.assertEqual(load_workbook(BytesIO(response.content))['Results']['D5'].value, 'Synthetic House')
+
+    def test_earned_single_desk_and_reusable_contestant_link(self):
+        from . import earned
+        host = get_user_model().objects.create_superuser(username='earned-host', password='test-only')
+        staff = APIClient()
+        staff.force_login(host)
+        state = recitation.setup([])
+        state.update(earned=True, criteria=earned.LIMITS, question_scoring=True)
+        for name in ('first','second'):
+            recitation.register(state, name, name, [30])
+        event = Event.objects.create(edition=self.edition, kind='quran', name='Earned test', created_by=host, state=state)
+        path = f'/api/v1/dic/operations/competitions/events/{event.pk}/?edition={self.edition.pk}'
+        desk = f'/api/v1/dic/competitions/judges/{event.pk}/'
+        play = f'/api/v1/dic/competitions/play/{event.pk}/'
+
+        def post(client, url, action, expected=200, **fields):
+            event.refresh_from_db()
+            response = client.post(url, dict(action=action, version=event.version, **fields), format='json')
+            self.assertEqual(response.status_code, expected, getattr(response,'data',None))
+            return response.data
+
+        judge = APIClient()
+        panel = post(staff,path,'save_judge_panel',judges=[dict(name='Collective')])
+        token = next(iter(panel['judge_invites'].values()))['token']
+        judge.credentials(HTTP_AUTHORIZATION='Bearer '+token)
+        player = APIClient()
+        player.credentials(HTTP_AUTHORIZATION='Bearer '+post(staff,path,'issue',role='participant',session=True)['token'])
+        self.assertIsNone(player.get(play).data['current'])
+        post(staff,path,'call',entry='first')
+        turn = player.get(play).data['turn']
+        post(staff,path,'remove_judge_slot',expected=400,judge_id=-1)
+        for slot in range(4):
+            post(player,play,'select',turn=turn,slot=slot)
+            opened = post(staff,path,'open_selected',entry='first',slot=slot,seconds=0)
+            self.assertIsNone(opened['deadline'])
+            self.assertNotIn('passage',player.get(play).data)
+            post(staff,path,'finish_passage',entry='first',slot=slot,revision=opened['round_id'])
+        post(staff,path,'call',entry='second')
+        post(player,play,'select',expected=400,turn=turn,slot=0)
+        self.assertEqual(player.get(play).data['current']['name'],'second')
+        work = judge.get(desk).data['work'][0]
+        self.assertEqual(work['entry'],'first')
+        for row in work['questions']:
+            post(judge,desk,'grade_sheet',entry='first',revision=row['revision'],sheet_version=0,field='lines',value=0)
+        versions = judge.get(desk).data['work'][0]['versions']
+        post(judge,desk,'confirm_sheet',entry='first',versions=versions)
+        self.assertEqual(staff.get(path).data['results'][0]['score'],0)
+        self.assertNotIn('work',player.get(play).data)
+        post(staff,path,'finalize_results',expected=400)
+        post(staff,path,'return_sheet',entry='first',judge=str(panel['judge_ids'][0]),reason='Review lines')
+        self.assertEqual(staff.get(path).data['results'],[])
+        post(judge,desk,'confirm_sheet',entry='first',versions=versions,expected=400)
+        fresh = judge.get(desk).data['work'][0]
+        self.assertNotEqual(fresh['versions'],versions)
+        post(judge,desk,'confirm_sheet',entry='first',versions=fresh['versions'])
+        self.assertEqual(staff.get(path).data['results'][0]['score'],0)

@@ -1,7 +1,7 @@
 import {prepareParticipantMicrophone} from './participantMicrophone.js'
 import {verifiedReference,QURAN_MODELS,modelUrl,REFERENCE_SHA} from './recognitionAssets.js'
 import referenceUrl from '@tilawa/core/assets/ref-v3.json?url'
-import {verifiedPassageMap,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment'
+import {holdOpening,verifiedPassageMap,evaluateStreamingPosition,captureRecognitionTiming} from './quranStreamingAlignment'
 import {createVoiceCapturePump} from './voiceCapturePump.js'
 import {recognitionThreads,retrySingleThread} from './voiceRecognitionRuntime.js'
 import captureWorkletUrl from './voiceCaptureWorklet.js?url'
@@ -159,6 +159,9 @@ export async function prepareQuranStreaming({signal,onProgress,modelFile,rehears
           if(event.type!=='rehearsal-observation'||event.timeMs<=lastRehearsalTime)return
           evaluation={position:null,reason:timing?event.reason:'stale-audio'}
         }else evaluation=timing?evaluateStreamingPosition(map,event,getPosition(),{rehearsal,previousEvidence}):{position:null,reason:'stale-audio'}
+        if(evaluation.position!==null&&holdOpening(map.words,evaluation.position,previousEvidence,event.timeMs)){
+          evaluation={position:null,reason:'opening-needs-context'}
+        }
         const obs=event.type==='rehearsal-position'?event:event.observed?.[0],word=obs?.word
         const candidate=word&&[word.surah,word.ayah,word.word].every(Number.isSafeInteger)?[word.surah,word.ayah,word.word].join(':'):null
         const rejected=evaluation.position===null
