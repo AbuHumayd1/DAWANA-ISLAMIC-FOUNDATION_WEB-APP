@@ -53,8 +53,8 @@
 .cp-route .cw-feedback-page .cf-privacy{margin:10px 0;padding:8px 0}
 .cp-route .cw-feedback-page .feedback-controls{margin:8px 0}
 .cp-route .cf-single-camper{padding:8px 12px;border:1px solid #d8dfd3;border-radius:12px;background:#f8fbf5}
-:root[data-theme="dark"] .cp-route .cw-feedback-page .cf-safety-note{background:#473b26;color:#f4e8c9}
-:root[data-theme="dark"] .cp-route .cf-single-camper{background:#24392b;border-color:#456046}
+.cp-route [data-theme=dark] .cw-feedback-page .cf-safety-note{background:#473b26;color:#f4e8c9}
+.cp-route [data-theme=dark] .cf-single-camper{background:#24392b;border-color:#456046}
 @media(max-width:699px){
  .cp-route .cw-explore-banner{padding:17px 16px}
  .cp-route .cw-explore-banner h1{font-size:1.5rem}

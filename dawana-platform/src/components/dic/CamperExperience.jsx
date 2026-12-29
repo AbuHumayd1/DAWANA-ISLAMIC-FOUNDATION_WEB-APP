@@ -97,7 +97,7 @@ export default function CamperExperience({ orders, selection, onSelect, busy, on
   }, [tab])
   const navigate = (view, type) => { setUtilityOpen(false); setParams(view === 'home' ? {} : { view, ...(type === 'food' ? { type } : {}) }) }
   const navigateUtility = view => navigate(view)
-  if (!selected) return <div className="cp-experience cp-empty-state"><CamperBrand /><section className="cp-card"><h1>No campers linked yet</h1><p>Recover your booking to check access, or contact DIC support if your registration needs review.</p><div className="portal-id-actions"><Link className="button" to="/dic/register/recover">Recover booking</Link><button className="button" disabled={loggingOut} onClick={onLogout}>Sign out</button></div></section></div>
+  if (!selected) return <div className="cp-experience cp-empty-state" data-theme={theme}><CamperBrand /><section className="cp-card"><h1>No campers linked yet</h1><p>Recover your booking to check access, or contact DIC support if your registration needs review.</p><div className="portal-id-actions"><Link className="button" to="/dic/register/recover">Recover booking</Link><button className="button" disabled={loggingOut} onClick={onLogout}>Sign out</button></div></section></div>
   const { participant, order } = selected
   const tutor = participant.registration_basis === 'tutor'
   const navigation = destinations.filter(([key]) => !tutor || key !== 'arena')

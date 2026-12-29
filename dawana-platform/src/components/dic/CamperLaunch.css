@@ -1,4 +1,4 @@
-.cp-route .cp-auth {--cw-bg:#F7F8F5;--cw-surface:#FAF7EF;--cw-ink:#172420;--cw-muted:#58605c;--cw-line:#bacbc0;--cw-action:#103e30;--cw-action-text:#fff;position:relative;display:flex;flex-direction:column;align-items:center;min-height:100dvh;padding: max(16px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));background:var(--cw-bg);color:var(--cw-ink);font-family:system-ui,sans-serif;gap:14px}
+.cp-route .cp-auth {--cw-bg:#F7F8F5;--cw-surface:#FAF7EF;--cw-ink:#172420;--cw-muted:#58605c;--cw-line:#bacbc0;--cw-action:#103e30;--cw-action-text:#fff;color-scheme:light;position:relative;display:flex;flex-direction:column;align-items:center;min-height:100dvh;padding: max(16px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));background:var(--cw-bg);color:var(--cw-ink);font-family:system-ui,sans-serif;gap:14px}
 .cp-route .cp-auth[data-theme=dark]{--cw-bg:#0d1512;--cw-surface:#15211c;--cw-ink:#e7f2ee;--cw-muted:#9eafa5;--cw-line:#52645b;--cw-action:#d6bd80;--cw-action-text:#103e30;color-scheme:dark}
 .cp-route .cp-auth .cw-auth-editorial{display:none}
 .cp-route .cp-auth .cw-auth-heading{width:100%;max-width:440px;margin:0;display:grid;justify-items:stretch;text-align:left;gap:14px}
@@ -94,6 +94,7 @@
 .cp-route .participant-portal.cw-launch-splash{box-sizing:border-box;min-height:100svh;padding:max(28px,env(safe-area-inset-top)) 24px max(30px,env(safe-area-inset-bottom));background:#103e30}.cp-route .cw-launch-center{gap:12px}.cp-route .cw-launch-splash:before{inset:13% 12% 15%;opacity:.75}.cp-route .cw-launch-dates{font-size:12px;color:#d4e0d8}.cp-route .cw-launch-progress:after{width:100%;transform-origin:left;animation:cw-launch-fill 1.8s ease-out forwards}.cp-route .participant-portal.cp-auth,.cp-route .participant-portal.cp-authenticated{animation:cw-arrive .24s ease-out both}@keyframes cw-launch-fill{from{transform:scaleX(.05)}to{transform:scaleX(1)}}@keyframes cw-arrive{from{opacity:.2}to{opacity:1}}@media(prefers-reduced-motion:reduce){.cp-route .participant-portal.cp-auth,.cp-route .participant-portal.cp-authenticated,.cp-route .cw-launch-progress:after{animation:none}}
 
 /* Auth surface and foreground are a paired theme contract, independent of public site appearance. */
+.cp-route .participant-portal.cp-auth[data-theme]{background:var(--cw-bg);color:var(--cw-ink)}
 .cp-route .participant-portal.cp-auth[data-theme] .participant-access-panel{background:var(--cw-surface);color:var(--cw-ink);border-color:var(--cw-line)}
 .cp-route .participant-portal.cp-auth[data-theme=dark] .participant-access-panel{box-shadow:0 12px 32px #0003}
 .cp-route .participant-portal.cp-auth[data-theme] .participant-access-panel :is(label,h2,p,small,.cp-recovery-link){color:var(--cw-ink)}
