@@ -300,6 +300,8 @@ def _record_daily_award(edition, actor, data, rule, signature):
         if len(members) != 1:
             raise ValidationError('The camper must be verified-paid, checked in and have one valid house assignment.')
         allocation = members[0]
+        if data.get('expected_house') and allocation.house_id != data['expected_house']:
+            raise ValidationError('This camper’s house has changed. Refresh and select the current house.')
         participant_id, house_id = allocation.participant_id, allocation.house_id
         label = allocation.participant.full_name
     else:
@@ -350,6 +352,31 @@ def record_daily_batch(edition, actor, data):
         awards.append((row, created))
     return awards
 
+
+
+@transaction.atomic
+def record_daily_activity_batch(edition, actor, data):
+    """Save a camper's selected routine activities together, or none at all."""
+    from uuid import uuid5
+    require_scoring_staff(actor, 'can_record_dic_scores')
+    require_activity_storage()
+    edition = CampEdition.objects.select_for_update().get(pk=edition.pk)
+    codes = sorted(data['activities'])
+    if not 1 <= len(codes) <= 4 or len(set(codes)) != len(codes):
+        raise ValidationError('Choose one to four distinct individual activities.')
+    for code in codes:
+        rule = active_activity_for(code)
+        if rule.kind != 'individual' or rule.mode != 'daily_award':
+            raise ValidationError('Only individual daily activities may be saved together.')
+    base = data['request_id']
+    payload = dict(participant=data['participant'], expected_house=data['house'],
+        date=data['date'], verified=data['verified'], note=data.get('note', ''),
+        batch_activities=codes)
+    # The anchor binds all selected codes, date, camper, house and actor. The
+    # edition lock and outer transaction preserve existing uniqueness and audit.
+    return [record_activity(edition, actor, {**payload, 'activity': code,
+        'request_id': base if index == 0 else uuid5(base, code)})
+        for index, code in enumerate(codes)]
 
 def check_reversal_dependencies(original):
     """Reverse earned bonuses before invalidating their prerequisite evidence."""

@@ -15,7 +15,7 @@ from django.test import TestCase, TransactionTestCase
 from rest_framework.exceptions import ValidationError
 from dic.test_participant_portal import PortalFixtures
 from dic.models import CampCheckIn, CampEdition, House, HouseAllocation, HouseScoreTransaction, DICAdminAuditEvent
-from dic.activity_scoring import record_activity, record_daily_batch
+from dic.activity_scoring import record_activity, record_daily_batch, record_daily_activity_batch
 from dic.activity_scoring_api import camper_scores, daily_summary
 from dic.scoring_services import reverse_score, combined_leaderboard, scoring_houses, record_score
 from .models import ActivityAward
@@ -266,6 +266,63 @@ class DailyAwardIntegrationTests(AwardFixtures, TestCase):
         self.assertEqual(camper_scores(self.item, 1)['total'], 5)
         self.assertEqual(camper_scores(other, 1)['total'], 5)
 
+    def test_individual_multi_activity_atomic_replay_and_house_binding(self):
+        payload = dict(activities=['D26I02', 'D26I04'], participant=self.item.participant_id,
+            house=self.house.pk, date=self.day, verified=True, request_id=uuid4())
+        rows = record_daily_activity_batch(self.edition, self.actor, payload)
+        self.assertEqual([created for _, created in rows], [True, True])
+        self.assertEqual(camper_scores(self.item, 1)['total'], 10)
+        replay = record_daily_activity_batch(self.edition, self.actor,
+            {**payload, 'activities': list(reversed(payload['activities']))})
+        self.assertEqual([created for _, created in replay], [False, False])
+        for changed in (
+            {'activities': ['D26I01', 'D26I03']}, {'note': 'changed'},
+            {'house': self.other_house.pk}, {'date': self.day - timedelta(days=1)},
+        ):
+            with self.assertRaises(ValidationError):
+                record_daily_activity_batch(self.edition, self.actor, {**payload, **changed})
+        for invalid in (
+            {'activities': ['D26I01', 'D26I04']},  # Second claim already exists: first rolls back.
+            {'activities': ['D26I01', 'D26I01']}, {'activities': ['D26H01']},
+            {'activities': ['D26I01'], 'house': self.other_house.pk},
+            {'activities': ['D26I01'], 'verified': False},
+        ):
+            with self.assertRaises(ValidationError):
+                record_daily_activity_batch(self.edition, self.actor,
+                    {**payload, 'request_id': uuid4(), **invalid})
+        self.assertEqual(ActivityAward.objects.count(), 2)
+        self.assertEqual(HouseScoreTransaction.objects.count(), 2)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 10)
+        self.assertEqual({row['activity'] for row in daily_summary(self.edition, self.day)['awards']},
+            {'D26I02', 'D26I04'})
+
+    def test_individual_multi_activity_api_permissions_and_readback(self):
+        from django.contrib.auth.models import Permission
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+        url = reverse('dic:operations-activity-scoring') + f'?edition={self.edition.pk}'
+        body = dict(activities=['D26I01', 'D26I03'], participant=str(self.item.participant_id),
+            house=self.house.pk, date=str(self.day), verified=True, request_id=str(uuid4()))
+        client = APIClient()
+        self.assertEqual(client.post(url, body, format='json').status_code, 403)
+        user = get_user_model().objects.create_user(username='synthetic-multi-award-staff', is_staff=True)
+        user.user_permissions.add(*Permission.objects.filter(content_type__app_label='dic',
+            codename__in=('can_view_dic_operations', 'can_view_dic_scores')))
+        client.force_login(user)
+        self.assertEqual(client.post(url, body, format='json').status_code, 403)
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='dic', codename='can_record_dic_scores'))
+        self.assertEqual(client.post(url, {**body, 'points': 999}, format='json').status_code, 400)
+        response = client.post(url, body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['count'], 2)
+        self.assertEqual(response.data['points'], 10)
+        self.assertEqual(len(response.data['daily']['awards']), 2)
+        self.assertIn('no-store', response['Cache-Control'])
+        replay = client.post(url, body, format='json')
+        self.assertEqual(replay.status_code, 200)
+        self.assertFalse(replay.data['created'])
+        self.assertEqual(HouseScoreTransaction.objects.count(), 2)
+
     def test_two_authorised_accounts_see_same_summary_without_private_fields(self):
         from django.contrib.auth.models import Permission
         from rest_framework.test import APIClient
@@ -381,3 +438,30 @@ class DailyAwardConcurrencyTests(AwardFixtures, TransactionTestCase):
         self.assertEqual(ActivityAward.objects.count(), 1)
         self.assertEqual(camper_scores(self.item, 1)['total'], 5)
         self.assertEqual(sum(HouseScoreTransaction.objects.values_list('points', flat=True)), 5)
+
+    def test_simultaneous_overlapping_individual_batches_never_partially_post(self):
+        from threading import Barrier
+        barrier = Barrier(2)
+        edition_id, pid, day, house_id, actor_id = (
+            self.edition.pk, self.item.participant_id, self.day, self.house.pk, self.actor.pk)
+
+        def submit(codes):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                record_daily_activity_batch(CampEdition.objects.get(pk=edition_id),
+                    get_user_model().objects.get(pk=actor_id),
+                    dict(activities=codes, participant=pid, house=house_id, date=day,
+                        verified=True, request_id=uuid4()))
+                return 'recorded'
+            except ValidationError:
+                return 'rejected'
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            result = list(executor.map(submit, [['D26I01', 'D26I02'], ['D26I02', 'D26I03']]))
+        self.assertCountEqual(result, ['recorded', 'rejected'])
+        self.assertEqual(ActivityAward.objects.count(), 2)
+        self.assertEqual(HouseScoreTransaction.objects.count(), 2)
+        self.assertEqual(camper_scores(self.item, 1)['total'], 10)

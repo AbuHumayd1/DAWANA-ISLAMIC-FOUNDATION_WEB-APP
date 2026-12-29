@@ -1071,3 +1071,23 @@ main.ops-login-page{box-sizing:border-box;display:grid;grid-template-columns:min
 .checkin-placeholder .checkin-placeholder-metric { height:72px; }
 .checkin-placeholder .checkin-placeholder-row { height:54px; }
 @media (prefers-reduced-motion:reduce) { .checkin-placeholder .ops-skeleton { animation:none; } }
+
+/* House-first entry: one compact roster and one focused scoring workspace. */
+.ops-app .individual-award-workspace { display:grid; gap:1rem; align-items:start; min-width:0; }
+.ops-app .individual-award-workspace h3 { margin:0 0 .65rem; font-size:1rem; }
+.ops-app .individual-award-roster h3 small { font-size:.8rem; color:var(--muted); margin-left:.35rem; }
+.ops-app .individual-award-roster .daily-award-member-list { padding:0; }
+.ops-app .individual-award-member { display:flex; align-items:center; justify-content:space-between; gap:.65rem; text-align:left; font:inherit; color:inherit; background:transparent; border:0; border-radius:8px; min-height:44px; padding:.6rem .75rem; cursor:pointer; }
+.ops-app .individual-award-member span { min-width:0; overflow-wrap:anywhere; }
+.ops-app .individual-award-member small { display:block; font-size:.78rem; opacity:.85; }
+.ops-app .individual-award-member strong { flex-shrink:0; font-variant-numeric:tabular-nums; font-size:.85rem; }
+.ops-app .individual-award-member[aria-pressed=true] { background:#103e30; color:#fff; }
+.ops-app .individual-award-member:focus-visible { outline:2px solid #B79B58; outline-offset:-2px; }
+.ops-app .individual-award-selection { min-width:0; }
+.ops-app .individual-award-selection .daily-award-categories { grid-template-columns:1fr; }
+.ops-app .individual-award-selection .daily-award-choice { border:0; background:var(--ops-soft, rgba(128,128,128,.09)); }
+.ops-app .individual-award-selection .daily-award-choice:has(input:checked) { outline:2px solid #B79B58; outline-offset:-2px; }
+.ops-app .individual-award-note { margin:.85rem 0; }
+.ops-app .individual-award-note summary { cursor:pointer; min-height:32px; }
+.ops-app .individual-award-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+@media(min-width:760px) { .ops-app .individual-award-workspace { grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr); } }

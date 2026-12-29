@@ -66,3 +66,21 @@ export function dailyAwardPayload(values, rule, members, houses, awards) {
   }
   return payload
 }
+
+// Roster order is stable and local to the selected house. UUIDs, not names,
+// identify campers even when two have the same name.
+export function individualHouseRoster(members, house) {
+  return members.filter(row => row.house === Number(house)).sort((a, b) =>
+    a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+}
+
+export function individualAwardPayload(values, activities, members, houses) {
+  if (!values.date || !houses.some(row => row.id === Number(values.house))) throw new Error('Choose a house and date.')
+  if (!individualHouseRoster(members, values.house).some(row => row.id === values.participant)) throw new Error('Choose a camper in this house.')
+  const selected = [...new Set(values.activities)].sort()
+  if (!selected.length || selected.length !== values.activities.length || selected.length > 4 ||
+      selected.some(code => !activities.some(rule => rule.code === code && rule.kind === 'individual' && rule.mode === 'daily_award'))) {
+    throw new Error('Choose the activities that apply.')
+  }
+  return { activities: selected, participant: values.participant, house: Number(values.house), date: values.date, verified: true, note: values.note.trim() }
+}
