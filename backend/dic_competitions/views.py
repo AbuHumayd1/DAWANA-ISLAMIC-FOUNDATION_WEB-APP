@@ -435,6 +435,8 @@ def valid_event_state(event, role, access=None):
         result.update(earned=True, timing=earned.settings(event.state))
         if role == 'host':
             result['timers'] = event.state.get('timers', {})
+            result['grading_mode'] = earned.grading_mode(event.state)
+            result['can_configure_grading'] = earned.can_configure_grading(event.state)
             result['completed_turns'] = [p for p in event.state['rounds'] if recitation.ready_to_mark(event.state,p)]
     result['rehearsal'] = event.state.get('rehearsal', False)
     if role == 'host':
@@ -1035,6 +1037,13 @@ class EventView(CompetitionOfficial):
         if event.kind == 'quran' and s.get('paused'):
             valid(a in ('issue', 'close_projector', 'close_judge_invite', 'resume', 'reset_open_play', 'end_early',
                         'configure_auto_tracking'), 'Resume the competition first.')
+        if a == 'configure_grading':
+            require_perm(request.user, 'host_event')
+            valid(not self.judge_only and event.kind == 'quran' and s.get('earned'),
+                  'Grading mode is available for earned Hifz only.')
+            if transition(earned.configure_grading, s, d.get('mode')):
+                persist(event, a, request.user, {'mode': d['mode']})
+            return self.get(request, pk)
         if s.get('earned'):
             if earned.expire(s, now):
                 persist(event, 'deadline')

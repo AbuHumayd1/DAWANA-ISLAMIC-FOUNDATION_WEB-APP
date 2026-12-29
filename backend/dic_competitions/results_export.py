@@ -83,7 +83,7 @@ def review_rows(event, category):
                         from .earned import scores as calculate, COST
                         sheet = r['sheets'].get(judge, {})
                         points = calculate(r, sheet) if judge in r['submissions'] else {}
-                        questions.append([*prefix, name, 'Saved' if points else 'Incomplete', 60,
+                        questions.append([*prefix, name, ('Saved · manual' if r.get('grading_mode') == 'manual' else 'Saved') if points else 'Incomplete', 60,
                                           *[points.get(k,'') for k in ('Memorisation','Tajweed','Fluency','Accuracy')]])
                         append_actions(prefix, name, 'Private', [dict(kind=k,cost=COST[k]) for k in sheet.get('errors',[])])
                         continue

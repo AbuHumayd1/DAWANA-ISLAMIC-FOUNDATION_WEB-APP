@@ -261,6 +261,8 @@ class HifzCompletionTests(PortalFixtures, TestCase):
             self.assertIsNone(opened['deadline'])
             self.assertNotIn('passage',player.get(play).data)
             post(staff,path,'finish_passage',entry='first',slot=slot,revision=opened['round_id'])
+        post(judge,desk,'configure_grading',expected=403,mode='manual')
+        post(staff,path,'configure_grading',mode='manual')
         post(staff,path,'call',entry='second')
         post(player,play,'select',expected=400,turn=turn,slot=0)
         self.assertEqual(player.get(play).data['current']['name'],'second')
@@ -280,3 +282,18 @@ class HifzCompletionTests(PortalFixtures, TestCase):
         self.assertNotEqual(fresh['versions'],versions)
         post(judge,desk,'confirm_sheet',entry='first',versions=fresh['versions'])
         self.assertEqual(staff.get(path).data['results'][0]['score'],0)
+        second_turn = player.get(play).data['turn']
+        post(player,play,'select',turn=second_turn,slot=0)
+        opened = post(staff,path,'open_selected',entry='second',slot=0,seconds=0)
+        post(staff,path,'configure_grading',mode='automatic',expected=400)
+        work = judge.get(desk).data['work'][0]
+        self.assertEqual(work['questions'][0]['grading_mode'],'manual')
+        self.assertNotIn('grading_mode',player.get(play).data)
+        post(judge,desk,'grade_sheet',entry='second',revision=opened['round_id'],sheet_version=0,
+             field='manual_marks',value=dict(Memorisation=50,Accuracy=17,Tajweed=9,Fluency=8))
+        self.assertEqual(judge.get(desk).data['work'][0]['questions'][0]['scores']['Memorisation'],50)
+        post(staff,path,'finish_passage',entry='second',slot=0,revision=opened['round_id'])
+        post(staff,path,'finish_contestant_early',entry='second')
+        versions = judge.get(desk).data['work'][0]['versions']
+        post(judge,desk,'confirm_sheet',entry='second',versions=versions)
+        self.assertEqual(staff.get(path).data['results'][0]['score'],84)
