@@ -76,21 +76,37 @@ export default function ParticipantPortal() {
   const [profile, setProfile] = useState(null)
   useLayoutEffect(() => {
     const html = document.documentElement
+    const route = document.querySelector('.cp-route')
+    if (!route) return undefined
+    const themeMeta = document.querySelector('meta[name="theme-color"]')
+    const originalThemeColour = themeMeta?.content
     html.classList.add('cw-portal-active')
+    let priorSurface, priorTheme
     const sync = () => {
-      const surface = document.querySelector('.cp-route .participant-portal')
+      // The authenticated workspace replaces the loading splash asynchronously.
+      // Its local theme changes independently of the global website appearance.
+      const surface = route.querySelector('.cp-experience[data-theme]') || route.querySelector('.participant-portal')
+      const mode = surface?.dataset.theme
+      if (surface === priorSurface && mode === priorTheme) return
+      priorSurface = surface; priorTheme = mode
       const background = surface ? getComputedStyle(surface).backgroundColor : ''
-      const fallback = !launchReady ? '#103e30' : authTheme === 'dark' ? '#0d1512' : '#F7F8F5'
+      const fallback = surface?.classList.contains('cw-launch-splash') ? '#103e30'
+        : mode === 'dark' ? '#0f211b' : '#faf7ef'
       const colour = background && background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent' ? background : fallback
       html.style.setProperty('--cw-viewport-bg', colour)
-      const theme = document.querySelector('meta[name="theme-color"]')
-      if (theme) theme.content = colour
+      if (themeMeta) themeMeta.content = colour
     }
     sync()
+    // Watch the rendered portal, not the unrelated root data-theme.
     const observer = new MutationObserver(sync)
-    observer.observe(html, {attributes:true,attributeFilter:['data-theme']})
-    return () => {observer.disconnect();html.classList.remove('cw-portal-active');html.style.removeProperty('--cw-viewport-bg')}
-  }, [launchReady, authTheme, profile])
+    observer.observe(route, {subtree:true, childList:true, attributes:true, attributeFilter:['data-theme']})
+    return () => {
+      observer.disconnect()
+      html.classList.remove('cw-portal-active')
+      html.style.removeProperty('--cw-viewport-bg')
+      if (themeMeta && originalThemeColour !== undefined) themeMeta.content = originalThemeColour
+    }
+  }, [])
   const [checking, setChecking] = useState(() => !participantSessionClosed() || oauthReturn(location.hash))
   const [orders, setOrders] = useState([])
   const [camperPhase, setCamperPhase] = useState('idle')
@@ -147,6 +163,8 @@ export default function ParticipantPortal() {
 
   const clearSensitive = useCallback(() => {
     deadline.current = null
+    // Keep the sign-in screen in the last explicitly selected camper theme.
+    try { setAuthTheme(window.localStorage.getItem('dic-camper-appearance') === 'dark' ? 'dark' : 'light') } catch { /* Keep the current theme if unavailable. */ }
     setProfile(null); setOrders([]); setCamperPhase('idle'); setCard(null); setChallenge(null)
     setSelection('')
     setCode(''); setContact(''); setReference(''); setRememberDevice(false); setLoginOpen(false); setBusy(false); setChecking(false)
@@ -363,7 +381,7 @@ export default function ParticipantPortal() {
 
   const replyCount = useCamperReplyCount(profile ? selectedCamper(orders, selection)?.participant.registration_item_id : null)
   if (!launchReady || (profile && camperPhase === 'loading')) return <LaunchSplash />
-  if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state"><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
+  if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state" data-theme={authTheme}><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
   const noticeBanner = notice && !retryUntil && <div className="cp-auth-toast" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>
   return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : !profile ? authTheme : undefined}>
     {!profile ? <>

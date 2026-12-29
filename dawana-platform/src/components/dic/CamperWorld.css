@@ -364,6 +364,20 @@
 .cp-route .cp-theme-switch[aria-pressed=true] .cp-theme-toggle i { transform:translateX(15px); }
 @media(max-width:699px) { .cp-route .cp-utility-options { width:min(15rem,calc(100vw - 2.5rem)); right:0; } }
 
+/* The light workspace must paint its own surface: the dark-green launch
+   canvas is not a light-mode background. Keep website and portal choices separate. */
+.cp-route .cp-experience[data-theme=light] {
+ --page:#faf8f2; --panel:#ffffff; --panel-soft:#f0f3ed; --panel-green:#eaf4ed;
+ --text-main:#263b31; --text-muted:#52665b; --heading:#124d37; --line:#c9d5cd;
+ --accent:#8c651c; --accent-bright:#f5cf76;
+ --brand-solid:#124d37; --brand-deep:#092f23; --brand-hover:#216447; --on-brand:#ffffff;
+ --success-text:#256342; --success-bg:#e5f3e9; --warning-text:#78551b; --warning-bg:#fcf1da;
+ --danger-text:#a13232; --danger-bg:#fceceb; --focus:#946710;
+ --canvas:var(--page); --surface:var(--panel-soft); --mint:var(--panel-green);
+ --ink:var(--text-main); --border:var(--line);
+ background:#faf7ef; color:#123e32; color-scheme:light; min-height:100dvh;
+}
+
 /* Camper-scoped theme: does not alter registration, main website or Operations. */
 .cp-route .cp-experience[data-theme=dark] {
  --heading:#e5f5ea; --text-main:#e4eee8; --text-muted:#aebdb3; --line:#3f5549;
