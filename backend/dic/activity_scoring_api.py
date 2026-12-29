@@ -23,7 +23,7 @@ from .scoring_services import require_scoring_staff, scoring_houses, combined_le
 class StrictInput(serializers.Serializer):
     def to_internal_value(self, data):
         if not isinstance(data, dict) or set(data) - set(self.fields):
-            raise ValidationError('Only the documented activity fields are accepted.')
+            raise serializers.ValidationError({'non_field_errors': ['Only the documented activity fields are accepted.']})
         return super().to_internal_value(data)
 
 
