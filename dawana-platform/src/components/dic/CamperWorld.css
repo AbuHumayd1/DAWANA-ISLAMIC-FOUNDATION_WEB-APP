@@ -551,3 +551,8 @@
   .cp-route .cw-header-switch[data-multiple] .camper-select-label { margin:0; }
   .cp-route .cw-header-switch[data-multiple] .camper-select-trigger { padding-inline:12px; }
 }
+/* Quiet, stable first-paint placeholders; populated panels remain visible during refresh. */
+.cp-route .cp-content-placeholder{display:grid;gap:12px;min-width:0;padding:12px 0;pointer-events:none}
+.cp-route .cp-content-placeholder>div{height:16px;border-radius:8px;background:currentColor;opacity:.085}
+.cp-route .cp-content-placeholder>div:nth-child(2n){width:76%}
+.cp-route .cp-content-placeholder>div:last-child{width:54%}

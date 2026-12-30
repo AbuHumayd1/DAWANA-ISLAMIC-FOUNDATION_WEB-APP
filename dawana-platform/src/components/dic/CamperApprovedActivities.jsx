@@ -1,3 +1,4 @@
+import { CamperPlaceholder } from './CamperReadContext'
 import { useEffect, useState } from 'react'
 import { resolveMediaUrl } from '../../services/mediaUrl'
 
@@ -23,7 +24,7 @@ export default function CamperApprovedActivities({ onNavigate }) {
   return <section className="cw-approved-activities" aria-label="Approved camp activities">
     <div className="cw-approved-heading"><span className="cp-kicker">DIC · EXPLORE</span><h1>Approved camp activities</h1>
       <p>Discover activities officially released for the camp. Your published daily programme is available separately in My Day.</p></div>
-    {state.status === 'loading' && <p role="status">Loading approved camp activities…</p>}
+    {state.status === 'loading' && <CamperPlaceholder label="Preparing approved activities"/>}
     {state.status === 'error' && <p role="alert">{state.message}</p>}
     {state.status === 'ready' && !state.activities.length && <p role="status">No activities have been approved for public display yet. Check back after new camp announcements.</p>}
     {state.status === 'ready' && !!state.activities.length && <div className="cw-approved-grid">{state.activities.map(activity =>

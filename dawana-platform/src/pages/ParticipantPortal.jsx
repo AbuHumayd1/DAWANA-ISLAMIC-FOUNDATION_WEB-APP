@@ -11,6 +11,7 @@ import DigitalIDPresentation from '../components/dic/DigitalIDPresentation'
 import { useCamperReplyCount } from '../services/welfareNotifications'
 import CamperInstall from '../components/dic/CamperInstall'
 import CamperFeedback from './CamperFeedback'
+import { CamperReadProvider } from '../components/dic/CamperReadContext'
 import CamperExperience from '../components/dic/CamperExperience'
 import CamperBrand from '../components/dic/CamperBrand'
 import { PortalLoginChoices } from '../components/dic/PortalPhase3'
@@ -53,8 +54,6 @@ function LaunchSplash() {
 export default function ParticipantPortal() {
   const location = useLocation()
   const navigate = useNavigate()
-  const [launchReady,setLaunchReady] = useState(false)
-  useEffect(()=>{const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;const timer=window.setTimeout(()=>setLaunchReady(true),reduced?0:1800);return()=>window.clearTimeout(timer)},[])
   const closeID=()=>{setCard(null);navigate('/dic/participant?view=me',{replace:true})}
   useLayoutEffect(() => {
     const manifest = document.createElement('link'); manifest.rel='manifest'; manifest.href='/dic-camper.webmanifest'; document.head.append(manifest)
@@ -380,7 +379,7 @@ export default function ParticipantPortal() {
   })
 
   const replyCount = useCamperReplyCount(profile ? selectedCamper(orders, selection)?.participant.registration_item_id : null)
-  if (!launchReady || (profile && camperPhase === 'loading')) return <LaunchSplash />
+  if (profile && camperPhase === 'loading' && !orders.length) return <LaunchSplash />
   if (profile && camperPhase === 'error') return <section className="participant-portal cp-empty-state" data-theme={authTheme}><CamperBrand /><h1>Could not load your campers</h1><p role="alert">{error}</p><button className="button" onClick={() => perform(load)} disabled={busy}>Retry camper lookup</button><button className="button" onClick={logout}>Sign out</button></section>
   const noticeBanner = notice && !retryUntil && <div className="cp-auth-toast" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>
   return <section className={`participant-portal ${profile ? 'cp-authenticated' : 'cp-auth'} ${card ? 'is-printing-card' : ''}`} data-theme={card ? cardTheme : !profile ? authTheme : undefined}>
@@ -405,7 +404,7 @@ export default function ParticipantPortal() {
     </> : <>
       {error && <p className="participant-error" role="alert">{error}</p>}
       {noticeBanner}
-      {card ? <ParticipantIDCard card={card} onClose={closeID} /> : new URLSearchParams(location.search).get('view') === 'feedback' && new URLSearchParams(location.search).has('channel') ? <CamperFeedback embedded replyCount={replyCount} selectedItemId={selectedCamper(orders, selection)?.participant.registration_item_id} /> : <CamperExperience replyCount={replyCount} orders={orders} selection={selection} onSelect={value => { access.invalidate(); setCard(null); setSelection(value) }} busy={busy} onOpenID={openID} onLogout={logout} onRefreshBookings={() => perform(load)} loggingOut={loggingOut} expiresAt={profile.expires_at} accountSettings={<PortalAccountSettings capabilities={capabilities} busy={busy} onVerify={() => recoverAccount('setup')} run={action => perform(ticket => action((path, body) => read(ticket, path, body)))} />} />}
+      <CamperReadProvider key={profile.expires_at+':'+(selectedCamper(orders, selection)?.participant.registration_item_id||'none')}>{card ? <ParticipantIDCard card={card} onClose={closeID} /> : new URLSearchParams(location.search).get('view') === 'feedback' && new URLSearchParams(location.search).has('channel') ? <CamperFeedback embedded replyCount={replyCount} selectedItemId={selectedCamper(orders, selection)?.participant.registration_item_id} /> : <CamperExperience replyCount={replyCount} orders={orders} selection={selection} onSelect={value => { access.invalidate(); setCard(null); setSelection(value) }} busy={busy} onOpenID={openID} onLogout={logout} onRefreshBookings={() => perform(load)} loggingOut={loggingOut} expiresAt={profile.expires_at} accountSettings={<PortalAccountSettings capabilities={capabilities} busy={busy} onVerify={() => recoverAccount('setup')} run={action => perform(ticket => action((path, body) => read(ticket, path, body)))} />} />}</CamperReadProvider>
     </>}
   </section>
 }

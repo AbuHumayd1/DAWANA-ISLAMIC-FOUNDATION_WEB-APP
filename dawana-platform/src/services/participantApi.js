@@ -72,6 +72,7 @@ async function sendBoundedRequest(path, body, { signal, notifyExpiry }) {
   } catch (error) {
     signal?.throwIfAborted()
     if (notifyExpiry && /participant session has expired/i.test(error.message)) window.dispatchEvent(new Event('participant-session-expired'))
+    else if (notifyExpiry && [401,403].includes(error.status) && typeof window !== 'undefined') window.dispatchEvent(new Event('participant-private-denied'))
     throw error
   }
 }

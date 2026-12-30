@@ -1,3 +1,4 @@
+import {CamperPlaceholder} from './CamperReadContext'
 import { useEffect, useState } from 'react'
 import { readApiResponse, readCsrfToken } from '../../services/apiResponse'
 import { emptyPresentation, presentationFields, presentationListState } from '../../services/presentationLibrary'
@@ -92,7 +93,7 @@ export default function PresentationLibrary({scope='public',embedded=false,learn
       {busy&&<div className="pl-progress"><progress aria-label="Upload progress" value={progress} max="100"/><span>{progress}%</span></div>}
       <button className="pl-primary" type="submit" disabled={busy}>{busy?'Saving…':'Save draft'}</button>
     </form>}
-    {loading&&!editing&&<p className="pl-loading" role="status">Loading presentations…</p>}
+    {loading&&!editing&&(scope==='camper'?<CamperPlaceholder label="Preparing presentations"/>:<p className="pl-loading" role="status">Loading presentations…</p>)}
     {data&&!editing&&!loading&&<>
       {!data.results.length&&<div className="pl-empty">
         {emptyLibrary&&editable?<><div className="pl-empty-mark"><SlideIcon/></div><div><span className="pl-kicker">First upload</span><h2>Opening Session Slides</h2><p>Add your slides to the library.</p><div className="pl-actions"><button className="pl-primary" type="button" onClick={()=>start(null,true)}>Upload opening session slides</button><button className="pl-secondary" type="button" onClick={()=>start(null)}>Upload another presentation</button></div></div></>:<><div className="pl-empty-mark"><SlideIcon/></div><div><ItemHeading>{filtered?'No matching presentations':'No presentations yet'}</ItemHeading>{filtered&&<button className="pl-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div></>}

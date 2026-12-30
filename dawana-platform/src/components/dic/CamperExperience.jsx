@@ -3,6 +3,7 @@ import { CamperGratitude } from "./Gratitude"
 import CamperQuran from './CamperQuran'
 import CamperKahoot from './CamperKahoot'
 import CamperInstall from './CamperInstall'
+import { CamperPlaceholder, useCamperPrefetch } from './CamperReadContext'
 import CamperDay, { useCamperDay } from './CamperDay'
 import CamperApprovedActivities from './CamperApprovedActivities'
 import CamperResources from './CamperResources'
@@ -48,7 +49,7 @@ export function ExperienceContent({ tab, participant: p, order, data, error, onN
   const tutor = p.registration_basis === 'tutor'
   const resolvedView = portalView(tab)
   const view = tutor && resolvedView === 'arena' ? 'me' : resolvedView
-  const scoreState = error ? <div className="participant-error" role="alert"><p>{error}</p><button className="cp-text-button" onClick={onRefresh}>Retry points</button></div> : !data ? <p className="cp-skeleton" role="status">Loading verified camp points…</p> : !data.ready ? <p className="participant-notice" role="status">{data.message}</p> : null
+  const scoreState = error ? <div className="participant-error" role="alert"><p>{error}</p><button className="cp-text-button" onClick={onRefresh}>Retry points</button></div> : !data ? <CamperPlaceholder label="Preparing camp points" rows={2}/> : !data.ready ? <p className="participant-notice" role="status">{data.message}</p> : null
   if (view === 'settings') return null
   if (view === 'gratitude' && !tutor) return <CamperGratitude key={p.registration_item_id} item={p.registration_item_id} />
   if (['learning','presentations','recordings'].includes(view)) return <CamperLearningResources key={p.registration_item_id} item={p.registration_item_id} view={view} onNavigate={onNavigate} Icon={PortalIcon} />
@@ -71,6 +72,7 @@ export default function CamperExperience({ orders, selection, onSelect, busy, on
   const dayResource = useCamperDay(selected?.participant.registration_item_id)
   const requestedTab = portalView(params.get('view'))
   const tab = selected?.participant.registration_basis === 'tutor' && requestedTab === 'arena' ? 'me' : requestedTab
+  useCamperPrefetch(['/feedback/options/',tab === 'feedback' && selected ? '/welfare/?item_id='+selected.participant.registration_item_id : null], Boolean(selected && ['explore','feedback'].includes(tab)))
   const timetableType = params.get('type') === 'food' ? 'food' : 'activities'
   const [camp, setCamp] = useState(null)
   const contentRef = useRef(null)

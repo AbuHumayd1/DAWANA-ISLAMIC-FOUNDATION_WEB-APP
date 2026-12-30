@@ -26,12 +26,12 @@ test('old direct links render one Learning Resources heading and the matching pr
     assert.match(html,/>Recordings<\/button>/)
     if(view==='recordings'){
       assert.match(html,/aria-pressed="true"[^>]*><svg[^>]*>[^]*?Recordings<\/button>/)
-      assert.match(html,/Loading recordings/)
+      assert.match(html,/aria-label="Preparing recordings"/)
       assert.doesNotMatch(html,/data-scope="camper"/)
     }else{
       assert.match(html,/data-scope="camper"/)
       assert.match(html,/Camp Presentations/)
-      assert.doesNotMatch(html,/Loading recordings/)
+      assert.doesNotMatch(html,/aria-label="Preparing recordings"/)
     }
     assert.doesNotMatch(html,/Participation certificate/)
   }

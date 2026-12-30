@@ -1,18 +1,15 @@
-import { useEffect,useState } from 'react'
-import { participantRequest } from '../../services/participantApi'
+import { CamperPlaceholder, useCamperRead } from './CamperReadContext'
 import { timetablePath } from '../../services/timetables'
 export function useCamperDay(item){
- const [state,setState]=useState({item:null,data:null,error:''}),[tick,setTick]=useState(0)
- useEffect(()=>{if(!item)return;const timer=setInterval(()=>{if(!document.hidden)setTick(v=>v+1)},30000);return()=>clearInterval(timer)},[item])
- useEffect(()=>{if(!item)return;const controller=new AbortController();Promise.all(['activities','food'].map(type=>participantRequest(timetablePath(item,type),undefined,{signal:controller.signal})))
- .then(data=>{if(!controller.signal.aborted)setState({item,data,error:''})}).catch(error=>{if(!controller.signal.aborted)setState(old=>({item,data:old.item===item?old.data:null,error:error.message}))});return()=>controller.abort()},[item,tick])
- return {state,retry:()=>setTick(v=>v+1)}
+ const activities=useCamperRead(item?timetablePath(item,'activities'):null,{poll:30000})
+ const food=useCamperRead(item?timetablePath(item,'food'):null,{poll:30000})
+ return {state:{item,data:activities.data&&food.data?[activities.data,food.data]:null,error:activities.error||food.error},retry:()=>{activities.retry();food.retry()}}
 }
 export default function CamperDay({item,compact=false,resource}){
  const local=useCamperDay(resource?null:item)
  const {state,retry}=resource||local
  if(state.item===item&&state.error&&!state.data)return <div className="cp-card" role="alert"><p>{state.error}</p><button type="button" onClick={retry}>Retry</button></div>
- if(state.item!==item||!state.data)return <section className="cp-day-loading" aria-busy="true" role="status"><p>Loading your day…</p><div/><div/><div/></section>
+ if(state.item!==item||!state.data)return <CamperPlaceholder label="Preparing your day"/>
  const [programme,food]=state.data
  const upcoming=programme.camp_state==='upcoming',completed=programme.camp_state==='completed'
  const noPublishedEntries = !programme.entries.length && !food.entries.length
