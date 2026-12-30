@@ -14,7 +14,8 @@ from rest_framework.response import Response
 from .launch_models import AcademicAssignment
 from .models import CampEnrollment, RegistrationOrderItem
 from .operations_api import OperationsBaseView
-from .participant_api import PortalView, authorized_grant
+from rest_framework.throttling import SimpleRateThrottle
+from .participant_api import COOKIE, PortalView, authorized_grant
 from .registration_scope import operational_eligibility
 
 
@@ -102,7 +103,27 @@ def projection(data):
     } if isinstance(result, dict) else None}
 
 
+class ExamNetworkThrottle(SimpleRateThrottle):
+    scope = "camper_exam_network"
+    rate = "1200/minute"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class ExamSessionThrottle(SimpleRateThrottle):
+    scope = "camper_exam_session"
+    rate = "30/minute"
+
+    def get_cache_key(self, request, view):
+        token = request.COOKIES.get(COOKIE, "")
+        identity = hashlib.sha256(token.encode()).hexdigest() if token else self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": identity}
+
+
 class CamperExams(PortalView):
+    throttle_classes = (ExamNetworkThrottle, ExamSessionThrottle)
+
     def get(self, request):
         try:
             item_id = int(request.query_params.get("item", ""))

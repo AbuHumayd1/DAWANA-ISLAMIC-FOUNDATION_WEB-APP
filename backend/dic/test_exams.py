@@ -76,3 +76,15 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["rows"], [{"name": "Test", "state": "submitted", "result": None}])
         self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"exam": 37, "action": "roster"})
+
+    def test_exam_session_throttle_is_separate_on_shared_wifi(self):
+        from .exams import COOKIE, ExamSessionThrottle, ExamNetworkThrottle
+        from rest_framework.test import APIRequestFactory
+        request = APIRequestFactory().get(self.path)
+        request.COOKIES[COOKIE] = "first-camper"
+        first = ExamSessionThrottle().get_cache_key(request, None)
+        shared = ExamNetworkThrottle().get_cache_key(request, None)
+        request.COOKIES[COOKIE] = "next-camper"
+        self.assertNotIn("first-camper", first)
+        self.assertNotEqual(ExamSessionThrottle().get_cache_key(request, None), first)
+        self.assertEqual(ExamNetworkThrottle().get_cache_key(request, None), shared)
