@@ -88,3 +88,39 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertNotIn("first-camper", first)
         self.assertNotEqual(ExamSessionThrottle().get_cache_key(request, None), first)
         self.assertEqual(ExamNetworkThrottle().get_cache_key(request, None), shared)
+
+    @patch("dic.exams.exchange")
+    def test_admin_links_only_catalogue_papers_and_closes_registration(self, exchange):
+        from .models import DICAdminAuditEvent
+        path = "/api/v1/dic/operations/exams/"
+        payload = {"action": "open", "group": self.assignment.academic_class_id,
+                   "exam": 42, "title": "forged"}
+        def save(**extra):
+            return self.client.post(path, {**payload, **extra}, content_type="application/json")
+        self.client.force_login(self.id_manager)
+        self.assertEqual(save().status_code, 403)
+        self.assertEqual(self.client.get(path+"?catalogue=1").status_code, 403)
+        exchange.assert_not_called()
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertIn(payload["group"], [c["id"] for c in self.client.get(path).json()["classes"]])
+        exchange.return_value = {"exams": [{"exam": 42, "title": "Real paper"}]}
+        self.assertEqual(save(exam=3).status_code, 400)
+        self.assertEqual(save(group=99999).status_code, 400)
+        self.assertEqual(save().json()["title"], "Real paper")
+        self.assertEqual(save().status_code, 200)
+        self.assertEqual(DICAdminAuditEvent.objects.filter(action="exam.registration").count(), 1)
+        other = AcademicClass.objects.create(edition=self.edition, name="Lower")
+        self.assertEqual(save(group=other.pk).status_code, 400)
+        self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1]["exam"], 42)
+        self.assertEqual(save(action="close").status_code, 200)
+        exchange.reset_mock()
+        self.assertEqual(self.command(exam=42).status_code, 400)
+        exchange.assert_not_called()
+        exchange.return_value = {"state": "open"}
+        self.assertEqual(self.command(exam=42, action="status").json()["state"], "closed")
+        exchange.return_value = {"state": "submitted", "result": {"marks": "12"}}
+        self.assertEqual(self.command(exam=42, action="status").json()["result"]["marks"], "12")
+        self.assignment.academic_class = other
+        self.assignment.save()
+        self.assertEqual(self.command(exam=42, action="status").status_code, 404)
