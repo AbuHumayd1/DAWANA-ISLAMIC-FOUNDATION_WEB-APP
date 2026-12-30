@@ -84,73 +84,148 @@ export default function ExamRoster() {
       }
     }
   }
-  return <section className="operations-panel">
-    <h1>Exams</h1>
-    <div className="exam-tools">
-      <div className="exam-actions">
-        <a className="button" href={workspace + '/new'} target="_blank" rel="noreferrer">Create exam in Madaar ↗</a>
-        <a href={workspace} target="_blank" rel="noreferrer">Upload to an existing exam ↗</a>
-        <button type="button" disabled={busy} onClick={() => { setData(null); setMessage(''); refresh(n => n + 1) }}>Refresh</button>
+  const connecting = papers === null || papers === 'waking'
+  const years = [...new Set(classes.map(c => c.year))]
+  const submitted = rows.filter(row => ['submitted', 'expired'].includes(row.state)).length
+  return <section className="exam-desk">
+    <div className="ed-bar ed-screen">
+      <h1>Exams</h1>
+      <div className="ed-actions">
+        <span className="ed-status" role="status" data-state={connecting ? 'waiting' : papers ? 'ready' : 'error'}>
+          {connecting ? 'Connecting to Madaar' : papers ? 'Madaar connected' : 'Madaar unavailable'}
+        </span>
+        <button className="ed-btn" disabled={busy || (connecting && index !== false)}
+          onClick={() => { setData(null); setMessage(''); refresh(n => n + 1) }}>
+          <Icon name="refresh"/>Refresh
+        </button>
       </div>
-      <details><summary>How to add teachers’ papers</summary>
+    </div>
+    <div className="ed-hero ed-screen">
+      <PaperArt/>
+      <h2>Prepare exam papers</h2>
+      <p>Create one Quick Exam per class. Add each teacher’s Word file to the same paper.</p>
+      <div className="ed-actions">
+        <a className="ed-btn ed-create" href={workspace + '/new'} target="_blank" rel="noreferrer">
+          <Icon name="plus"/>Create exam in Madaar<Icon name="external"/>
+        </a>
+        <a className="ed-btn ed-upload" href={workspace} target="_blank" rel="noreferrer">
+          <Icon name="upload"/>Upload to an existing exam<Icon name="external"/>
+        </a>
+      </div>
+      <details><summary><Icon name="help"/>How to add teachers’ papers<Icon name="down"/></summary>
         <ol>
-          <li>In Madaar, choose Daarul Islam Camp and select Quick Exam when creating each class paper. The delivery method is fixed.</li>
-          <li>Open Questions → Upload questions. Add one .docx at a time to the same exam. Review the answers or attach a separate .docx, .xlsx or .csv key. Approve and attach each batch.</li>
-          <li>Enable Quick Exam access, return here and refresh. Choose the paper and class to open registration.</li>
-          <li>Review and schedule in Madaar before campers start. Release results there when ready.</li>
+          <li>Choose Daarul Islam Camp in Madaar. Select <strong>Quick Exam</strong> when creating the exam. You can’t change the delivery method later.</li>
+          <li>Open Questions → Upload questions. Add one .docx at a time. Check the answers or attach a .docx, .xlsx or .csv answer key. Approve and attach each batch.</li>
+          <li>Enable Quick Exam access. Refresh this page, choose the paper and class, then open registration.</li>
+          <li>Review and schedule the exam in Madaar. Release results there when ready.</li>
         </ol>
       </details>
-      {message && <p role="status">{message}</p>}
-      {index === null && <p role="status">Checking classes…</p>}
-      {index === false && <p role="alert">Couldn’t load classes. Refresh to retry.</p>}
-      {index && <>
-        <h2>New registration</h2>
-        {!available.length && <p>{classes.length ? "Available classes · " + classes.map(groupName).join(" · ") : "No active classes. Check Camp Classes before opening registration."}</p>}
-        {papers === null && <p role="status">Checking Madaar…</p>}
-        {papers === false && <p role="alert">Couldn’t reach Madaar. Refresh to retry.</p>}
-        {papers === 'waking' && <p role="status">Madaar is starting up. Checking again automatically…</p>}
-        {papers?.papers && !available.length && <p>No new papers ready for registration. Upload a paper in Madaar and enable Quick Exam access, then refresh.</p>}
+    </div>
+    {message && <p className="ed-note ed-screen" role="status">{message}</p>}
+    {index === null && <p role="status">Loading camp classes…</p>}
+    {index === false && <p role="alert">Couldn’t load classes. Refresh to retry.</p>}
+    {index && <div className="ed-grid ed-screen">
+      <section className="ed-card">
+        <h2><Icon name="class"/>Open registration</h2>
+        {!classes.length && <p>No active classes. Check Camp Classes before opening registration.</p>}
+        {!available.length && years.map(year => <div key={year}>
+          <div className="ed-label">{year} classes</div>
+          <div className="ed-tags">{classes.filter(c => c.year === year).map(c => <span key={c.id}>{c.name}</span>)}</div>
+        </div>)}
+        {connecting && <p className="ed-note" role="status">{papers === 'waking'
+          ? 'Madaar is starting up. This can take about two minutes. We’ll check again automatically.'
+          : 'Checking for available papers…'}</p>}
+        {papers === false && <p role="alert">Couldn’t reach Madaar. Select Refresh to try again.</p>}
+        {papers?.papers && !available.length && <p className="ed-note">{exams.length ? 'All available papers are linked.' : 'No papers ready yet.'} Enable Quick Exam access in Madaar, then refresh here.</p>}
         {!!available.length && <>
-          <div className="exam-actions">
-            <label>Paper<select disabled={busy} value={paper} onChange={e => { selectPaper(e.target.value); selectGroup('') }}>
-              <option value="">Choose a paper</option>
-              {available.map(row => <option key={row.exam} value={row.exam}>{row.title} · #{row.exam}</option>)}
-            </select></label>
-            <label>Camp class<select disabled={busy} value={group} onChange={e => selectGroup(e.target.value)}>
-              <option value="">Choose a class</option>
-              {classes.map(row => <option key={row.id} value={row.id}>{groupName(row)}</option>)}
-            </select></label>
-            <button className="button" disabled={busy || !selected || !target} onClick={() => change(selected, target.id, 'open')}>Open registration</button>
-          </div>
+          <label>Paper<select disabled={busy} value={selected ? paper : ''} onChange={e => { selectPaper(e.target.value); selectGroup('') }}>
+            <option value="">Choose a paper</option>
+            {available.map(row => <option key={row.exam} value={row.exam}>{row.title} · #{row.exam}</option>)}
+          </select></label>
           {selected && <p>{selected.questions} questions · {selected.minutes} minutes · {selected.status}
             {selected.status !== 'scheduled' && ' · Schedule in Madaar before starting'}</p>}
+          <label>Camp class<select disabled={busy} value={target ? group : ''} onChange={e => selectGroup(e.target.value)}>
+            <option value="">Choose a class</option>
+            {classes.map(row => <option key={row.id} value={row.id}>{groupName(row)}</option>)}
+          </select></label>
+          <button className="ed-btn ed-primary" disabled={busy || !selected || !target} onClick={() => change(selected, target.id, 'open')}>Open registration</button>
         </>}
-        <h2>Registrations and results</h2>
-        {!exams.length ? <p>No exams connected.</p> : <div className="exam-actions">
-          <label>Exam<select disabled={busy} value={exam} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
+      </section>
+      <section className="ed-card">
+        <h2><Icon name="chart"/>Registrations and results</h2>
+        {!exams.length ? <div className="ed-empty">
+          <Icon name="paper"/><strong>No exams connected</strong>
+          <p>Open registration for a class to track campers, submissions and published scores here.</p>
+        </div> : <>
+          <label>Exam<select disabled={busy} value={linked ? exam : ''} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
             <option value="">Choose an exam</option>
-            {exams.map(row => <option key={row.exam} value={row.exam}>{row.title} · {groupName(classes.find(c => c.id === row.class))}</option>)}
+            {exams.map(row => <option key={row.exam} value={row.exam}>{row.title} · {groupName(classes.find(c => c.id === row.class))} · #{row.exam}</option>)}
           </select></label>
           {linked && <>
-            <a href={workspace + '/' + linked.exam} target="_blank" rel="noreferrer">Manage in Madaar ↗</a>
-            {linked.open === false ? <><span>Registration closed</span>
-              {papers?.papers?.some(p => p.exam === linked.exam) && <button disabled={busy} onClick={() => change(linked, linked.class, 'open')}>Reopen registration</button>}</>
-              : <button disabled={busy} onClick={() => change(linked, linked.class, 'close')}>Close registration</button>}
+            <div className="ed-actions">
+              <a className="ed-btn" href={workspace + '/' + linked.exam} target="_blank" rel="noreferrer">Manage in Madaar<Icon name="external"/></a>
+              {linked.open === false ? <><span>Registration closed</span>
+                {papers?.papers?.some(p => p.exam === linked.exam) && <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'open')}>Reopen registration</button>}</>
+                : <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'close')}>Close registration</button>}
+            </div>
+            {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
+            {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
+            {data === null && <p role="status">Checking registrations…</p>}
           </>}
-        </div>}
-      </>}
-    </div>
-    {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
-    {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
-    {exam && data === null && <p role="status">Checking registrations…</p>}
-    {data?.rows && <>
-      <h2>{data.title}</h2>
-      <p>{rows.length} registered · {rows.filter(row => ['submitted','expired'].includes(row.state)).length} submitted · {rows.filter(row => row.result).length} results released</p>
-      <button onClick={() => window.print()}>Print or save PDF</button>
-      <div style={{ overflowX: 'auto' }}><table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
+        </>}
+      </section>
+    </div>}
+    {linked && data?.rows && <section className="ed-card ed-register">
+      <div className="ed-bar"><div><h2>{data.title}</h2><p>{groupName(classes.find(c => c.id === linked.class))}</p></div>
+        <button className="ed-btn ed-screen" onClick={() => window.print()}>Print or save PDF</button>
+      </div>
+      <div className="ed-counts">
+        <span><strong>{rows.length}</strong>Registered</span>
+        <span><strong>{submitted}</strong>Submitted</span>
+        <span><strong>{rows.filter(row => row.result).length}</strong>Released</span>
+      </div>
+      {!rows.length ? <p>No campers registered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
         <tbody>{rows.map(({ name, state, result }, i) => <tr key={i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}</td>
-        </tr>)}</tbody></table></div>
-    </>}
+        </tr>)}</tbody></table>}
+    </section>}
   </section>
+}
+
+const paths = {
+  plus: 'M12 5v14M5 12h14',
+  external: 'M6 18 18 6M7 6h11v11',
+  upload: 'M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6',
+  refresh: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+  help: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.3-2 2.8m0 3h.01',
+  down: 'm6 9 6 6 6-6',
+  class: 'm2 9 10-5 10 5-10 5zM6 11v5q6 5 12 0v-5m4-2v7',
+  chart: 'M4 3v17h17M9 15v-4m5 4V5m5 10V8',
+  paper: 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4',
+}
+
+function Icon({ name }) {
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>
+}
+
+function PaperArt() {
+  return <svg aria-hidden="true" className="ed-art" viewBox="0 0 330 230" fill="none">
+    <g stroke="#9ad6b6" opacity=".23">{[72,94,116,138,160].map(r => <circle key={r} cx="185" cy="121" r={r}/>)}</g>
+    <rect x="108" y="50" width="108" height="141" rx="9" transform="rotate(-12 162 120)" fill="#86bda4"/>
+    <g transform="rotate(9 180 112)">
+      <rect x="128" y="38" width="108" height="146" rx="9" fill="#fffdf2"/>
+      <path d="M145 58h51" stroke="#18543e" strokeWidth="7" strokeLinecap="round"/>
+      <path d="M143 71h75" stroke="#bfd2bf" strokeWidth="3"/>
+      {[89,114,139].map(y => <g key={y} transform={'translate(150 '+y+')'}>
+        <circle r="6" stroke="#3d8267" strokeWidth="2"/>
+        <path d="M15 0h48m-48 7h33" stroke="#aec8bb" strokeWidth="3" strokeLinecap="round"/>
+      </g>)}
+      <path d="m146 88 4 4 9-11m-13 33 4 4 9-11" stroke="#1c7753" strokeWidth="3"/>
+    </g>
+    <g transform="rotate(34 228 137)">
+      <rect x="218" y="69" width="18" height="111" rx="4" fill="#edbe5c"/>
+      <path d="M218 177h18l-9 22z" fill="#f9dfae"/><path d="m224 192 3 7 3-7" fill="#192e26"/>
+      <path d="M218 84h18" stroke="#ffeac2" strokeWidth="6"/><path d="M231 88v89" stroke="#c98932" strokeWidth="5"/>
+    </g>
+  </svg>
 }
