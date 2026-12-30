@@ -69,18 +69,25 @@ function Exam({ item, exam, name }) {
 }
 
 export default function CamperExams({ item, name }) {
+  const [open, setOpen] = useState(false)
   const [exams, setExams] = useState(null)
   const [selected, select] = useState(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
+    if (!open) return
     const controller = new AbortController()
     participantRequest(endpoint + '?item=' + item, undefined, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setExams(data.exams) })
       .catch(() => { if (!controller.signal.aborted) setExams(false) })
     return () => controller.abort()
-  }, [item, retry])
+  }, [item, retry, open])
+  if (!open) return <section className="cp-card"><div className="cp-card-title">
+    <h2>Exams</h2><button className="cp-text-button" onClick={() => setOpen(true)}>My exams &amp; results →</button>
+  </div></section>
   return <section className="cp-card" id="exams">
-    <h2>Exams</h2>
+    <div className="cp-card-title"><h2>Exams</h2><button className="cp-text-button" onClick={() => {
+      setOpen(false); setExams(null); select(null)
+    }}>Close</button></div>
     {exams === false ? <button className="cp-text-button" onClick={() => setRetry(retry + 1)}>Retry exams</button>
       : !exams ? <p>Checking your class…</p>
       : !exams.length ? <p>No exams listed for your class yet.</p>

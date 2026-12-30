@@ -30,7 +30,14 @@ test('grouping preserves every allowed route once for all combinations of existi
     assert.equal(new Set(grouped).size, grouped.length)
   }
   assert.deepEqual(visibleOperationsGroups(user).map(group => group.label), ['Camp Overview','Participants & Registration','Camp Activities','Finance & Reports','Administration'])
-  assert.equal(navigation.length, 24)
+  assert.equal(navigation.length, 25)
+  for (const can_access_campsite of [true, false]) {
+    for (const exam_roster of [true, false]) {
+      const profile = { can_access_campsite, permissions: { classes: true, exam_roster } }
+      const exams = visibleOperationsGroups(profile).flatMap(group => group.items).filter(item => item.to.endsWith('/exams'))
+      assert.equal(exams.length, Number(can_access_campsite && exam_roster))
+    }
+  }
   assert.equal(visibleOperationsGroups({...user,permissions:{...user.permissions,gratitude:true}}).flatMap(group=>group.items).filter(item=>item.to.endsWith('/gratitude')).length,1)
   assert.equal(visibleOperationsNavigation({can_access_campsite:true,permissions:{competitions:false}}).some(item=>item.to.endsWith('/competitions')),false)
   const competitionUser = {can_access_campsite:true,permissions:{competitions:true}}
