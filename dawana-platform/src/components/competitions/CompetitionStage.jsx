@@ -98,11 +98,13 @@ function StageLeaderboard({ rows }) {
     return ()=>clearInterval(timer)
   },[pages])
   const shown=rows.slice(current*pageSize,(current+1)*pageSize)
+  const rowCount=Math.max(1,Math.ceil(shown.length/columns))
+  const fontSize=Math.max(10,Math.min(22,Math.floor((size.width-(columns-1)*6)/columns/15),Math.floor((size.height-(rowCount-1)*4)/rowCount/2)))
   return <div className="cc-fit-leaderboard">
     <div className="cc-fit-leaderboard-title"><h2>Leaderboard</h2><span>{rows.length} players</span></div>
-    <div ref={ref} className="cc-fit-leaderboard-grid" style={{'--board-columns':columns,'--board-rows':Math.max(1,Math.ceil(shown.length/columns))}} aria-label="Ranked players">
+    <div ref={ref} className="cc-fit-leaderboard-grid" style={{'--board-columns':columns,'--board-rows':rowCount,'--board-font':fontSize+'px'}} aria-label="Ranked players">
       {shown.map((row,i)=><div className={'cc-result'+(row.rank===1?' cc-rank-first':'')} key={row.label}>
-        <b>{String(row.rank??current*pageSize+i+1).padStart(2,'0')}</b><strong title={row.label}>{row.label}{!!row.movement&&<small> {row.movement>0?'↑':'↓'}{Math.abs(row.movement)}</small>}</strong><span>{row.score}</span>
+        <b>{String(row.rank??current*pageSize+i+1).padStart(2,'0')}</b><strong className={row.label.length>26?'cc-long-rank-label':undefined} title={row.label}>{row.label}{!!row.movement&&<small> {row.movement>0?'↑':'↓'}{Math.abs(row.movement)}</small>}</strong><span>{row.score}</span>
       </div>)}
       {!rows.length&&<p>No scores yet.</p>}
     </div>
