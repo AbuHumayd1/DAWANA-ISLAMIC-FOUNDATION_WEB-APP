@@ -1,0 +1,30 @@
+name: Verify public exam assets
+on:
+  push:
+    branches: [verify/public-exams-81ef059]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public deployment mime types without credentials
+        run: |
+          python - <<'PY'
+          from urllib.request import urlopen
+          import hashlib
+          failures = []
+          for path in ('dic/operations/exams','assets/index-fiKVp_bp.js','assets/Operations-1IdxPD1x.js','assets/ExamRoster-wP7wgcF_.js','assets/ExamRoster-CrWwcYQy.css'):
+              for host in ('dawanaislamicfoundation.org','544007de.dawana-islamic-foundation-web-app.pages.dev'):
+                  try:
+                      with urlopen('https://'+host+'/'+path,timeout=10) as response:
+                          b=response.read()
+                          mime=response.headers.get_content_type()
+                          print(host,path,response.status,mime,len(b),hashlib.sha256(b).hexdigest()[:16])
+                          if path.endswith('.js'): assert 'javascript' in mime
+                          elif path.endswith('.css'): assert 'css' in mime
+                          else: assert b'index-fiKVp_bp.js' in b
+                  except Exception as e:
+                      failures.append((host,path,str(e)))
+          assert not failures,failures
+          PY
