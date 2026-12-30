@@ -89,7 +89,7 @@ export default function ExamRoster() {
       </div>
       <details><summary>How to add teachers’ papers</summary>
         <ol>
-          <li>In Madaar, choose Daarul Islam Camp and create one exam per class.</li>
+          <li>In Madaar, choose Daarul Islam Camp and select Quick Exam when creating each class paper. The delivery method is fixed.</li>
           <li>Open Questions → Upload questions. Add one .docx at a time to the same exam. Review the answers or attach a separate .docx, .xlsx or .csv key. Approve and attach each batch.</li>
           <li>Enable Quick Exam access, return here and refresh. Choose the paper and class to open registration.</li>
           <li>Review and schedule in Madaar before campers start. Release results there when ready.</li>
