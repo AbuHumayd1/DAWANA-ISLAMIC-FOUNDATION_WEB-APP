@@ -1,0 +1,177 @@
+"""Camper exam gateway. Never take identity, contact details or a destination from the client."""
+import hashlib
+import hmac
+import json
+import os
+import re
+import time
+
+import requests
+from rest_framework import serializers
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from .launch_models import AcademicAssignment
+from .models import CampEnrollment, RegistrationOrderItem
+from .operations_api import OperationsBaseView
+from rest_framework.throttling import SimpleRateThrottle
+from .participant_api import COOKIE, PortalView, authorized_grant
+from .registration_scope import operational_eligibility
+
+
+class ExamUnavailable(APIException):
+    status_code = 503
+    default_detail = "Exams are temporarily unavailable. Please retry."
+
+
+def offerings():
+    try:
+        rows = json.loads(os.environ.get("DIC_MADAAR_EXAMS", "[]"))
+        if not isinstance(rows, list):
+            raise ValueError()
+        exams = {}
+        for row in rows:
+            if (not isinstance(row, dict) or any(type(row[key]) is not int or row[key] < 1
+                    for key in ("exam", "edition", "class")) or row["exam"] in exams
+                    or not isinstance(row["title"], str) or not row["title"].strip()):
+                raise ValueError()
+            exams[row["exam"]] = {key: row[key] for key in ("exam", "edition", "class", "title")}
+        return exams
+    except (TypeError, KeyError, ValueError):
+        raise ExamUnavailable()
+
+
+def origin(key):
+    value = os.environ.get(key, "").rstrip("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", value):
+        raise ExamUnavailable()
+    return value
+
+
+def exchange(command):
+    key = os.environ.get("DIC_MADAAR_KEY", "")
+    if len(key) < 32:
+        raise ExamUnavailable()
+    url = origin("DIC_MADAAR_API") + "/api/v1/quick-exam/portal/"
+    body = json.dumps(command, separators=(",", ":")).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.digest(key.encode(), f"portal-v1.dic.{stamp}.".encode()+body, "sha256").hex()
+    try:
+        response = requests.post(url, data=body, timeout=(3, 8), allow_redirects=False, headers={
+            "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
+        if response.status_code == 400 and command["action"] == "register":
+            raise ValidationError("Registration is unavailable. Contact the exam supervisor.")
+        if response.status_code != 200:
+            raise ExamUnavailable()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ExamUnavailable()
+        return data
+    except (requests.RequestException, ValueError):
+        raise ExamUnavailable()
+
+
+def eligible(request, item_id):
+    grant = authorized_grant(request)
+    item = RegistrationOrderItem.objects.select_related("participant", "order__edition").filter(
+        pk=item_id, order_id__in=[order.pk for order in grant.authorized_orders]
+    ).exclude(order__registration_basis="tutor").first()
+    if not item:
+        raise NotFound()
+    edition = item.order.edition
+    enrollment = CampEnrollment.objects.filter(participant=item.participant, edition=edition).first()
+    if enrollment is None:
+        enrollment = CampEnrollment(participant=item.participant, edition=edition, source_item=item)
+    if enrollment.source_item_id != item.pk or not operational_eligibility(enrollment)["eligible"]:
+        return item, {}
+    class_id = AcademicAssignment.objects.filter(edition=edition, participant=item.participant,
+        academic_class__edition=edition, academic_class__active=True).values_list("academic_class_id", flat=True).first()
+    return item, {k: row for k, row in offerings().items()
+                  if row["class"] == class_id and row["edition"] == edition.pk}
+
+
+class ExamCommand(serializers.Serializer):
+    item = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    exam = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    action = serializers.ChoiceField(choices=("status", "register", "launch"))
+
+
+def projection(data):
+    result = data.get("result")
+    return {"state": data.get("state"), "result": {
+        key: result.get(key) for key in ("marks", "total", "percentage", "grade")
+    } if isinstance(result, dict) else None}
+
+
+class ExamNetworkThrottle(SimpleRateThrottle):
+    scope = "camper_exam_network"
+    rate = "1200/minute"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class ExamSessionThrottle(SimpleRateThrottle):
+    scope = "camper_exam_session"
+    rate = "30/minute"
+
+    def get_cache_key(self, request, view):
+        token = request.COOKIES.get(COOKIE, "")
+        identity = hashlib.sha256(token.encode()).hexdigest() if token else self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": identity}
+
+
+class CamperExams(PortalView):
+    throttle_classes = (ExamNetworkThrottle, ExamSessionThrottle)
+
+    def get(self, request):
+        try:
+            item_id = int(request.query_params.get("item", ""))
+            if not 0 < item_id < 2**63:
+                raise ValueError()
+        except ValueError:
+            raise NotFound()
+        _, exams = eligible(request, item_id)
+        return Response({"exams": [{"exam": k, "title": row["title"]} for k, row in exams.items()]})
+
+    def post(self, request):
+        form = ExamCommand(data=request.data)
+        form.is_valid(raise_exception=True)
+        values = form.validated_data
+        item, exams = eligible(request, values["item"])
+        if values["exam"] not in exams:
+            raise NotFound()
+        subject = hashlib.sha256(f"dic-v1:{item.order.edition_id}:{item.participant_id}".encode()).hexdigest()
+        command = {"subject": subject, "exam": values["exam"], "action": values["action"]}
+        if command["action"] == "register":
+            command["name"] = item.participant.full_name
+        if command["action"] == "launch":
+            player = origin("DIC_MADAAR_PLAYER")
+            ticket = exchange(command).get("ticket")
+            if not isinstance(ticket, str) or not re.fullmatch("[a-zA-Z0-9_-]{43}", ticket):
+                raise ExamUnavailable()
+            return Response({"url": player + "/take-exam/portal#" + ticket})
+        data = exchange(command)
+        availability = data.get("availability") or {}
+        return Response({**projection(data), **{k: data.get(k) for k in ("title", "minutes", "starts", "ends")},
+                         "availability": {k: availability.get(k) for k in ("can_start", "can_resume", "message")}})
+
+
+class ExamRoster(OperationsBaseView):
+    def get(self, request):
+        if not request.user.is_superuser or not request.user.is_active or not request.user.is_staff:
+            raise PermissionDenied()
+        exams = offerings()
+        if "exam" not in request.query_params:
+            return Response({"exams": list(exams.values())})
+        try:
+            exam = int(request.query_params["exam"])
+        except ValueError:
+            raise NotFound()
+        if exam not in exams:
+            raise NotFound()
+        data = exchange({"exam": exam, "action": "roster"})
+        if not isinstance(data.get("rows"), list):
+            raise ExamUnavailable()
+        return Response({"title": data.get("title"), "rows": [
+            {"name": row["name"], **projection(row)} for row in data["rows"]]})

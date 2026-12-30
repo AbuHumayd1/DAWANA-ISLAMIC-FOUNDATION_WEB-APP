@@ -625,6 +625,7 @@ def _user_data(user):
             "competition_judge": user.has_perm('dic_competitions.judge_event'),
             "competition_bank": user.has_perm('dic_competitions.manage_bank'),
             "competition_review": user.has_perm('dic_competitions.approve_bank'),
+            "exam_roster": bool(user.is_superuser),
             "classes": user.has_perm('dic.manage_dic_classes'),
             "announcements": any(user.has_perm('dic.' + p) for p in ('manage_dic_announcements', 'publish_dic_announcements')),
             "edit_announcements": user.has_perm('dic.manage_dic_announcements'),

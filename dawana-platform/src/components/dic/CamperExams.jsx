@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from 'react'
+import { participantRequest } from '../../services/participantApi'
+
+const endpoint = '/exams/'
+const date = value => new Date(value).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })
+
+function Exam({ item, exam, name }) {
+  const [data, setData] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const pending = useRef(null)
+
+  async function run(action) {
+    if (pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true)
+    setError(false)
+    try {
+      const response = await participantRequest(endpoint, { item, exam, action }, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (action === 'launch') {
+        const url = new URL(response.url)
+        if (url.protocol !== 'https:' || url.pathname !== '/take-exam/portal') throw new Error()
+        window.location.assign(url.href)
+      } else setData(response)
+    } catch {
+      if (!controller.signal.aborted) { setError(true); setData(null) }
+    } finally {
+      if (pending.current === controller) { pending.current = null; setBusy(false) }
+    }
+  }
+  useEffect(() => {
+    run('status')
+    const refresh = () => { if (!document.hidden) run('status') }
+    window.addEventListener('pageshow', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    const timer = setInterval(refresh, 60000)
+    return () => {
+      pending.current?.abort()
+      pending.current = null
+      window.removeEventListener('pageshow', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+      clearInterval(timer)
+    }
+  }, [exam, item])
+
+  if (error) return <p role="alert">Exam unavailable. <button className="cp-text-button" onClick={() => run('status')}>Try again</button></p>
+  if (!data) return <p role="status">Checking exam access…</p>
+  const { state, result, availability } = data
+  const canEnter = availability.can_resume || availability.can_start
+  const submitted = ['submitted', 'expired'].includes(state)
+  return <article aria-busy={busy}>
+    <h3>{data.title}</h3>
+    <p>{name} · {data.minutes} minutes</p>
+    {data.starts && <p>Opens {date(data.starts)}</p>}
+    {data.ends && <p>Closes {date(data.ends)}</p>}
+    {state === 'open' ? <button className="button" disabled={busy} onClick={() => run('register')}>Register for exam</button>
+      : state === 'closed' ? <p>Registration closed</p>
+      : <>
+        {result ? <p role="status"><strong>{result.marks} / {result.total} · {result.percentage}% · {result.grade}</strong></p>
+          : <p>{submitted ? 'Submitted · Awaiting result release' : state === 'registered' ? 'Registered' : state.replaceAll('_', ' ')}</p>}
+        {canEnter ? <button className="button" disabled={busy} onClick={() => run('launch')}>
+          {availability.can_resume ? 'Resume exam' : submitted ? 'Start next attempt' : 'Start exam'}
+        </button> : !submitted && <p>{availability.message || 'Please check with your supervisor.'}</p>}
+      </>}
+    <button type="button" className="cp-text-button" disabled={busy} onClick={() => run('status')}>Refresh</button>
+  </article>
+}
+
+export default function CamperExams({ item, name }) {
+  const [open, setOpen] = useState(false)
+  const [exams, setExams] = useState(null)
+  const [selected, select] = useState(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    participantRequest(endpoint + '?item=' + item, undefined, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setExams(data.exams) })
+      .catch(() => { if (!controller.signal.aborted) setExams(false) })
+    return () => controller.abort()
+  }, [item, retry, open])
+  if (!open) return <section className="cp-card"><div className="cp-card-title">
+    <h2>Exams</h2><button className="cp-text-button" onClick={() => setOpen(true)}>My exams &amp; results →</button>
+  </div></section>
+  return <section className="cp-card" id="exams">
+    <div className="cp-card-title"><h2>Exams</h2><button className="cp-text-button" onClick={() => {
+      setOpen(false); setExams(null); select(null)
+    }}>Close</button></div>
+    {exams === false ? <button className="cp-text-button" onClick={() => setRetry(retry + 1)}>Retry exams</button>
+      : !exams ? <p>Checking your class…</p>
+      : !exams.length ? <p>No exams listed for your class yet.</p>
+      : selected ? <><button className="cp-text-button" onClick={() => select(null)}>All exams</button>
+        <Exam key={selected} item={item} exam={selected} name={name} /></>
+      : exams.map(row => <p key={row.exam}><button className="cp-text-button" onClick={() => select(row.exam)}>{row.title} →</button></p>)}
+  </section>
+}

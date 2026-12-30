@@ -166,6 +166,7 @@ const AftercampReport = lazy(() => import('./AftercampReport'))
 const TimetableOperations = lazy(() => import('./TimetableOperations'))
 const ClassesOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.ClassesOperations })))
 const AnnouncementsOperations = lazy(() => import('./CampManagement').then(m => ({ default: m.AnnouncementsOperations })))
+const ExamRoster = lazy(() => import('../components/operations/ExamRoster'))
 const CamperAccountRecovery = lazy(() => import('../components/operations/CamperAccountRecovery'))
 const CompetitionCentre = lazy(() => import('../components/competitions/CompetitionCentre'))
 
@@ -238,6 +239,7 @@ function Operations() {
         <Route path="registration-overview" element={<DashboardPage user={user} />} />
         <Route path="competitions/:section?/:eventId?" element={user.permissions.competitions ? <Suspense fallback={<p>Loading Competition Centre…</p>}><CompetitionCentre user={user} /></Suspense> : <EmptyState title="Competition permission required" />} />
         <Route path="timetables" element={user.permissions.timetables ? <TimetableOperations /> : <EmptyState title="Timetable permission required" />} />
+        <Route path="exams" element={user.can_access_campsite && user.permissions.exam_roster ? <ExamRoster key={user.id} /> : <EmptyState title="Exam administrator access required" />} />
         <Route path="classes" element={user.can_access_campsite && user.permissions.classes ? <ClassesOperations /> : <EmptyState title="Class management permission required" />} />
         <Route path="announcements" element={user.can_access_campsite && user.permissions.announcements ? <AnnouncementsOperations user={user} /> : <EmptyState title="Announcement permission required" />} />
         <Route path="headcount" element={user.can_access_campsite && user.permissions.check_in ? <CampHeadcount user={user}/> : <EmptyState title="Camp check-in permission required"/>} />

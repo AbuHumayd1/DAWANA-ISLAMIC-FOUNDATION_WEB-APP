@@ -1,3 +1,4 @@
+from .exams import CamperExams, ExamRoster
 from .ticket_api import CamperTicketsView, PaymentReturnTicketsView
 from .camp_release_api import CamperResourcesView,CamperRecordingView,CamperCertificateView
 from django.urls import path
@@ -78,6 +79,8 @@ from .arrival_registers import ArrivalMonitorView
 from .headcount_api import HeadcountView
 
 urlpatterns = [
+    path("participant/exams/", CamperExams.as_view()),
+    path("operations/exams/", ExamRoster.as_view()),
     path('operations/headcount/', HeadcountView.as_view(), name='operations-headcount'),
     path('operations/houses/<int:house_id>/documents/', HouseDocumentsView.as_view(), name='house-documents'),
     path('participant/tickets/', CamperTicketsView.as_view(), name='camper-tickets'),

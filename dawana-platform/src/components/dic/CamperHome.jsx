@@ -1,3 +1,4 @@
+import CamperExams from "./CamperExams"
 import CamperQuran from './CamperQuran'
 import CamperKahoot from './CamperKahoot'
 import { CamperPlaceholder, useCamperRead } from './CamperReadContext'
@@ -55,6 +56,7 @@ export default function CamperHome({ participant, data, scoreState, onNavigate, 
   return <>
     <section className="cp-welcome"><div className="cw-hero-copy"><span className="cp-kicker">DIC CAMPER WORLD</span><h1>As-salāmu ʿalaykum,<br /><span>{participant.name}.</span></h1><p>Welcome to your DIC experience.</p></div>{camp?.camp_start_date && camp?.camp_end_date ? <CamperWelcomeClock camp={camp} /> : <div className="cw-hero-art" aria-hidden="true"><span>✦</span><Icon name="camp" /><span>☾</span></div>}<div className="cp-hero-status"><span><Icon name="day" /><small>Your journey</small><strong>{campDayLabel(published.data)}</strong></span>{!tutor && <span><Icon name="points" /><small>Verified points</small><strong>{data?.ready ? data.total : 'Not yet available'}</strong></span>}<span><Icon name={tutor ? 'explore' : 'arena'} /><small>{tutor ? 'Your role' : 'Your house'}</small><strong>{tutor ? 'Camp tutor' : house || 'Awaiting house allocation'}</strong></span></div></section>
     {!tutor && <button type="button" className="cp-card cp-link-card gratitude-home-link" onClick={() => onNavigate('gratitude')}><span className="gratitude-home-icon"><Icon name="feedback" /></span><span><strong>Night of Gratitude</strong><small>Every blessing has a story.</small></span><span aria-hidden="true">→</span></button>}
+    {!tutor && participant.registration_item_id && <CamperExams key={participant.registration_item_id} item={participant.registration_item_id} name={participant.name} />}
     {!tutor && <CamperQuran key={"quran-"+participant.registration_item_id} participant={participant} />}
     {!tutor && <CamperKahoot key={"kahoot-"+participant.registration_item_id} participant={participant} />}
     <FeatureTiles onNavigate={onNavigate} Icon={Icon} tutor={tutor} />
