@@ -1,0 +1,13 @@
+.exam-tools { display: grid; gap: 1rem; margin-block: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.exam-tools :is(h2,p) { margin: 0; }
+.exam-tools h2 { font-size: 1.1rem; margin-top: .75rem; }
+.exam-tools summary { cursor: pointer; font-weight: 600; }
+.exam-tools li { margin-block: .5rem; }
+.exam-tools .exam-actions { display: flex; flex-wrap: wrap; gap: .875rem; align-items: center; }
+.exam-tools label { display: grid; flex: 1 1 15rem; gap: .4rem; min-width: 0; font-weight: 600; }
+.exam-tools select, .exam-tools button:not(.button) { min-width: 0; max-width: 100%; min-height: 44px; padding: .6rem .8rem; border: 1px solid currentColor; border-radius: .6rem; color: inherit; background: transparent; }
+.exam-tools select { width: 100%; }
+.exam-tools option { color: CanvasText; background: Canvas; }
+.exam-tools button { cursor: pointer; }
+.exam-tools button:disabled { opacity: .55; cursor: default; }
+@media print { .exam-tools { display: none; } }

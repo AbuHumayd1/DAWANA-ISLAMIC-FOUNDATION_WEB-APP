@@ -7,12 +7,13 @@ import re
 import time
 
 import requests
+from django.db import transaction
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from .launch_models import AcademicAssignment
-from .models import CampEnrollment, RegistrationOrderItem
+from .launch_models import AcademicAssignment, AcademicClass
+from .models import CampEnrollment, RegistrationOrderItem, CampEdition, DICAdminAuditEvent
 from .operations_api import OperationsBaseView
 from rest_framework.throttling import SimpleRateThrottle
 from .participant_api import COOKIE, PortalView, authorized_grant
@@ -36,6 +37,11 @@ def offerings():
                     or not isinstance(row["title"], str) or not row["title"].strip()):
                 raise ValueError()
             exams[row["exam"]] = {key: row[key] for key in ("exam", "edition", "class", "title")}
+        # The latest immutable decision for each paper is the complete binding.
+        decisions = DICAdminAuditEvent.objects.filter(
+            action="exam.registration", target_type="madaar_exam").order_by("pk")
+        for decision in decisions.values_list("details", flat=True):
+            exams[decision["exam"]] = decision
         return exams
     except (TypeError, KeyError, ValueError):
         raise ExamUnavailable()
@@ -144,6 +150,8 @@ class CamperExams(PortalView):
         subject = hashlib.sha256(f"dic-v1:{item.order.edition_id}:{item.participant_id}".encode()).hexdigest()
         command = {"subject": subject, "exam": values["exam"], "action": values["action"]}
         if command["action"] == "register":
+            if not exams[values["exam"]].get("open", True):
+                raise ValidationError("Registration is closed.")
             command["name"] = item.participant.full_name
         if command["action"] == "launch":
             player = origin("DIC_MADAAR_PLAYER")
@@ -152,18 +160,71 @@ class CamperExams(PortalView):
                 raise ExamUnavailable()
             return Response({"url": player + "/take-exam/portal#" + ticket})
         data = exchange(command)
+        if data.get("state") == "open" and not exams[values["exam"]].get("open", True):
+            data["state"] = "closed"
         availability = data.get("availability") or {}
         return Response({**projection(data), **{k: data.get(k) for k in ("title", "minutes", "starts", "ends")},
                          "availability": {k: availability.get(k) for k in ("can_start", "can_resume", "message")}})
 
 
+class LinkCommand(serializers.Serializer):
+    exam = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    group = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    action = serializers.ChoiceField(choices=("open", "close"))
+
+
+def catalogue():
+    papers = exchange({"action": "catalogue"}).get("exams")
+    if not isinstance(papers, list):
+        raise ExamUnavailable()
+    return papers
+
+
 class ExamRoster(OperationsBaseView):
-    def get(self, request):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
         if not request.user.is_superuser or not request.user.is_active or not request.user.is_staff:
             raise PermissionDenied()
+
+    def post(self, request):
+        form = LinkCommand(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        exam = data["exam"]
+        opened = data["action"] == "open"
+        if opened:
+            paper = next((row for row in catalogue() if row["exam"] == exam), None)
+            if not paper:
+                raise ValidationError("This paper is unavailable for registration.")
+        with transaction.atomic():
+            # Serialize concurrent assignments across editions, outside the network call.
+            list(CampEdition.objects.order_by("pk").select_for_update().values_list("pk", flat=True))
+            existing = offerings().get(exam)
+            if existing and existing["class"] != data["group"]:
+                raise ValidationError("This exam is already assigned to another class.")
+            if opened:
+                group = AcademicClass.objects.select_for_update().filter(pk=data["group"], active=True).first()
+                if not group:
+                    raise ValidationError("Choose an active camp class.")
+                row = {"exam": exam, "edition": group.edition_id, "class": group.pk,
+                       "title": paper["title"], "open": True}
+            elif existing:
+                row = {**existing, "open": False}
+            else:
+                raise NotFound()
+            if existing != row:
+                DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
+                    target_type="madaar_exam", target_id=str(exam), details=row)
+        return Response(row)
+
+    def get(self, request):
+        if "catalogue" in request.query_params:
+            return Response({"papers": catalogue()})
         exams = offerings()
         if "exam" not in request.query_params:
-            return Response({"exams": list(exams.values())})
+            groups = AcademicClass.objects.filter(active=True).select_related("edition").order_by("-edition__year", "name")
+            return Response({"exams": list(exams.values()), "classes": [
+                {"id": group.pk, "name": group.name, "year": group.edition.year} for group in groups]})
         try:
             exam = int(request.query_params["exam"])
         except ValueError:
