@@ -1,3 +1,4 @@
+import { downloadExamReport } from '../../services/examReport.js'
 import { examRead } from '../../services/examRead.js'
 import { useEffect, useRef, useState } from 'react'
 import { participantRequest } from '../../services/participantApi'
@@ -25,6 +26,7 @@ function Exam({ item, exam, name }) {
         ? await examRead('status', send, controller.signal, () => { setData(null); setWaking(true) })
         : await send()
       if (controller.signal.aborted) return
+      if (action === 'report') return downloadExamReport(response, exam)
       if (action === 'launch') {
         const url = new URL(response.url)
         if (url.protocol !== 'https:' || url.pathname !== '/take-exam/portal') throw new Error()
@@ -66,8 +68,11 @@ function Exam({ item, exam, name }) {
       : <>
         {result ? <p role="status"><strong>{result.marks} / {result.total} · {result.percentage}% · {result.grade}</strong></p>
           : <p>{submitted ? 'Submitted · Awaiting result release' : state === 'registered' ? 'Registered' : state.replaceAll('_', ' ')}</p>}
+        {result && <button type="button" className="button" disabled={busy} onClick={() => run('report')}>Download report sheet (PDF)</button>}
+        {canEnter && <p>In the hall, show your ID and the live code on your device to the invigilator.
+          Stay on the exam screen once you start. Repeated interruptions can submit your answers automatically.</p>}
         {canEnter ? <button className="button" disabled={busy} onClick={() => run('launch')}>
-          {availability.can_resume ? 'Resume exam' : submitted ? 'Start next attempt' : 'Start exam'}
+          Continue to hall check
         </button> : !submitted && <p>{availability.message || 'Please check with your supervisor.'}</p>}
       </>}
     <button type="button" className="cp-text-button" disabled={busy} onClick={() => run('status')}>Refresh</button>

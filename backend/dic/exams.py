@@ -12,6 +12,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from .exam_report import report_response
 from .launch_models import AcademicAssignment, AcademicClass
 from .models import CampEnrollment, RegistrationOrderItem, CampEdition, DICAdminAuditEvent
 from .operations_api import OperationsBaseView
@@ -65,6 +66,8 @@ def exchange(command):
     try:
         response = requests.post(url, data=body, timeout=(3, 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
+        if command["action"] == "admit" and response.status_code in (400, 403):
+            raise ValidationError("Check the camper and current hall code.")
         if response.status_code == 400 and command["action"] == "register":
             raise ValidationError("Registration is unavailable. Contact the exam supervisor.")
         if response.status_code != 200:
@@ -99,7 +102,7 @@ def eligible(request, item_id):
 class ExamCommand(serializers.Serializer):
     item = serializers.IntegerField(min_value=1, max_value=2**63-1)
     exam = serializers.IntegerField(min_value=1, max_value=2**63-1)
-    action = serializers.ChoiceField(choices=("status", "register", "launch"))
+    action = serializers.ChoiceField(choices=("status", "register", "launch", "report"))
 
 
 def projection(data):
@@ -149,6 +152,9 @@ class CamperExams(PortalView):
             raise NotFound()
         subject = hashlib.sha256(f"dic-v1:{item.order.edition_id}:{item.participant_id}".encode()).hexdigest()
         command = {"subject": subject, "exam": values["exam"], "action": values["action"]}
+        if command["action"] == "report":
+            row = exchange({**command, "action": "status"})
+            return report_response(exams[values["exam"]], item.participant.full_name, row)
         if command["action"] == "register":
             if not exams[values["exam"]].get("open", True):
                 raise ValidationError("Registration is closed.")
@@ -165,6 +171,13 @@ class CamperExams(PortalView):
         availability = data.get("availability") or {}
         return Response({**projection(data), **{k: data.get(k) for k in ("title", "minutes", "starts", "ends")},
                          "availability": {k: availability.get(k) for k in ("can_start", "can_resume", "message")}})
+
+
+class EntryCommand(serializers.Serializer):
+    action = serializers.ChoiceField(choices=("admit", "report"))
+    exam = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    entry = serializers.IntegerField(min_value=1, max_value=2**63-1)
+    code = serializers.RegexField(r"^[0-9]{8}$", required=False)
 
 
 class LinkCommand(serializers.Serializer):
@@ -187,6 +200,8 @@ class ExamRoster(OperationsBaseView):
             raise PermissionDenied()
 
     def post(self, request):
+        if isinstance(request.data, dict) and request.data.get("action") in ("admit", "report"):
+            return self.entry_command(request)
         form = LinkCommand(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
@@ -217,6 +232,29 @@ class ExamRoster(OperationsBaseView):
                     target_type="madaar_exam", target_id=str(exam), details=row)
         return Response(row)
 
+    def entry_command(self, request):
+        form = EntryCommand(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        exam, entry = data["exam"], data["entry"]
+        binding = offerings().get(exam)
+        if not binding:
+            raise NotFound()
+        if data["action"] == "report":
+            roster = exchange({"exam": exam, "action": "roster"})
+            row = next((r for r in roster.get("rows", []) if r.get("entry") == entry), None)
+            if not row:
+                raise NotFound()
+            return report_response(binding, row["name"], row)
+        if request.data.get("confirmed") is not True or not data.get("code"):
+            raise ValidationError("Verify the camper ID and device in person.")
+        until = exchange({**data, "officer": request.user.pk}).get("until")
+        if not until:
+            raise ExamUnavailable()
+        DICAdminAuditEvent.objects.create(actor=request.user, action="exam.admit",
+            target_type="madaar_exam", target_id=str(exam), details={"entry": entry, "until": until})
+        return Response({"until": until})
+
     def get(self, request):
         if "catalogue" in request.query_params:
             return Response({"papers": catalogue()})
@@ -235,4 +273,4 @@ class ExamRoster(OperationsBaseView):
         if not isinstance(data.get("rows"), list):
             raise ExamUnavailable()
         return Response({"title": data.get("title"), "rows": [
-            {"name": row["name"], **projection(row)} for row in data["rows"]]})
+            {"name": row["name"], **({"entry": row["entry"]} if row.get("entry") else {}), **projection(row)} for row in data["rows"]]})
