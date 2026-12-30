@@ -124,3 +124,40 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assignment.academic_class = other
         self.assignment.save()
         self.assertEqual(self.command(exam=42, action="status").status_code, 404)
+
+    @patch("dic.exams.exchange")
+    def test_hall_and_reports(self, exchange):
+        import base64
+        path = "/api/v1/dic/operations/exams/"
+        def send(**kwargs):
+            payload = {"action": "admit", "exam": 37, "entry": 8, **kwargs}
+            return self.client.post(path, payload, content_type="application/json")
+        self.client.force_login(self.id_manager)
+        self.assertEqual(send(code="01234567", confirmed=True).status_code, 403)
+        self.assertEqual(send(action="report").status_code, 403)
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertEqual(send(code="01234567").status_code, 400)
+        self.assertEqual(send(confirmed=True, code="123").status_code, 400)
+        self.assertEqual(send(exam=33, confirmed=True, code="01234567").status_code, 404)
+        exchange.assert_not_called()
+        exchange.return_value = {"until": "2026-12-31T09:00:00Z"}
+        self.assertEqual(send(confirmed=True, code="01234567", officer=0).status_code, 200)
+        exchange.assert_called_once_with({"exam": 37, "entry": 8, "action": "admit",
+                                          "officer": self.id_manager.pk, "code": "01234567"})
+        exchange.return_value = {"state": "submitted", "result": None}
+        self.assertEqual(self.command(action="report", result={"marks": 100}).status_code, 404)
+        row = {"entry": 8, "name": "Test", "state": "submitted",
+               "result": {"marks": "0", "total": "10", "percentage": "0"}}
+        exchange.return_value = row
+        response = self.command(action="report")
+        self.assertEqual(exchange.call_args.args[0]["action"], "status")
+        self.assertIn("no-store", response["Cache-Control"])
+        pdf = base64.b64decode(response.json()["pdf"])
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertIn(b"/Image", pdf)
+        exchange.return_value = {"rows": [row]}
+        self.assertEqual(send(action="report", entry=9).status_code, 404)
+        self.assertEqual(send(action="report").status_code, 200)
+        self.assignment.delete()
+        self.assertEqual(self.command(action="report").status_code, 404)

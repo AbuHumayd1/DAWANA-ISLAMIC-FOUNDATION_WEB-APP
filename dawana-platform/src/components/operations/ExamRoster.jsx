@@ -1,3 +1,4 @@
+import { downloadExamReport } from '../../services/examReport.js'
 import { examRead } from '../../services/examRead.js'
 import './exam-roster.css'
 import { useEffect, useRef, useState } from 'react'
@@ -184,9 +185,11 @@ export default function ExamRoster() {
         <span><strong>{submitted}</strong>Submitted</span>
         <span><strong>{rows.filter(row => row.result).length}</strong>Released</span>
       </div>
+      {rows.some(row => row.entry) && <HallCheck key={exam} exam={linked.exam} rows={rows}/>}
       {!rows.length ? <p>No campers registered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
-        <tbody>{rows.map(({ name, state, result }, i) => <tr key={i}>
-          <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}</td>
+        <tbody>{rows.map(({ name, state, result, entry }, i) => <tr key={entry || i}>
+          <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
+            {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}</td>
         </tr>)}</tbody></table>}
     </section>}
   </section>
@@ -228,4 +231,75 @@ function PaperArt() {
       <path d="M218 84h18" stroke="#ffeac2" strokeWidth="6"/><path d="M231 88v89" stroke="#c98932" strokeWidth="5"/>
     </g>
   </svg>
+}
+
+function HallCheck({ exam, rows }) {
+  const [entry, select] = useState('')
+  const [code, type] = useState('')
+  const [busy, wait] = useState(false)
+  const [message, show] = useState('')
+  const camper = rows.find(row => String(row.entry) === entry)
+  async function admit(e) {
+    e.preventDefault()
+    if (busy || !camper || !/^[0-9]{8}$/.test(code)) return
+    wait(true)
+    show('')
+    try {
+      const { until } = await postOperationsData('/exams/', {
+        action: 'admit', exam, entry: camper.entry, confirmed: true, code
+      })
+      const deadline = new Date(until).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos' })
+      show(camper.name + ' approved. Tap “Check approval” on this device and enter by ' + deadline + ' WAT.')
+      select('')
+    } catch {
+      show('Approval unconfirmed. Check approval on the device, then verify the name and current code before retrying.')
+    } finally {
+      type('')
+      wait(false)
+    }
+  }
+  return <form className="ed-hall ed-screen" onSubmit={admit}>
+    <h3>Exam hall check</h3>
+    <p>Check the camper’s ID in person. Read the code directly from the device they will use. Decline screenshots and forwarded codes.</p>
+    <div className="ed-actions">
+      <label>Camper<select required disabled={busy} value={entry} onChange={e => {
+        select(e.target.value); type(''); show('')
+      }}>
+        <option value="">Select camper</option>
+        {rows.filter(r => r.entry).map(r => <option key={r.entry} value={r.entry}>{r.name} · #{r.entry}</option>)}
+      </select></label>
+      <label>Live code<input required inputMode="numeric" autoComplete="off" pattern="[0-9]{8}" maxLength={8}
+        disabled={!entry || busy} placeholder="8 digits" value={code} onChange={e => type(e.target.value.replace(/[^0-9]/g, ''))}/></label>
+      <button className="ed-btn ed-primary" disabled={busy || !camper || code.length !== 8}>
+        {busy ? 'Checking…' : 'Confirm ID and admit'}
+      </button>
+    </div>
+    {message && <p role="status">{message}</p>}
+  </form>
+}
+
+function ReportButton({ exam, entry }) {
+  const [state, set] = useState('')
+  const pending = useRef(null)
+  useEffect(() => () => pending.current?.abort(), [exam, entry])
+  async function download() {
+    const controller = new AbortController()
+    pending.current = controller
+    set('busy')
+    try {
+      const data = await postOperationsData('/exams/', { action: 'report', exam, entry }, { signal: controller.signal })
+      if (!controller.signal.aborted) {
+        downloadExamReport(data, exam, entry)
+        set('')
+      }
+    } catch {
+      if (!controller.signal.aborted) set('error')
+    }
+  }
+  return <div className="ed-screen">
+    <button className="ed-btn" disabled={state === 'busy'} onClick={download}>
+      {state === 'busy' ? 'Preparing…' : 'Report PDF'}
+    </button>
+    {state === 'error' && <p role="alert">Report unavailable. Refresh the register.</p>}
+  </div>
 }
