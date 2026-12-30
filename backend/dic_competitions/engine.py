@@ -609,7 +609,13 @@ def projection(state, kind, role, now, access=None):
                 result['distribution'] = [sum(a['option'] == option for a in state['answers'].values()) for option in range(4)]
             if phase == 'leaderboard':
                 ranks = live_ranks(state)
-                result['leaderboard'] = [dict(state['players'][k], **ranks[k]) for k in list(ranks)[:5]]
+                # Only the shared stage needs the complete ranking. Keep the
+                # player payload compact and retain the existing top-five view.
+                keys = list(ranks) if role in ('host', 'display') else list(ranks)[:5]
+                result['leaderboard'] = [
+                    dict(label=state['players'][k]['label'], score=state['players'][k]['score'], **ranks[k])
+                    for k in keys
+                ]
             if phase in ('finale', 'finished'):
                 count = min(3, len(ordered))
                 result['podium_size'] = count
