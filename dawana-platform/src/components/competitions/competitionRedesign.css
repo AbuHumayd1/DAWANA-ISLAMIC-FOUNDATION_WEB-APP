@@ -499,3 +499,21 @@
   50%{background:#266c45;border-color:#c7edcc;box-shadow:0 0 30px #58bd7a66}
 }
 @media(prefers-reduced-motion:reduce){.cc-arena.cc-quest .cc-confirmed-correct,.cc-arena.cc-quest .cc-urgent{animation:none}}
+
+/* Shared live ranking: compact columns, not a nested scrolling list. */
+.cc-arena.cc-live.cc-fit-ranking {height:clamp(560px,72dvh,760px);min-height:0}
+.cc-public .cc-arena.cc-live.cc-fit-ranking,.cc-arena.cc-live.cc-fit-ranking:fullscreen {height:100dvh;min-height:0}
+.cc-arena.cc-fit-ranking .cc-stage-main {justify-content:flex-start;flex:1;min-height:0}
+.cc-fit-leaderboard {display:flex;flex-direction:column;flex:1;min-height:0;gap:.35rem}
+.cc-fit-leaderboard-title {display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.cc-fit-leaderboard-title h2 {margin:0;color:#f7f8f5;font-size:clamp(1.1rem,2cqw,1.8rem)}
+.cc-fit-leaderboard-title>span,.cc-fit-leaderboard-pages {font-size:.8rem;color:#d1bd8d}
+.cc-fit-leaderboard-grid {display:grid;flex:1;min-height:0;grid-template-columns:repeat(var(--board-columns),minmax(0,1fr));grid-template-rows:repeat(var(--board-rows),minmax(0,1fr));grid-auto-flow:column;gap:4px 6px}
+.cc-arena.cc-live .cc-fit-leaderboard-grid .cc-result {min-height:0;min-width:0;grid-template-columns:auto minmax(0,1fr) auto;gap:.45rem;padding:.18rem .48rem;border-radius:6px;font-size:clamp(.75rem,1.45cqw,1.4rem);line-height:1.12;border-color:#b79b5835;background:#10251c}
+.cc-arena.cc-live .cc-fit-leaderboard-grid .cc-result.cc-rank-first {border-color:#d5b973;background:#b79b582c}
+.cc-fit-leaderboard-grid .cc-result strong {font-size:inherit;line-height:1.12;overflow-wrap:anywhere}
+.cc-fit-leaderboard-grid .cc-result small {font-size:.8em;font-weight:500}
+.cc-fit-leaderboard-grid .cc-result span {font-variant-numeric:tabular-nums}
+.cc-fit-leaderboard-pages {display:flex;min-height:1.75rem;align-items:center;justify-content:center;gap:.75rem}
+.cc-fit-leaderboard-pages button {border:1px solid #b79b5855;background:#10251c;color:#f7f8f5;border-radius:5px;padding:.08rem .65rem;font-size:1.1rem}
+@media (max-width:720px) {.cc-arena.cc-live.cc-fit-ranking {height:max(560px,76dvh)}}

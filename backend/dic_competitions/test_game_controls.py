@@ -117,6 +117,11 @@ class GameControlTests(TestCase):
         def read():
             return engine.projection(s,'live','player',113,SimpleNamespace(pk=1))
         self.assertEqual(len(read()['leaderboard']),5)
+        for role in ('host', 'display'):
+            rows = engine.projection(s,'live',role,113)['leaderboard']
+            self.assertEqual(len(rows),7)
+            self.assertEqual(rows[:5],read()['leaderboard'])
+            self.assertTrue(all(set(row)=={'label','score','rank','movement'} for row in rows))
         self.assertEqual(read()['feedback']['rank'],2)
         engine.live_command(s,'start',114)
         for _ in range(3):
@@ -125,6 +130,24 @@ class GameControlTests(TestCase):
         self.assertNotIn('review',engine.projection(s,'live','display',116))
         self.assertEqual(read()['review']['rows'][0]['selected'],2)
         self.assertIsNone(engine.personal_review(s,'3')['rows'][0]['selected'])
+
+    def test_full_shared_leaderboard_is_ranked_and_not_sent_to_players(self):
+        for count in (21, 300):
+            s = engine.live_state([dict(id=1,correct=0,options=list('ABCD'),prompt='test')],10)
+            s.update(format='classic', players={
+                str(i): dict(label=f'Camper {i:03}', score=i*10) for i in range(count)
+            })
+            engine.live_command(s,'start',100)
+            self.assertNotIn('leaderboard',engine.projection(s,'live','display',101))
+            engine.live_command(s,'resolve',111)
+            self.assertNotIn('leaderboard',engine.projection(s,'live','display',111))
+            engine.live_command(s,'leaderboard',112)
+            for role in ('host','display'):
+                rows=engine.projection(s,'live',role,113)['leaderboard']
+                self.assertEqual(len(rows),count)
+                self.assertEqual([row['score'] for row in rows],sorted((p['score'] for p in s['players'].values()),reverse=True))
+                self.assertEqual([row['rank'] for row in rows],list(range(1,count+1)))
+            self.assertEqual(len(engine.projection(s,'live','player',113,SimpleNamespace(pk=1))['leaderboard']),5)
 
     def test_reverse_steal_once(self):
         s = dict(phase='reveal',scores=[0,5],direct=10,steal=5,history=[
