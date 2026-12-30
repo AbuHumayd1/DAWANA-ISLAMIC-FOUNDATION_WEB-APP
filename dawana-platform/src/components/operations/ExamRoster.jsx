@@ -1,3 +1,4 @@
+import PaperWizard from './PaperWizard.jsx'
 import { downloadExamReport } from '../../services/examReport.js'
 import { examRead } from '../../services/examRead.js'
 import './exam-roster.css'
@@ -8,6 +9,8 @@ const workspace = 'https://madaar.pages.dev/app/exams'
 const groupName = group => group ? group.year + ' · ' + group.name : 'Inactive class'
 
 export default function ExamRoster() {
+  const [uploading, setUploading] = useState(false)
+  const [started, setStarted] = useState(false)
   const [index, setIndex] = useState(null)
   const [papers, setPapers] = useState(null)
   const [exam, choose] = useState('')
@@ -103,24 +106,27 @@ export default function ExamRoster() {
     </div>
     <div className="ed-hero ed-screen">
       <PaperArt/>
-      <h2>Prepare exam papers</h2>
-      <p>Create one Quick Exam per class. Add each teacher’s Word file to the same paper.</p>
+      <h2>Create a class exam</h2>
+      <p>Combine teachers’ papers, check the answers and open registration here.</p>
       <div className="ed-actions">
-        <a className="ed-btn ed-create" href={workspace + '/new'} target="_blank" rel="noreferrer">
-          <Icon name="plus"/>Create exam in Madaar<Icon name="external"/>
-        </a>
+        <button className="ed-btn ed-create" disabled={!classes.length} onClick={() => { setStarted(true); setUploading(!uploading) }}>
+          <Icon name="upload"/>{uploading ? 'Hide upload' : 'Upload papers'}
+        </button>
         <a className="ed-btn ed-upload" href={workspace} target="_blank" rel="noreferrer">
-          <Icon name="upload"/>Upload to an existing exam<Icon name="external"/>
+          Advanced setup in Madaar<Icon name="external"/>
         </a>
       </div>
-      <details><summary><Icon name="help"/>How to add teachers’ papers<Icon name="down"/></summary>
-        <ol>
-          <li>Choose Daarul Islam Camp in Madaar. Select <strong>Quick Exam</strong> when creating the exam. You can’t change the delivery method later.</li>
-          <li>Open Questions → Upload questions. Add one .docx at a time. Check the answers or attach a .docx, .xlsx or .csv answer key. Approve and attach each batch.</li>
-          <li>Enable Quick Exam access. Refresh this page, choose the paper and class, then open registration.</li>
-          <li>Review and schedule the exam in Madaar. Release results there when ready.</li>
-        </ol>
-      </details>
+    </div>
+    <div className="ed-screen" hidden={!uploading}>
+      {started && <PaperWizard groups={classes}
+        send={(body, signal) => postOperationsData('/exams/', body, { signal })}
+        onPublished={row => {
+          setStarted(false)
+          setUploading(false)
+          choose(String(row.exam))
+          setMessage(row.title + ' · ' + row.count + ' questions. Registration is open. Verify each camper in the hall.')
+          refresh(n => n + 1)
+        }}/>}
     </div>
     {message && <p className="ed-note ed-screen" role="status">{message}</p>}
     {index === null && <p role="status">Loading camp classes…</p>}

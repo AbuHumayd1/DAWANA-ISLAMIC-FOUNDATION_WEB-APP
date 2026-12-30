@@ -161,3 +161,36 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(send(action="report").status_code, 200)
         self.assignment.delete()
         self.assertEqual(self.command(action="report").status_code, 404)
+
+    @patch("dic.exams.exchange")
+    def test_teacher_upload_and_publish(self, exchange):
+        from .models import DICAdminAuditEvent
+        path = "/api/v1/dic/operations/exams/"
+        self.client.force_login(self.id_manager)
+        def send(action, **extra):
+            data = {"action": action, "group": self.assignment.academic_class_id, **extra}
+            return self.client.post(path, data, content_type="application/json")
+        self.assertEqual(send("preview").status_code, 403)
+        self.assertEqual(send("publish", reviewed=True).status_code, 403)
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertEqual(send("publish", reviewed=False).status_code, 400)
+        self.assertEqual(send("publish", reviewed=True, group=9999999).status_code, 400)
+        exchange.assert_not_called()
+        exchange.return_value = {"questions": [{"text": "Sample"}], "warnings": []}
+        self.assertEqual(send("preview", format="pdf", content="test").json(), exchange.return_value)
+        self.assertFalse(DICAdminAuditEvent.objects.filter(action="exam.registration").exists())
+        exchange.return_value = {"exam": 65, "title": "Combined", "count": 2, "code": "secret"}
+        for _ in range(2):
+            response = send("publish", reviewed=True, officer=99, candidates=["wrong"], exam=1)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertNotIn("code", response.json())
+            payload = exchange.call_args.args[0]["paper"]
+            self.assertNotIn("candidates", payload)
+            self.assertNotIn("exam", payload)
+            self.assertEqual(payload["officer"], self.id_manager.pk)
+        binding = DICAdminAuditEvent.objects.get(action="exam.registration")
+        self.assertEqual(binding.details["exam"], 65)
+        self.assertNotIn("questions", binding.details)
+        self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1],
+                         {"exam": 65, "title": "Combined"})

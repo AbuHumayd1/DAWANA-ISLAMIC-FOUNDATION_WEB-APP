@@ -64,8 +64,12 @@ def exchange(command):
     stamp = str(int(time.time()))
     signature = hmac.digest(key.encode(), f"portal-v1.dic.{stamp}.".encode()+body, "sha256").hex()
     try:
-        response = requests.post(url, data=body, timeout=(3, 8), allow_redirects=False, headers={
+        response = requests.post(url, data=body, timeout=(3, 48 if command["action"] == "paper" else 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
+        if command["action"] == "paper" and response.status_code == 400:
+            error = response.json()
+            detail = error.get("detail") if isinstance(error, dict) else None
+            raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
         if command["action"] == "admit" and response.status_code in (400, 403):
             raise ValidationError("Check the camper and current hall code.")
         if response.status_code == 400 and command["action"] == "register":
@@ -200,6 +204,8 @@ class ExamRoster(OperationsBaseView):
             raise PermissionDenied()
 
     def post(self, request):
+        if isinstance(request.data, dict) and request.data.get("action") in ("preview", "publish"):
+            return self.paper(request)
         if isinstance(request.data, dict) and request.data.get("action") in ("admit", "report"):
             return self.entry_command(request)
         form = LinkCommand(data=request.data)
@@ -231,6 +237,42 @@ class ExamRoster(OperationsBaseView):
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
         return Response(row)
+
+    def paper(self, request):
+        if request.data["action"] == "preview":
+            paper = {k: request.data.get(k) for k in ("format", "content", "action")}
+            result = exchange({"action": "paper", "paper": paper})
+            if not isinstance(result.get("questions"), list):
+                raise ExamUnavailable()
+            return Response({"questions": result["questions"], "warnings": result.get("warnings", [])},
+                            headers={"Cache-Control": "private, no-store"})
+        group_id = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("group"))
+        group = AcademicClass.objects.filter(pk=group_id, active=True).first()
+        if not group or request.data.get("reviewed") is not True:
+            raise ValidationError({"detail": "Choose an active class and confirm your review."})
+        paper = {key: request.data.get(key) for key in (
+            "action", "title", "questions", "minutes", "starts", "ends", "release", "request_id", "reviewed")}
+        # Include the binding and officer in Madaar's retry fingerprint, never accept client identity.
+        paper.update(group=group.pk, edition=group.edition_id, officer=request.user.pk)
+        result = exchange({"action": "paper", "paper": paper})
+        exam = result.get("exam")
+        if (type(exam) is not int or exam <= 0 or not isinstance(result.get("title"), str)
+                or type(result.get("count")) is not int or not result["count"]):
+            raise ExamUnavailable()
+        with transaction.atomic():
+            CampEdition.objects.select_for_update().get(pk=group.edition_id)
+            if not AcademicClass.objects.select_for_update().filter(
+                    pk=group.pk, edition_id=group.edition_id, active=True).exists():
+                raise ValidationError({"detail": "This class changed. Check the exam list before continuing."})
+            row = {"exam": exam, "edition": group.edition_id, "class": group.pk,
+                   "title": result["title"], "open": True}
+            existing = offerings().get(exam)
+            if existing and existing != row:
+                raise ValidationError({"detail": "This paper already exists. Review the register."})
+            if not existing:
+                DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
+                    target_type="madaar_exam", target_id=str(exam), details=row)
+        return Response({**row, "count": result["count"]})
 
     def entry_command(self, request):
         form = EntryCommand(data=request.data)

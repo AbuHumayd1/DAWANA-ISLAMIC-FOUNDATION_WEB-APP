@@ -40,7 +40,7 @@
 .ops-app .exam-desk .ed-hero p { color:#dceee6!important; margin:6px 0 22px; max-width:60ch; }
 .exam-desk .ed-art { position:absolute; height:100%; width:32%; right:1%; top:0; z-index:-1; pointer-events:none; }
 .ops-app .exam-desk .ed-hero > :not(svg) { max-width:68%; }
-.ops-app.ops-executive .exam-desk a.ed-btn.ed-create { color:#103e30!important; background:#fff; border-color:#fff; }
+.ops-app.ops-executive .exam-desk :is(a,button).ed-btn.ed-create { color:#103e30!important; background:#fff; border-color:#fff; }
 .ops-app.ops-executive .exam-desk a.ed-btn.ed-upload { color:white!important; background:#144f3f; border-color:#96c4af; }
 .ops-app.ops-executive .exam-desk button.ed-btn.ed-primary { color:var(--ops-ex-on-accent)!important; background:var(--ed-green); border-color:var(--ed-green); }
 .ops-app.ops-executive .exam-desk .ed-btn:disabled { opacity:.62; cursor:default; }
