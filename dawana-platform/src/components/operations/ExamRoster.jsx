@@ -1,3 +1,4 @@
+import { examRead } from '../../services/examRead.js'
 import './exam-roster.css'
 import { useEffect, useRef, useState } from 'react'
 import { getOperationsData, postOperationsData } from '../../services/operationsApi'
@@ -22,13 +23,17 @@ export default function ExamRoster() {
     const { signal } = controller
     setIndex(null)
     setPapers(null)
-    function load(path, save) {
-      getOperationsData(path, { signal })
+    function load(path, save, catalogue = false) {
+      const fetchPage = () => getOperationsData(path, { signal })
+      const result = catalogue
+        ? examRead('catalogue', fetchPage, signal, () => setPapers('waking'))
+        : fetchPage()
+      result
         .then(payload => { if (!signal.aborted) save(payload) })
         .catch(() => { if (!signal.aborted) save(false) })
     }
     load('/exams/', setIndex)
-    load('/exams/?catalogue=1', setPapers)
+    load('/exams/?catalogue=1', setPapers, true)
     return () => controller.abort()
   }, [retry])
   useEffect(() => {
@@ -36,7 +41,7 @@ export default function ExamRoster() {
     if (!exam) return
     const controller = new AbortController()
     const { signal } = controller
-    getOperationsData('/exams/?exam=' + exam, { signal })
+    examRead('roster', () => getOperationsData('/exams/?exam=' + exam, { signal }), signal, () => setData('waking'))
       .then(payload => { if (!signal.aborted) setData(payload) })
       .catch(() => { if (!signal.aborted) setData(false) })
     return () => controller.abort()
@@ -103,7 +108,8 @@ export default function ExamRoster() {
         {!available.length && <p>{classes.length ? "Available classes · " + classes.map(groupName).join(" · ") : "No active classes. Check Camp Classes before opening registration."}</p>}
         {papers === null && <p role="status">Checking Madaar…</p>}
         {papers === false && <p role="alert">Couldn’t reach Madaar. Refresh to retry.</p>}
-        {papers && !available.length && <p>No new papers ready for registration. Upload a paper in Madaar and enable Quick Exam access, then refresh.</p>}
+        {papers === 'waking' && <p role="status">Madaar is starting up. Checking again automatically…</p>}
+        {papers?.papers && !available.length && <p>No new papers ready for registration. Upload a paper in Madaar and enable Quick Exam access, then refresh.</p>}
         {!!available.length && <>
           <div className="exam-actions">
             <label>Paper<select disabled={busy} value={paper} onChange={e => { selectPaper(e.target.value); selectGroup('') }}>
@@ -134,6 +140,7 @@ export default function ExamRoster() {
         </div>}
       </>}
     </div>
+    {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
     {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
     {exam && data === null && <p role="status">Checking registrations…</p>}
     {data?.rows && <>

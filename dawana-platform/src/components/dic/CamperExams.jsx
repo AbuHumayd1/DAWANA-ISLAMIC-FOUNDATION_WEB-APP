@@ -1,3 +1,4 @@
+import { examRead } from '../../services/examRead.js'
 import { useEffect, useRef, useState } from 'react'
 import { participantRequest } from '../../services/participantApi'
 
@@ -6,6 +7,7 @@ const date = value => new Date(value).toLocaleString('en-NG', { dateStyle: 'medi
 
 function Exam({ item, exam, name }) {
   const [data, setData] = useState(null)
+  const [waking, setWaking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const pending = useRef(null)
@@ -15,9 +17,13 @@ function Exam({ item, exam, name }) {
     const controller = new AbortController()
     pending.current = controller
     setBusy(true)
+    setWaking(false)
     setError(false)
     try {
-      const response = await participantRequest(endpoint, { item, exam, action }, { signal: controller.signal })
+      const send = () => participantRequest(endpoint, { item, exam, action }, { signal: controller.signal })
+      const response = action === 'status'
+        ? await examRead('status', send, controller.signal, () => { setData(null); setWaking(true) })
+        : await send()
       if (controller.signal.aborted) return
       if (action === 'launch') {
         const url = new URL(response.url)
@@ -46,7 +52,7 @@ function Exam({ item, exam, name }) {
   }, [exam, item])
 
   if (error) return <p role="alert">Exam unavailable. <button className="cp-text-button" onClick={() => run('status')}>Try again</button></p>
-  if (!data) return <p role="status">Checking exam access…</p>
+  if (!data) return <p role="status">{waking ? 'Madaar is starting up. Checking again automatically…' : 'Checking exam access…'}</p>
   const { state, result, availability } = data
   const canEnter = availability.can_resume || availability.can_start
   const submitted = ['submitted', 'expired'].includes(state)
