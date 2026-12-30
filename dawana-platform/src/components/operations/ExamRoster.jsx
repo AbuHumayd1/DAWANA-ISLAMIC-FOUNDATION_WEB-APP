@@ -100,9 +100,10 @@ export default function ExamRoster() {
       {index === false && <p role="alert">Couldn’t load classes. Refresh to retry.</p>}
       {index && <>
         <h2>New registration</h2>
+        {!available.length && <p>{classes.length ? "Available classes · " + classes.map(groupName).join(" · ") : "No active classes. Check Camp Classes before opening registration."}</p>}
         {papers === null && <p role="status">Checking Madaar…</p>}
         {papers === false && <p role="alert">Couldn’t reach Madaar. Refresh to retry.</p>}
-        {papers && !available.length && <p>No new papers ready for registration.</p>}
+        {papers && !available.length && <p>No new papers ready for registration. Upload a paper in Madaar and enable Quick Exam access, then refresh.</p>}
         {!!available.length && <>
           <div className="exam-actions">
             <label>Paper<select disabled={busy} value={paper} onChange={e => { selectPaper(e.target.value); selectGroup('') }}>
