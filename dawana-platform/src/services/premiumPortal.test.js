@@ -154,7 +154,7 @@ test('eligible OTP recovery controls appear only when delivery is configured', (
 test('food deep link and participant switch keep the real timetable item scope', () => {
   const html = render(experience.default, { orders: [order], expiresAt: '2026-12-23T12:00:00Z' }, '/dic/participant?view=day&type=food')
   assert.doesNotMatch(html, /aria-haspopup="listbox"/)
-  assert.match(html, /Loading your day/)
+  assert.match(html, /aria-label="Preparing your day"/)
   assert.match(html, /aria-current="page"[^>]*>.*My Day/s)
   const source = fs.readFileSync(new URL('../components/dic/CamperExperience.jsx', import.meta.url), 'utf8')
   assert.match(source, /key=\{selected.key\}/)

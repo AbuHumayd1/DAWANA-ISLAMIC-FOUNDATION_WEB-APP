@@ -35,3 +35,9 @@
 .camper-feedback-shell .cf-official-replies > div { background:#edf4e9; color:#173a2c; padding:12px; border-radius:12px; margin-block:8px; }
 .camper-feedback-shell[data-theme=dark] .cf-official-replies > div { background:#203d30; color:#e7f2ee; }
 @media(max-width:600px){.ops-welfare-alert-label{display:none}.ops-app .ops-welfare-alert{padding:6px 8px;gap:4px}}
+/* Prevent iOS focus zoom and let the keyboard scroll the form within the viewport. */
+@media(max-width:767px){
+ .ops-app .feedback-form{min-width:0;max-width:100%;box-sizing:border-box}
+ .ops-app .feedback-form :is(input,select,textarea),.camper-feedback :is(input,select,textarea){font-size:16px;box-sizing:border-box;max-width:100%;min-width:0}
+ .ops-app .feedback-form textarea{scroll-margin-block:16px 100px}
+}

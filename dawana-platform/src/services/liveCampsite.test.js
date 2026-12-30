@@ -5,7 +5,7 @@ const source = path => fs.readFileSync(new URL(path,import.meta.url),'utf8')
 test('live refresh is scoped to visible screens and rank differences use server ranks',()=>{
  const scores=source('../components/dic/CamperScores.jsx')
  assert.match(scores,/30000/)
- assert.match(scores,/!document.hidden/)
+ assert.match(source("../components/dic/CamperReadContext.jsx"),/!document.hidden/)
  assert.match(scores,/ranks.get\(row.house_id\)-row.rank/)
  assert.match(scores,/old\?\.path === path/)
  assert.match(source('../components/dic/CampUpdates.jsx'),/30000/)

@@ -92,7 +92,7 @@ test('all new visual rules are portal-scoped and pastel surfaces have readable d
 test('approved activities stay within Camper Explore and use only the moderated public showcase', () => {
   const html = render(experience.ExperienceContent,{tab:'activities',participant:p,order,onNavigate() {}})
   assert.match(html,/Approved camp activities/)
-  assert.match(html,/Loading approved camp activities/)
+  assert.match(html,/aria-label="Preparing approved activities"/)
   assert.doesNotMatch(html,/href="\/dic#showcase-activities-title"/)
   const source=fs.readFileSync(new URL('../components/dic/CamperApprovedActivities.jsx',import.meta.url),'utf8')
   assert.match(source,/\/dic\/showcase\//)

@@ -1,7 +1,6 @@
 import CamperQuran from './CamperQuran'
 import CamperKahoot from './CamperKahoot'
-import { useEffect, useState } from 'react'
-import { participantRequest } from '../../services/participantApi'
+import { CamperPlaceholder, useCamperRead } from './CamperReadContext'
 import { timetablePath } from '../../services/timetables'
 import { campDayLabel, todayProgramme } from '../../services/premiumPortal'
 import { campDate } from '../../services/dicPresentation'
@@ -10,30 +9,15 @@ import { useCampClock } from './CampCountdown'
 import './CamperWelcomeClock.css'
 
 function usePublishedActivities(item) {
-  const [state, setState] = useState(null), [revision, setRevision] = useState(0)
-  useEffect(() => {
-    const timer = window.setInterval(() => setRevision(value => value + 1), 60000)
-    return () => window.clearInterval(timer)
-  }, [])
-  useEffect(() => {
-    const controller = new AbortController()
-    participantRequest(timetablePath(item, 'activities'), undefined, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setState({ item, revision, data }) })
-      .catch(error => { if (!controller.signal.aborted) setState({ item, revision, error: error.message }) })
-    return () => controller.abort()
-  }, [item, revision])
-  return { data: state?.item === item && state?.revision === revision ? state.data : null,
-    error: state?.item === item && state?.revision === revision ? state.error : '',
-    retry: () => setRevision(value => value + 1) }
+ return useCamperRead(item?timetablePath(item,'activities'):null,{poll:30000})
 }
-
 export function ProgrammePreview({ data, error, onNavigate, onRetry }) {
   const entries = todayProgramme(data)
   const upcomingIndex = entries.findIndex(row => row.id === data?.current || row.id === data?.upcoming)
   const preview = entries.slice(Math.max(0, upcomingIndex), Math.max(0, upcomingIndex) + 2)
   return <section className="cp-card cp-programme"><div className="cp-card-title"><div><span className="cp-kicker">MAKE TODAY MEANINGFUL</span><h2>Today’s programme</h2></div><button onClick={() => onNavigate('day')}>View day</button></div>
     {error ? <div role="alert"><p>{error}</p><button className="cp-text-button" onClick={onRetry}>Retry programme</button></div>
-      : !data ? <p role="status">Loading published activities…</p>
+      : !data ? <CamperPlaceholder label="Preparing activities" rows={2}/>
         : entries.length ? <><p className="cp-date-label">{campDate(data.today)} · {data.timezone}</p><ol className="cp-programme-list">{preview.map(row => <li key={row.id}><div className="cp-programme-time">{row.time_label}{data.current === row.id && <small>Happening now</small>}{data.upcoming === row.id && <small>Up next</small>}</div><div><h3>{row.description || 'Activity details pending'}</h3>{row.location && <p>{row.location}</p>}{row.instructions && <p>{row.instructions}</p>}{row.certainty !== 'confirmed' && <small>Schedule subject to change</small>}</div><span className="cw-activity-star" aria-hidden="true">✧</span></li>)}</ol></>
           : <div className="cp-empty cp-empty-compact"><p>{data.camp_state === 'upcoming' ? 'Your daily activities will appear from 23 December 2026.' : data.camp_state === 'completed' ? 'The camp programme has concluded.' : 'No activities scheduled for today.'}</p><button className="cp-text-button" onClick={() => onNavigate('day')}>View camp programme</button></div>}
   </section>

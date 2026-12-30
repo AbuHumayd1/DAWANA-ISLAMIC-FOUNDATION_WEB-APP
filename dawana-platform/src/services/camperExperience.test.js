@@ -59,7 +59,7 @@ test('dedicated shell exposes five functional destinations and one selected camp
   assert.match(markup, /aria-label="Camper navigation"/)
   for (const label of ['Home', 'My Day', 'Arena', 'Explore', 'Me']) assert.ok(markup.includes(label))
   assert.equal((markup.match(/aria-current="page"/g) || []).length, 1)
-  assert.match(markup, /Loading verified camp points/)
+  assert.match(markup, /aria-label="Preparing camp points" aria-busy="true"/)
   assert.doesNotMatch(markup, /Notifications|unread|sessionid|qr_code/)
 })
 

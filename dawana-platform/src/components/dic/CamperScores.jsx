@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { participantRequest } from '../../services/participantApi'
+import { CamperPlaceholder, useCamperRead } from './CamperReadContext'
 import { camperScoringPath } from '../../services/activityScoring'
 
 export function CamperScorePanels({ data, onPage, onRefresh }) {
@@ -25,37 +25,26 @@ export function CamperScorePanels({ data, onPage, onRefresh }) {
 }
 
 export default function CamperScores({ item, children, destination }) {
-  const [state, setState] = useState(null), [pagination, setPagination] = useState({ destination, page: 1 }), [refresh, setRefresh] = useState(0)
-  if (pagination.destination !== destination) setPagination({ destination, page: 1 })
-  const page = pagination.destination === destination ? pagination.page : 1
-  const setPage = next => setPagination({ destination, page: next })
-  const path = camperScoringPath(item, page)
-  const shouldLoad = !children || ['home','arena','houses','points'].includes(destination)
-  const previous = useRef(null)
-  useEffect(() => {
-    if (!['home','arena','houses','points'].includes(destination)) return
-    const timer = window.setInterval(() => { if (!document.hidden) setRefresh(value => value + 1) }, 30000)
-    return () => window.clearInterval(timer)
-  }, [destination])
-  useEffect(() => {
-    if (!shouldLoad) return undefined
-    const controller = new AbortController()
-    participantRequest(path, undefined, { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) {
-        const old = previous.current
-        const ranks = new Map(old?.path === path ? old.rows.map(row => [row.house_id,row.rank]) : [])
-        const rows = data.standings_ready && Array.isArray(data.standings) ? data.standings : []
-        const movement = Object.fromEntries(rows.filter(row => ranks.has(row.house_id)).map(row => [row.house_id,ranks.get(row.house_id)-row.rank]))
-        previous.current = data.standings_ready ? {path,rows} : null
-        setState({ path, refresh, data: {...data, movement}, updatedAt: Date.now() })
-      }
-    }).catch(error => {
-      if (!controller.signal.aborted) setState({ path, refresh, error: error.message })
-    })
-    return () => controller.abort()
-  }, [path, refresh, shouldLoad])
-  if (children) return children({ data: state?.path === path ? state.data : null, error: state?.path === path ? state.error : '', onPage: setPage, onRefresh: () => setRefresh(value => value + 1) })
-  if (state?.path !== path || state?.refresh !== refresh) return <section className="camper-score-section" aria-busy="true"><h2>Camp points</h2><p role="status">Loading your verified points…</p></section>
-  if (state.error) return <section className="camper-score-section"><h2>Camp points</h2><p className="participant-error" role="alert">{state.error}</p><button type="button" className="button" onClick={() => setRefresh(value => value + 1)}>Retry points</button></section>
-  return <CamperScorePanels data={state.data} onPage={setPage} onRefresh={() => setRefresh(value => value + 1)} />
+  const [pagination,setPagination]=useState({destination,page:1})
+  if(pagination.destination!==destination)setPagination({destination,page:1})
+  const page=pagination.destination===destination?pagination.page:1
+  const setPage=next=>setPagination({destination,page:next})
+  const path=camperScoringPath(item,page)
+  const shouldLoad=!children||['home','arena','houses','points'].includes(destination)
+  const resource=useCamperRead(shouldLoad?path:null,{poll:30000})
+  const previous=useRef(null),[state,setState]=useState(null)
+  useEffect(()=>{
+    if(!resource.data)return
+    const data=resource.data,old=previous.current
+    const ranks=new Map(old?.path === path ? old.rows.map(row=>[row.house_id,row.rank]):[])
+    const rows=data.standings_ready&&Array.isArray(data.standings)?data.standings:[]
+    const movement=Object.fromEntries(rows.filter(row=>ranks.has(row.house_id)).map(row=>[row.house_id,ranks.get(row.house_id)-row.rank]))
+    previous.current=data.standings_ready?{path,rows}:null
+    setState({path,source:data,movement})
+  },[path,resource.data])
+  const data=resource.data?{...resource.data,movement:state?.path===path&&state.source===resource.data?state.movement:{}}:null
+  if(children)return children({data,error:resource.error,onPage:setPage,onRefresh:resource.retry})
+  if(resource.error)return <section className="camper-score-section"><h2>Camp points</h2><p role="alert">{resource.error}</p><button type="button" className="button" onClick={resource.retry}>Retry points</button></section>
+  if(!data)return <section className="camper-score-section"><h2>Camp points</h2><CamperPlaceholder label="Preparing verified points"/></section>
+  return <CamperScorePanels data={data} onPage={setPage} onRefresh={resource.retry}/>
 }
