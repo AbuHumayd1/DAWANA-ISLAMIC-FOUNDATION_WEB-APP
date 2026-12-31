@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { participantRequest, participantDeliveryOptions } from './participantApi.js'
+import { participantRequest, participantDeliveryOptions, primeParticipantCsrf } from './participantApi.js'
 import { createServer } from 'vite'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -170,4 +170,21 @@ test('issued ID presentation renders separate protected staff and participant do
     assert.match(html, /aria-pressed="true"/)
     assert.doesNotMatch(html, /<iframe/)
   }
+})
+
+test('exam entry reuses one mounted-workspace CSRF warm-up without extra mutation roundtrips', async () => {
+  const original = globalThis.fetch, calls = []
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options })
+    return Response.json(url.endsWith('/csrf/') ? { csrfToken: 'fresh-exam-csrf' } : { url: 'https://example.test' })
+  }
+  try {
+    const token = await primeParticipantCsrf(new AbortController().signal)
+    await participantRequest('/exams/', { item: 1, exam: 2, action: 'launch' }, { csrfToken: token })
+    assert.equal(calls.length, 2)
+    assert.match(calls[0].url, /auth\/csrf\/$/)
+    assert.equal(calls[1].options.headers.get('X-CSRFToken'), 'fresh-exam-csrf')
+    assert.equal(calls[1].options.cache, 'no-store')
+    assert.equal(calls[1].options.credentials, 'include')
+  } finally { globalThis.fetch = original }
 })
