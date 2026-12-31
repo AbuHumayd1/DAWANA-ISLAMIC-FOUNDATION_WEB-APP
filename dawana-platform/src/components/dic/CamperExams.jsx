@@ -151,9 +151,15 @@ export default function CamperExams({ item }) {
       {combined.state === 'released' && combined.result ? <>
         <small>{combined.result.year} · {combined.result.class}</small>
         {combined.current_pending && <p>Your new class result is still awaiting release.</p>}
-        <strong className="cp-final-score">{combined.result.marks} / {combined.result.total} · {combined.result.percentage}%</strong>
-        <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
-          <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>
+        {combined.revision_pending && <p>A revised report is awaiting release. Your last published result is shown below.</p>}
+        <div className="cp-final-summary"><div><small>Overall score</small><strong className="cp-final-score">{combined.result.score ?? combined.result.percentage} / 100</strong></div>
+          {combined.result.grade && <div className="cp-final-grade"><small>Grade</small><strong>{combined.result.grade}</strong></div>}</div>
+        <small>Raw marks: {combined.result.marks} / {combined.result.total}</small>
+        {combined.result.subjects ? <div className="cp-result-breakdown">
+          {combined.result.subjects.map((subject,i) => <div key={i}><span>{subject.name}<small>{subject.marks} / {subject.total} raw</small></span>
+            <strong>{subject.score} / 100 · {subject.grade}</strong></div>)}</div>
+          : <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
+            <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>}
         <button className="cp-exam-primary" disabled={reportBusy} onClick={combinedPDF}>{reportBusy ? 'Preparing…' : 'Download final report'}</button>
       </> : <p>Results will appear after they are released.</p>}
       {reportError && <p role="alert">{reportError}</p>}

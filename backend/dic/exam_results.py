@@ -12,6 +12,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 
 from .exam_result_models import ExamProgramme, ExamProgrammeMark
+from . import exam_subjects
 from .launch_models import AcademicAssignment, AcademicClass
 from .models import CampEnrollment, CampEdition, DICAdminAuditEvent
 from .operations_api import OperationsBaseView
@@ -108,12 +109,13 @@ def paper_held(exam):
 
 def paper_hidden(exam, class_id):
     return paper_held(exam) or bool(class_id and any(
-        exam in papers for papers in ExamProgramme.objects.filter(group_id=class_id).values_list("papers", flat=True)))
+        exam in exam_subjects.selected_papers(papers) for papers in ExamProgramme.objects.filter(group_id=class_id).values_list("papers", flat=True)))
 
 
-def raw_roster(request, exam):
+def raw_roster(request, exam, *, breakdown=False):
     from .exams import exchange, ExamUnavailable
-    data = exchange({"action": "assessment_roster", "exam": exam, "officer": request.user.pk})
+    data = exchange({"action": "assessment_roster", "exam": exam, "officer": request.user.pk,
+                     **({"breakdown": True} if breakdown else {})})
     if not isinstance(data.get("rows"), list) or type(data.get("held")) is not bool:
         raise ExamUnavailable()
     return data
@@ -124,21 +126,41 @@ def publication_hash(group_id, participant_id, result):
         ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def released_revision(snapshot):
+    return snapshot.get("revision", 0) if snapshot is not None else -1
+
+
+def protected_components(components, record):
+    if not record or record.released is None:
+        return []
+    return [c["id"] for c in components if c.get("added_revision", 0) <= released_revision(record.released)]
+
+
 def get_workspace(request, group, plan):
     papers = scoped_papers(group)
-    selected = plan.papers if plan else []
+    configuration = exam_subjects.config(plan.papers if plan else [])
+    selected = configuration["selected"]
+    mapped = configuration["version"] == 2
+    revision = configuration.get("revision", 1 if mapped else 0)
     oral = plan.oral_components if plan else []
     saved = {row.participant_id: row for row in plan.marks.all()} if plan else {}
     people = eligible_people(group)
     from .exams import ExamUnavailable
     rosters = {}
+    question_lists = {}
     unavailable = []
     for exam in selected:
         if exam not in papers:
             unavailable.append(str(exam))
             continue
         try:
-            data = raw_roster(request, exam)
+            data = raw_roster(request, exam, breakdown=mapped)
+            if mapped:
+                questions, digest = exam_subjects.question_metadata(data)
+                mapping = configuration["mappings"].get(str(exam), {})
+                if digest != mapping.get("digest") or set(mapping.get("question_subjects", {})) != {str(q["id"]) for q in questions}:
+                    raise ExamUnavailable()
+                question_lists[exam] = questions
         except ExamUnavailable:
             # An unavailable partner must never be mistaken for a zero grade.
             unavailable.append(papers[exam]["title"])
@@ -146,16 +168,16 @@ def get_workspace(request, group, plan):
         if not data["held"]:
             unavailable.append(papers[exam]["title"])
             continue
-        results, duplicates = {}, set()
+        results, duplicates, seen = {}, set(), set()
         for row in data["rows"]:
             if not isinstance(row, dict) or not isinstance(row.get("subject"), str):
                 continue
             key = row["subject"]
             score = row.get("result")
-            if key in results:
+            if key in seen:
                 duplicates.add(key)
-            if (not isinstance(key, str) or not isinstance(score, dict) or
-                    row.get("state") not in ("submitted", "expired") or key in results):
+            seen.add(key)
+            if not isinstance(score, dict) or row.get("state") not in ("submitted", "expired") or key in duplicates:
                 continue
             # Both raw marks and possible marks must be valid, never trust a
             # supplied percentage.
@@ -164,24 +186,47 @@ def get_workspace(request, group, plan):
                 mark = numeric(score.get("marks"), maximum=total)
             except ValidationError:
                 continue
-            results[key] = (mark, total)
+            score = (mark, total)
+            results[key] = exam_subjects.question_marks(row, questions, score) if mapped else score
         rosters[exam] = {key: score for key, score in results.items() if key not in duplicates}
 
     rows = []
     for pk, name in people.items():
         record = saved.get(pk)
-        if record and record.released is not None:
+        previous = record is not None and record.released is not None
+        if previous and released_revision(record.released) == revision:
             rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
-                         "released": True, "oral_marks": record.marks})
+                         "released": True, "oral_marks": record.marks, "protected_manual": protected_components(oral, record)})
             continue
-        components = []
-        for exam in selected:
+        # Later manual assessments never cause a previously published CBT
+        # score to be recalculated. The exact canonical subject scores on a
+        # v2 published snapshot are authoritative for that camper's revision.
+        prior_cbt = [c for c in record.released.get("components", []) if c["kind"] == "CBT"] if previous else []
+        frozen_cbt = bool(previous and record.released.get("report_version") == 2)
+        components = [dict(c) for c in prior_cbt] if frozen_cbt else []
+        for index, exam in enumerate(selected if not frozen_cbt else []):
             score = rosters.get(exam, {}).get(subject(group.edition_id, pk))
-            components.append({"name": papers.get(exam, {}).get("title", f"Paper #{exam}"), "kind": "CBT",
-                "marks": fmt(score[0]) if score else None, "total": fmt(score[1]) if score else None})
+            title = papers.get(exam, {}).get("title", f"Paper #{exam}")
+            if mapped and exam in question_lists:
+                parts = exam_subjects.paper_components(title, question_lists[exam],
+                    configuration["mappings"][str(exam)]["question_subjects"], score)
+                if previous:
+                    # Legacy releases only retained paper totals. A newly
+                    # classified revision may proceed only if the aggregate
+                    # exactly matches that old published evidence.
+                    prior = prior_cbt[index] if index < len(prior_cbt) else {}
+                    if (len(prior_cbt) != len(selected) or any(c["marks"] is None for c in parts)
+                            or Decimal(prior.get("marks") or "-1") != sum(Decimal(c["marks"]) for c in parts)
+                            or Decimal(prior.get("total") or "-1") != sum(Decimal(c["total"]) for c in parts)):
+                        parts = [{**c, "marks": None} for c in parts]
+                components.extend(parts)
+            else:
+                components.append({"name": title, "kind": "CBT", **({"subject": "Unverified paper"} if mapped else {}),
+                    "marks": fmt(score[0]) if score else None, "total": fmt(score[1]) if score else None})
         marks = record.marks if record else {}
         for component in oral:
-            components.append({"name": component["name"], "kind": "Oral",
+            components.append({"name": component["name"], "kind": component.get("kind", "Oral"),
+                **({"subject": component.get("subject", component["name"])} if mapped else {}),
                 "marks": marks.get(component["id"]), "total": component["total"]})
         complete = bool(components) and all(c["marks"] is not None and c["total"] is not None for c in components)
         earned = sum((Decimal(c["marks"]) for c in components if c["marks"] is not None), Decimal(0))
@@ -190,8 +235,14 @@ def get_workspace(request, group, plan):
                   "components": components, "marks": fmt(earned) if complete else None,
                   "total": fmt(total) if complete else None,
                   "percentage": fmt((earned * 100 / total).quantize(Decimal(".01"))) if complete else None}
+        if mapped:
+            scale = configuration["grade_scale"]
+            score100, grade = exam_subjects.normalized_grade(earned, total, scale) if complete else (None, None)
+            result.update(report_version=2, revision=revision, score=score100, percentage=score100, grade=grade, grade_scale=scale,
+                          subjects=exam_subjects.summarize_subjects(components, scale))
         rows.append({"participant": str(pk), "name": name, "result": result, "released": False,
-                     "oral_marks": marks, "ready": complete,
+                     "oral_marks": marks, "ready": complete, "previous_released": previous,
+                     "protected_manual": protected_components(oral, record),
                      "preview": publication_hash(group.pk, pk, result) if complete else None})
     # Retain released history for staff even after a class change. Camper access
     # remains checked against the camper's current authorized identity/source.
@@ -202,7 +253,12 @@ def get_workspace(request, group, plan):
     return {"group": group.pk, "class": group.name, "year": group.edition.year, "version": plan.version if plan else 0,
             "papers": [{"exam": exam, "title": row["title"]} for exam, row in papers.items()],
             "selected": selected, "oral_components": oral, "rows": rows, "unavailable": unavailable,
-            "locked": any(r.released is not None for r in saved.values())}
+            "subject_mode": mapped, "grade_scale": configuration["grade_scale"],
+            "paper_mappings": {key: {"digest": value["digest"], "ranges": value["ranges"]}
+                               for key, value in configuration["mappings"].items()},
+            "locked": any(r.released is not None and released_revision(r.released) == revision for r in saved.values()),
+            "has_published": any(r.released is not None for r in saved.values()), "revision": revision,
+            "published_revision": max((released_revision(r.released) for r in saved.values()), default=-1)}
 
 
 class ExamResults(OperationsBaseView):
@@ -221,6 +277,12 @@ class ExamResults(OperationsBaseView):
     def get(self, request):
         group = self.group(request.query_params.get("group"))
         plan = ExamProgramme.objects.filter(group=group).first()
+        if request.query_params.get("paper") is not None:
+            exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.query_params["paper"])
+            if exam not in scoped_papers(group):
+                raise NotFound()
+            questions, digest = exam_subjects.question_metadata(raw_roster(request, exam, breakdown=True))
+            return Response({"exam": exam, "questions": questions, "digest": digest})
         return Response(get_workspace(request, group, plan))
 
     def post(self, request):
@@ -258,8 +320,16 @@ class ExamResults(OperationsBaseView):
             raise ValidationError("Choose a valid gradebook action.")
 
     def configure(self, request, group, plan):
-        if plan and plan.marks.filter(released__isnull=False).exists():
-            raise ValidationError("Released assessment components are locked.")
+        existing_config = exam_subjects.config(plan.papers if plan else [])
+        old_revision = existing_config.get("revision", 1 if existing_config["version"] == 2 else 0)
+        published = list(plan.marks.filter(released__isnull=False).values_list("released", flat=True)) if plan else []
+        latest_published = max((released_revision(snapshot) for snapshot in published), default=-1)
+        locked = latest_published == old_revision
+        revise = request.data.get("revise") is True
+        if locked and not revise:
+            raise ValidationError("Released assessment components are locked. Start an explicit revision to add later assessments.")
+        if revise and (not locked or request.data.get("subject_mode") is not True):
+            raise ValidationError("Start a revision only after release, using the subject report setup.")
         papers, oral = request.data.get("papers"), request.data.get("oral")
         scoped = scoped_papers(group)
         if (not isinstance(papers, list) or len(papers) > LIMIT or any(type(pk) is not int or pk not in scoped for pk in papers)
@@ -267,6 +337,12 @@ class ExamResults(OperationsBaseView):
             raise ValidationError("Choose linked papers belonging to this class.")
         if not isinstance(oral, list) or len(oral) + len(papers) > LIMIT or not (oral or papers):
             raise ValidationError("Choose one to twelve assessment components.")
+        mapped = request.data.get("subject_mode") is True
+        revision = old_revision + 1 if revise else max(old_revision, 1) if mapped else 0
+        if existing_config["version"] == 2 and not mapped:
+            raise ValidationError("Subject report setup cannot be replaced with an older configuration.")
+        if mapped and request.data.get("mapping_confirmed") is not True:
+            raise ValidationError("Confirm every subject assignment before saving.")
         existing = {c["id"]: c for c in plan.oral_components} if plan else {}
         components = []
         for row in oral:
@@ -278,8 +354,13 @@ class ExamResults(OperationsBaseView):
             key = row.get("id")
             if key is not None and (not isinstance(key, str) or key not in existing):
                 raise ValidationError("Refresh the gradebook before editing components.")
-            components.append({"id": key or uuid4().hex, "name": name.strip(),
-                               "total": fmt(numeric(row.get("total"), positive=True))})
+            component = {"id": key or uuid4().hex, "name": name.strip(),
+                         "total": fmt(numeric(row.get("total"), positive=True))}
+            if mapped:
+                component["subject"] = exam_subjects.subject_name(row.get("subject"))
+                component["kind"] = serializers.ChoiceField(choices=("Oral", "Written", "Manual")).run_validation(row.get("kind"))
+                component["added_revision"] = existing[key].get("added_revision", old_revision) if key else revision
+            components.append(component)
         if (len({c["id"] for c in components}) != len(components)
                 or len({c["name"].casefold() for c in components}) != len(components)):
             raise ValidationError("Give each oral assessment a unique name.")
@@ -287,18 +368,46 @@ class ExamResults(OperationsBaseView):
             next_components = {c["id"]: c for c in components}
             for mark in plan.marks.values_list("marks", flat=True):
                 for key in mark:
-                    if next_components.get(key) != existing.get(key):
-                        raise ValidationError("A component with saved marks cannot be changed or removed.")
+                    before, after = existing.get(key), next_components.get(key)
+                    if not before or not after or any(before[field] != after[field] for field in ("name", "total")):
+                        raise ValidationError("A component with saved marks cannot be renamed, removed or have its maximum changed.")
+        if published:
+            if papers != existing_config["selected"]:
+                raise ValidationError("A revision cannot alter previously approved CBT paper selection.")
+            if revise and not any(c["id"] not in existing for c in components):
+                raise ValidationError("Add a new oral, written or manual assessment for this revision.")
+            by_id = {c["id"]: c for c in components}
+            for key, before in existing.items():
+                if before.get("added_revision", old_revision) > latest_published:
+                    continue
+                after = by_id.get(key)
+                fields = ("name", "total", "subject", "kind") if existing_config["version"] == 2 else ("name", "total")
+                if not after or any(before[field] != after[field] for field in fields):
+                    raise ValidationError("Previously released assessment definitions cannot be changed.")
+        paper_config = papers
+        if mapped:
+            scale = exam_subjects.grade_scale(request.data.get("grade_scale"))
+            supplied = request.data.get("paper_mappings")
+            if not isinstance(supplied, dict) or set(supplied) != {str(paper) for paper in papers}:
+                raise ValidationError("Assign subjects to each selected CBT paper.")
+            mappings = {}
+            for exam in papers:
+                mappings[str(exam)] = exam_subjects.verified_mapping(raw_roster(request, exam, breakdown=True), supplied[str(exam)])
+            if published and existing_config["version"] == 2:
+                if scale != existing_config["grade_scale"] or mappings != existing_config["mappings"]:
+                    raise ValidationError("Grade bands and CBT subject mappings are locked after first release.")
+            paper_config = {"version": 2, "revision": revision, "selected": papers, "mappings": mappings, "grade_scale": scale}
         # No local activation until every selected remote paper is verified held.
         for exam in papers:
             result_policy(request, exam, "hold")
         if plan is None:
-            plan = ExamProgramme.objects.create(group=group, papers=papers, oral_components=components)
+            plan = ExamProgramme.objects.create(group=group, papers=paper_config, oral_components=components)
         else:
-            plan.papers, plan.oral_components = papers, components
+            plan.papers, plan.oral_components = paper_config, components
             plan.version += 1
             plan.save()
-        audit(request, "configure_results", plan, papers=papers, oral_components=components)
+        audit(request, "configure_results", plan, papers=papers, oral_components=components,
+              **({"question_subjects": {key: value["ranges"] for key, value in mappings.items()}, "grade_scale": scale} if mapped else {}))
         return Response({"version": plan.version, "selected": papers, "oral_components": components})
 
     def save_marks(self, request, group, plan):
@@ -310,14 +419,19 @@ class ExamResults(OperationsBaseView):
         if not isinstance(incoming, dict) or not incoming or set(incoming) - set(components):
             raise ValidationError("Enter marks for the configured oral assessments.")
         record, _ = ExamProgrammeMark.objects.get_or_create(programme=plan, participant_id=pk)
-        if record.released is not None:
+        configuration = exam_subjects.config(plan.papers)
+        if record.released is not None and released_revision(record.released) == configuration.get("revision", 1 if configuration["version"] == 2 else 0):
             raise ValidationError("This result has already been released and is locked.")
+        protected = set(protected_components(plan.oral_components, record))
         previous = dict(record.marks)
         for key, value in incoming.items():
-            if value is None:
+            normalized = fmt(numeric(value, maximum=components[key])) if value is not None else None
+            if key in protected and normalized != previous.get(key):
+                raise ValidationError("Previously published marks cannot be changed. Enter only the new assessment marks.")
+            if normalized is None:
                 record.marks.pop(key, None)
             else:
-                record.marks[key] = fmt(numeric(value, maximum=components[key]))
+                record.marks[key] = normalized
         record.history.append({"actor": request.user.pk, "at": timezone.now().isoformat(),
                                "before": previous, "after": dict(record.marks)})
         record.save(update_fields=["marks", "history"])
@@ -344,8 +458,11 @@ class ExamResults(OperationsBaseView):
             record, _ = ExamProgrammeMark.objects.get_or_create(programme=plan, participant_id=participant_uuid(pk))
             result = ready[pk]["result"]
             result["released_at"] = now.isoformat()
+            if record.released is not None:
+                record.history.append({"released_snapshot": record.released, "released_at": record.released_at.isoformat(),
+                                       "released_by": record.released_by_id})
             record.released, record.released_at, record.released_by = result, now, request.user
-            record.save(update_fields=["released", "released_at", "released_by"])
+            record.save(update_fields=["released", "released_at", "released_by", "history"])
         plan.version += 1
         plan.save(update_fields=["version", "updated_at"])
         audit(request, "release_results", plan, count=len(previews))
@@ -361,7 +478,9 @@ def camper_combined(item, class_id):
     if current:
         row = current.marks.filter(participant_id=item.participant_id, released__isnull=False).first()
         if row:
-            return {"state": "released", "result": row.released}
+            revision = exam_subjects.config(current.papers).get("revision", 0)
+            return {"state": "released", "result": row.released,
+                    **({"revision_pending": True} if released_revision(row.released) < revision else {})}
     historical = ExamProgrammeMark.objects.filter(participant_id=item.participant_id,
         programme__group__edition_id=item.order.edition_id, released__isnull=False).order_by("-released_at").first()
     if historical:

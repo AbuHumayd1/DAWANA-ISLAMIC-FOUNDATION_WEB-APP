@@ -119,34 +119,65 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         canvas.setFont("Helvetica", 8)
         canvas.drawString(32, 25, "CONFIDENTIAL STAFF COPY" if private else "RELEASED RESULT  /  PRIVATE CAMPER COPY")
         canvas.drawRightString(width-32, 25, f"Page {document.page}")
-    heading = ParagraphStyle("heading", parent=bold, fontSize=18, leading=22, textColor=green)
-    content = [p(title, heading), Spacer(1, 12)]
+    heading = ParagraphStyle("heading", parent=bold, fontSize=20, leading=24, textColor=green)
+    score_style = ParagraphStyle("score", parent=bold, fontSize=27, leading=32, textColor=green)
+    content = [p("Academic report sheet" if individual and rows[0]["result"].get("report_version") == 2 else title, heading), Spacer(1, 12)]
+    def shown(value):
+        return value if value is not None else "—"
+    def overall(result):
+        score = result.get("score", result.get("percentage"))
+        return f"{score} / 100" if score is not None else "—"
+    def raw(result):
+        return f"{result['marks']} / {result['total']}" if result.get("marks") is not None and result.get("total") is not None else "—"
+    def subject_detail(c):
+        value = f'{c["name"]}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
+        if c.get("score") is not None:
+            value += f'  ·  {c["score"]}/100  ·  {c["grade"]}'
+        return escape(value)
     if individual:
         row = rows[0]
         result = row["result"]
-        content.append(p(row["name"], bold))
-        content.append(Spacer(1, 10))
-        table = [[p("Assessment", header), p("Type", header), p("Marks", header), p("Possible", header)]]
-        for comp in result.get("components", []):
-            table.append([p(comp["name"]), p(comp["kind"]), p(comp["marks"] if comp["marks"] is not None else "—"),
-                          p(comp["total"] if comp["total"] is not None else "—")])
-        table.append([p("Total", bold), p(""), p(result["marks"] if result.get("marks") is not None else "—", bold),
-                      p(result["total"] if result.get("total") is not None else "—", bold)])
-        widths = [doc.width*.52, doc.width*.18, doc.width*.15, doc.width*.15]
+        name_style = ParagraphStyle("camper", parent=bold, fontSize=13, leading=17)
+        content.append(p(row["name"], name_style))
+        content.append(Spacer(1, 8))
+        if result.get("percentage") is not None:
+            summary = Table([[p("OVERALL SCORE", small), p("GRADE", small)],
+                             [p(overall(result), score_style), p(shown(result.get("grade")), score_style)],
+                             [p("Raw marks: " + raw(result), small), p("Weighted by actual marks", small)]],
+                            colWidths=[doc.width * .61, doc.width * .39])
+            summary.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EAF1EC")),
+                ("LINEBELOW", (0, -1), (-1, -1), 1, gold), ("LEFTPADDING", (0, 0), (-1, -1), 12),
+                ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+            content.extend([summary, Spacer(1, 15)])
+        if result.get("report_version") == 2:
+            content.extend([p("Subject results", name_style), Spacer(1, 5)])
+            table = [[p("Subject", header), p("Earned", header), p("Possible", header), p("Score /100", header), p("Grade", header)]]
+            for subject in result.get("subjects", []):
+                table.append([p(subject["name"]), p(shown(subject["marks"])), p(shown(subject["total"])),
+                              p(shown(subject["score"]), bold), p(shown(subject["grade"]), bold)])
+            table.append([p("Overall", bold), p(shown(result.get("marks")), bold),
+                          p(shown(result.get("total")), bold), p(shown(result.get("score")), bold),
+                          p(shown(result.get("grade")), bold)])
+            widths = [doc.width*.40, doc.width*.14, doc.width*.15, doc.width*.18, doc.width*.13]
+        else:
+            table = [[p("Assessment", header), p("Type", header), p("Marks", header), p("Possible", header)]]
+            for comp in result.get("components", []):
+                table.append([p(comp["name"]), p(comp["kind"]), p(shown(comp["marks"])), p(shown(comp["total"]))])
+            table.append([p("Total", bold), p(""), p(shown(result.get("marks")), bold), p(shown(result.get("total")), bold)])
+            widths = [doc.width*.52, doc.width*.18, doc.width*.15, doc.width*.15]
     else:
-        # Keep the class report printable even with many components; one
-        # readable assessment breakdown cell avoids microscopic columns.
-        table = [[p("Camper", header), p("Assessment breakdown", header), p("Total", header), p("Status", header)]]
+        table = [[p("Camper", header), p("Subject / assessment results", header), p("Score /100", header),
+                  p("Grade", header), p("Raw marks", header), p("Status", header)]]
         for row in rows:
             result = row["result"]
-            components = result.get("components", [])
-            detail = "<br/>".join(escape(str(c["name"])) + ": " + escape(str(c["marks"] if c["marks"] is not None else "—"))
-                                 + " / " + escape(str(c["total"] if c["total"] is not None else "—")) for c in components) or "—"
-            total = f'{result["marks"]} / {result["total"]}' if result.get("marks") is not None and result.get("total") is not None else "—"
+            subjects = result.get("subjects") if result.get("report_version") == 2 else None
+            components = subjects or result.get("components", [])
+            detail = "<br/>".join(subject_detail(c) for c in components) or "—"
             status = "Released" if row["released"] else ("Graded" if result.get("marks") is not None else "Pending")
-            table.append([p(row["name"]), Paragraph(detail, small), p(total, bold), p(status)])
-        widths = [doc.width*.26, doc.width*.49, doc.width*.14, doc.width*.11]
-    report = Table(table, colWidths=widths, repeatRows=1, hAlign="LEFT")
+            table.append([p(row["name"]), Paragraph(detail, small), p(overall(result), bold), p(shown(result.get("grade")), bold),
+                          p(raw(result)), p(status)])
+        widths = [doc.width*.21, doc.width*.43, doc.width*.11, doc.width*.07, doc.width*.10, doc.width*.08]
+    report = Table(table, colWidths=widths, repeatRows=1, splitInRow=1, hAlign="LEFT")
     report.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), green), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#F7F8F5"), colors.white]),
@@ -155,7 +186,11 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     ]))
     content.append(report)
     if individual and result.get("percentage") is not None:
-        content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
+        if result.get("report_version") == 2:
+            scale = result["grade_scale"]
+            content.extend([Spacer(1, 14), p("Grade bands: " + "  ·  ".join(f"{letter} ≥ {scale[letter]}" for letter in ("A", "B", "C", "D", "E")) + f"  ·  F < {scale['E']}", small)])
+        else:
+            content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
     if private:
         content.extend([Spacer(1, 12), p("Pending marks are not zero. This staff copy does not publish results.", small)])
     doc.build(content, onFirstPage=page, onLaterPages=page)

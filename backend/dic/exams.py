@@ -343,7 +343,8 @@ class ExamRoster(OperationsBaseView):
         if binding.get("deleted"):
             return Response({"deleted": True})
         from .exam_result_models import ExamProgramme
-        if any(exam in papers for papers in ExamProgramme.objects.filter(group_id=binding["class"]).values_list("papers", flat=True)):
+        from .exam_subjects import selected_papers
+        if any(exam in selected_papers(papers) for papers in ExamProgramme.objects.filter(group_id=binding["class"]).values_list("papers", flat=True)):
             raise ValidationError("Remove this unused paper from the combined result configuration first.")
         # Madaar holds the authoritative attempt lock and refuses deletion if
         # anyone has started. Keep the audit record, then hide the binding.

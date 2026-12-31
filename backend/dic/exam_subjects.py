@@ -1,0 +1,168 @@
+"""Versioned, explicitly mapped school report configuration and calculation."""
+import hashlib
+import json
+import unicodedata
+from collections import OrderedDict
+from decimal import Decimal, ROUND_HALF_UP
+from rest_framework.exceptions import ValidationError
+
+DEFAULT_SCALE = {"A": "70", "B": "60", "C": "50", "D": "45", "E": "40", "F": "0"}
+
+
+def config(papers):
+    if isinstance(papers, list):
+        return {"version": 1, "revision": 0, "selected": papers, "mappings": {}, "grade_scale": dict(DEFAULT_SCALE)}
+    if not isinstance(papers, dict) or papers.get("version") != 2 or not isinstance(papers.get("selected"), list) or not isinstance(papers.get("mappings"), dict):
+        raise ValidationError("Assessment setup is invalid. Contact the exam administrator.")
+    return papers
+
+
+def selected_papers(papers):
+    return config(papers)["selected"]
+
+
+def subject_name(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 80:
+        raise ValidationError("Enter a subject name (up to 80 characters).")
+    return " ".join(value.strip().split())
+
+
+def subject_key(value):
+    return unicodedata.normalize("NFKC", value).replace("’", "'").replace("‘", "'").casefold()
+
+
+def grade_scale(value):
+    from .exam_results import numeric, fmt
+    if not isinstance(value, dict) or set(value) != set(DEFAULT_SCALE):
+        raise ValidationError("Enter all six grade boundaries A to F.")
+    result = {letter: fmt(numeric(value[letter], maximum=Decimal(100))) for letter in DEFAULT_SCALE}
+    thresholds = [Decimal(boundary) for boundary in result.values()]
+    if thresholds[-1] != 0 or any(a <= b for a, b in zip(thresholds, thresholds[1:])):
+        raise ValidationError("Grade boundaries must descend from A to F, with F beginning at zero.")
+    return result
+
+
+def question_metadata(data):
+    from .exams import ExamUnavailable
+    from .exam_results import numeric, fmt
+    rows = data.get("questions")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+        raise ExamUnavailable()
+    questions = []
+    ids, numbers = set(), set()
+    for row in rows:
+        if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0
+                or type(row.get("number")) is not int or row["number"] < 0
+                or row["id"] in ids or row["number"] in numbers
+                or not isinstance(row.get("text"), str) or not row["text"].strip()):
+            raise ExamUnavailable()
+        try:
+            total = fmt(numeric(row.get("total"), positive=True))
+        except ValidationError:
+            raise ExamUnavailable()
+        question = {"id": row["id"], "number": row["number"], "text": row["text"], "total": total}
+        if isinstance(row.get("section"), str) and 0 < len(row["section"].strip()) <= 80:
+            question["section"] = row["section"].strip()
+        questions.append(question)
+        ids.add(row["id"])
+        numbers.add(row["number"])
+    questions.sort(key=lambda q: q["number"])
+    digest = hashlib.sha256(json.dumps(questions, sort_keys=True, ensure_ascii=False,
+                                      separators=(",", ":")).encode()).hexdigest()
+    return questions, digest
+
+
+def verified_mapping(data, submitted):
+    """Confirm exact stable canonical question IDs; no inferred classification."""
+    questions, digest = question_metadata(data)
+    if (not isinstance(submitted, dict) or submitted.get("digest") != digest
+            or not isinstance(submitted.get("ranges"), list) or not submitted["ranges"]):
+        raise ValidationError("Review the current question list before assigning subject ranges.")
+    ranges = submitted["ranges"]
+    if len(ranges) > len(questions):
+        raise ValidationError("Too many subject ranges.")
+    mapped, normal = {}, []
+    numbers = {q["number"] for q in questions}
+    for r in ranges:
+        if (not isinstance(r, dict) or type(r.get("start")) is not int or type(r.get("end")) is not int
+                or r["start"] not in numbers or r["end"] not in numbers or r["end"] < r["start"]):
+            raise ValidationError("Choose a valid inclusive question range.")
+        name = subject_name(r.get("subject"))
+        for q in (q for q in questions if r["start"] <= q["number"] <= r["end"]):
+            key = str(q["id"])
+            if key in mapped:
+                raise ValidationError("Subject ranges overlap. Assign each question exactly once.")
+            mapped[key] = name
+        normal.append({"start": r["start"], "end": r["end"], "subject": name})
+    if len(mapped) != len(questions):
+        raise ValidationError("Assign a subject to every question. No gaps are allowed.")
+    return {"digest": digest, "ranges": normal, "question_subjects": mapped}
+
+
+def question_marks(row, questions, score):
+    from .exam_results import numeric
+    scores = row.get("question_marks")
+    expected = {q["id"]: Decimal(q["total"]) for q in questions}
+    if not isinstance(scores, list) or len(scores) != len(expected):
+        return None
+    marks = {}
+    try:
+        for obj in scores:
+            if not isinstance(obj, dict) or type(obj.get("id")) is not int:
+                return None
+            key = obj["id"]
+            if key not in expected or key in marks:
+                return None
+            total = numeric(obj.get("total"), positive=True)
+            if total != expected[key]:
+                return None
+            marks[key] = numeric(obj.get("marks"), maximum=total)
+    except ValidationError:
+        return None
+    if sum(marks.values()) != score[0] or sum(expected.values()) != score[1]:
+        return None
+    return marks
+
+
+def paper_components(title, questions, mapping, marks):
+    from .exam_results import fmt
+    totals = OrderedDict()
+    for question in questions:
+        name = mapping[str(question["id"])]
+        key = subject_key(name)
+        item = totals.setdefault(key, {"name": title, "subject": name, "kind": "CBT", "total": Decimal(0),
+                                      "marks": None if marks is None else Decimal(0)})
+        item["total"] += Decimal(question["total"])
+        if marks is not None:
+            item["marks"] += marks[question["id"]]
+    return [{**item, "marks": fmt(item["marks"]) if item["marks"] is not None else None,
+             "total": fmt(item["total"])} for item in totals.values()]
+
+
+def normalized_grade(earned, total, scale):
+    from .exam_results import fmt
+    score = (earned * 100 / total).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    grade = next(letter for letter in DEFAULT_SCALE if score >= Decimal(scale[letter]))
+    return fmt(score), grade
+
+
+def summarize_subjects(components, scale):
+    from .exam_results import fmt
+    totals = OrderedDict()
+    for c in components:
+        name = c["subject"]
+        key = subject_key(name)
+        item = totals.setdefault(key, {"name": name, "earned": Decimal(0), "possible": Decimal(0), "complete": True})
+        if c["marks"] is None or c["total"] is None:
+            item["complete"] = False
+        if c["marks"] is not None:
+            item["earned"] += Decimal(c["marks"])
+        if c["total"] is not None:
+            item["possible"] += Decimal(c["total"])
+    subjects = []
+    for item in totals.values():
+        complete = item["complete"] and item["possible"] > 0
+        score, grade = normalized_grade(item["earned"], item["possible"], scale) if complete else (None, None)
+        subjects.append({"name": item["name"], "marks": fmt(item["earned"]) if complete else None,
+                         "total": fmt(item["possible"]) if item["possible"] else None, "score": score, "grade": grade})
+    return subjects
