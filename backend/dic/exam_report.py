@@ -130,7 +130,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     def raw(result):
         return f"{result['marks']} / {result['total']}" if result.get("marks") is not None and result.get("total") is not None else "—"
     def subject_detail(c):
-        value = f'{c["name"]}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
+        value = f'{c.get("subject") or c["name"]}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
         if c.get("score") is not None:
             value += f'  ·  {c["score"]}/100  ·  {c["grade"]}'
         return escape(value)
@@ -143,11 +143,11 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         if result.get("camper_id"):
             content.extend([p(f"Camper ID: {result['camper_id']}  |  House: {result.get('house', 'Unassigned')}"),
                             p(f"Academic session: {year}  |  Class: {class_name}"),
-                            p("The Outliers: Thriving in the Drift, Leading as the Best Nation", small), Spacer(1, 9)])
+                            Spacer(1, 9)])
         if result.get("percentage") is not None:
             summary = Table([[p("OVERALL SCORE", small), p("GRADE", small)],
                              [p(overall(result), score_style), p(shown(result.get("grade")), score_style)],
-                             [p("Raw marks: " + raw(result), small), p("Weighted subject average" if result.get("grading_mode") == "subjects" else "Weighted by actual marks", small)]],
+                             [p("Raw marks: " + raw(result), small), p({"subjects":"Weighted subject average","weighted":"Assessment weights","imported":"Reviewed imported final"}.get(result.get("grading_mode"),"Weighted by actual marks"), small)]],
                             colWidths=[doc.width * .61, doc.width * .39])
             summary.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EAF1EC")),
                 ("LINEBELOW", (0, -1), (-1, -1), 1, gold), ("LEFTPADDING", (0, 0), (-1, -1), 12),
@@ -170,17 +170,25 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
             table.append([p("Total", bold), p(""), p(shown(result.get("marks")), bold), p(shown(result.get("total")), bold)])
             widths = [doc.width*.52, doc.width*.18, doc.width*.15, doc.width*.15]
     else:
-        table = [[p("Camper", header), p("Subject / assessment results", header), p("Score /100", header),
-                  p("Grade", header), p("Raw marks", header), p("Status", header)]]
+        table = [[p("Position", header), p("Camper", header), p("Assessment results", header), p("Score /100", header),
+                  p("Grade", header), p("Remark / status", header)]]
+        pending_started = False
         for row in rows:
             result = row["result"]
-            subjects = result.get("subjects") if result.get("report_version") == 2 else None
-            components = subjects or result.get("components", [])
+            components = result.get("components", [])
+            if result.get("percentage") is None and not pending_started:
+                table.append([p(""), p("Pending / incomplete", bold), p(""), p(""), p(""), p("")])
+                pending_started = True
             detail = "<br/>".join(subject_detail(c) for c in components) or "—"
+            if result.get("subjects"):
+                detail += "<br/>" + "<br/>".join(subject_detail(c) for c in result["subjects"])
+            if result.get("marks") is not None:
+                detail += "<br/>" + escape("Total: " + raw(result))
             status = "Released" if row["released"] else ("Graded" if result.get("marks") is not None else "Pending")
-            table.append([p(row["name"]), Paragraph(detail, small), p(overall(result), bold), p(shown(result.get("grade")), bold),
-                          p(raw(result)), p(status)])
-        widths = [doc.width*.21, doc.width*.43, doc.width*.11, doc.width*.07, doc.width*.10, doc.width*.08]
+            table.append([p(shown(result.get("position", row.get("class_position")))), p(row["name"]), Paragraph(detail, small),
+                          p(overall(result), bold), p(shown(result.get("grade")), bold),
+                          p((result.get("remarks") or "") + " / " + status)])
+        widths = [doc.width*.07, doc.width*.20, doc.width*.42, doc.width*.11, doc.width*.07, doc.width*.13]
     report = Table(table, colWidths=widths, repeatRows=1, splitInRow=1, hAlign="LEFT")
     report.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), green), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -189,6 +197,19 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8), ("TOPPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8),
     ]))
     content.append(report)
+    if individual and result.get("report_version") == 2:
+        content.extend([Spacer(1, 12), p("Assessment components", bold), Spacer(1, 4)])
+        detail = [[p(label, header) for label in ("Assessment / subject", "Type", "Marks", "%", "Grade", "Weighted /100")]]
+        for c in result.get("components", []):
+            label = c.get("subject") or c["name"]
+            if c["name"] != label:
+                label += " · " + c["name"]
+            detail.append([p(label, small), p(c["kind"], small), p(f'{shown(c.get("marks"))} / {shown(c.get("total"))}', small),
+                           p(shown(c.get("percentage")), small), p(shown(c.get("grade")), small), p(shown(c.get("contribution")), small)])
+        detail_table = Table(detail, colWidths=[doc.width*x for x in (.37,.15,.15,.10,.09,.14)], repeatRows=1)
+        detail_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),green),("VALIGN",(0,0),(-1,-1),"TOP"),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#F7F8F5"),colors.white])]))
+        content.append(detail_table)
     if individual and result.get("percentage") is not None:
         if result.get("report_version") == 2:
             scale = result["grade_scale"]
@@ -197,6 +218,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
             content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
     if individual and result.get("camper_id"):
         content.extend([Spacer(1, 12), p("Academic remarks: " + (result.get("remarks") or "Pending"), bold),
+                        p("Class position: " + str(shown(result.get("position"))), bold),
                         p("Reference: " + result.get("report_reference", "Draft"), small),
                         p("Issued: " + (result.get("released_at", "")[:10] or "Not issued"), small),
                         Spacer(1, 22)])
@@ -229,11 +251,19 @@ def class_workbook(rows, class_name, year):
     for row in rows:
         for item in row["result"].get("subjects", []):
             subjects.setdefault(subject_key(item["name"]), item["name"])
+    components = {}
+    for row in rows:
+        for c in row["result"].get("components", []):
+            key = (c["name"], c.get("subject", ""), c["kind"])
+            components.setdefault(key, f'{c.get("subject") or c["name"]} · {c["kind"]}')
     book = Workbook()
     sheet = book.active
     sheet.title = "Academic results"
-    sheet.append(["Camper ID", "Camper name", "House", *[label for name in subjects.values()
-                  for label in (name + " /100", name + " grade")], "Overall /100", "Overall grade", "Remarks", "Status"])
+    headings = ["Camper ID", "Camper name", "House", *[label for name in subjects.values()
+                  for label in (name + " /100", name + " grade")], *[label for name in components.values()
+                  for label in (name + " marks", name + " max")], "Overall /100", "Overall grade", "Position", "Remarks", "Status"]
+    sheet.append(headings)
+    pending = None
     for row in rows:
         result = row["result"]
         by_subject = {subject_key(item["name"]): item for item in result.get("subjects", [])}
@@ -241,19 +271,30 @@ def class_workbook(rows, class_name, year):
         for key in subjects:
             item = by_subject.get(key, {})
             values.extend([float(item["score"]) if item.get("score") is not None else None, item.get("grade")])
+        by_component = {(c["name"], c.get("subject", ""), c["kind"]): c for c in result.get("components", [])}
+        for key in components:
+            c = by_component.get(key, {})
+            values.extend([float(c[field]) if c.get(field) is not None else None for field in ("marks","total")])
         score = result.get("score", result.get("percentage"))
-        sheet.append([result.get("camper_id", row["participant"]), row["name"], result.get("house"), *values,
-                      float(score) if score is not None else None, result.get("grade"), result.get("remarks"),
+        target = sheet
+        if score is None:
+            if pending is None:
+                pending = book.create_sheet("Pending")
+                pending.append(headings)
+            target = pending
+        target.append([result.get("camper_id", row["participant"]), row["name"], result.get("house"), *values,
+                      float(score) if score is not None else None, result.get("grade"), result.get("position", row.get("class_position")), result.get("remarks"),
                       "Released" if row["released"] else "Ready" if row.get("ready") else "Incomplete"])
     # Explicit strings prevent spreadsheet formula injection from names, remarks or headings.
-    for cells in sheet.iter_rows():
-        for cell in cells:
-            if isinstance(cell.value, str):
-                cell.data_type = "s"
-            if cell.row == 1:
-                cell.font = Font(bold=True)
-    sheet.freeze_panes = "D2"
-    sheet.auto_filter.ref = sheet.dimensions
+    for tab in book.worksheets:
+        for cells in tab.iter_rows():
+            for cell in cells:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+                if cell.row == 1:
+                    cell.font = Font(bold=True)
+        tab.freeze_panes = "D2"
+        tab.auto_filter.ref = tab.dimensions
     output = BytesIO()
     book.save(output)
     return Response({"xlsx": base64.b64encode(output.getvalue()).decode("ascii"), "filename": "dic-academic-results.xlsx"},

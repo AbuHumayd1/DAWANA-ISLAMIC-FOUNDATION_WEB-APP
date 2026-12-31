@@ -195,7 +195,7 @@ def validate_weights(value, *, assessment=False):
         if key in result:
             raise ValidationError("Duplicate subject weights.")
         if assessment:
-            if not isinstance(weight, dict) or not weight or set(weight) - {"CBT", "Oral", "Written", "Manual"}:
+            if not isinstance(weight, dict) or not weight or set(weight) - {"CBT", "Oral", "Written", "Practical", "Manual"}:
                 raise ValidationError("Choose valid assessment types and weights.")
             result[key] = {kind: fmt(numeric(w, positive=True)) for kind, w in weight.items()}
         else:
@@ -210,3 +210,68 @@ def overall_subject_grade(subjects, scale, weights=None):
     weighted = [(Decimal(s["score"]), Decimal(weights.get(subject_key(s["name"]), "1"))) for s in subjects]
     return normalized_grade(sum(score * weight for score, weight in weighted),
                             sum(weight for _, weight in weighted) * 100, scale)
+
+
+def component_weights(value, papers, manual):
+    """Explicit percentage allocation; each paper counts once, not each section."""
+    from .exam_results import numeric, fmt
+    expected = {"paper:" + str(p) for p in papers} | {"manual:" + c["name"] for c in manual}
+    if not isinstance(value, dict) or set(value) != expected:
+        raise ValidationError("Enter a weight for every assessment.")
+    weights = {key: fmt(numeric(weight, maximum=Decimal(100), positive=True)) for key, weight in value.items()}
+    if sum(map(Decimal, weights.values())) != 100:
+        raise ValidationError("Assessment weights must total exactly 100%.")
+    return weights
+
+
+def weighted_grade(components, weights, scale):
+    """Allocate a paper's weight proportionally to its classified question maxima."""
+    from .exam_results import fmt
+    groups = {}
+    for c in components:
+        groups.setdefault(c["weight_key"], []).append(c)
+    if set(groups) != set(weights):
+        return None, None
+    total_score = Decimal(0)
+    complete = True
+    for key, parts in groups.items():
+        weight = Decimal(weights[key])
+        possible = sum((Decimal(c["total"]) for c in parts if c["total"] is not None), Decimal(0))
+        for c in parts:
+            if c["marks"] is None or c["total"] is None or not possible:
+                complete = False
+                continue
+            marks, maximum = Decimal(c["marks"]), Decimal(c["total"])
+            c["percentage"], c["grade"] = normalized_grade(marks, maximum, scale)
+            contribution = marks / possible * weight
+            c["contribution"] = fmt(contribution.quantize(Decimal(".01"), rounding=ROUND_HALF_UP))
+            c["weight"] = fmt((maximum / possible * weight).quantize(Decimal(".01"), rounding=ROUND_HALF_UP))
+            total_score += contribution
+    return normalized_grade(total_score, Decimal(100), scale) if complete else (None, None)
+
+
+def rank_rows(rows, group_id, hash_result):
+    """Competition ranks (1, 1, 3), calculated only among complete active campers."""
+    def score(row):
+        result = row["result"]
+        value = result.get("score", result.get("percentage"))
+        return Decimal(value) if value is not None else None
+    complete = sorted([r for r in rows if not r.get("historical") and score(r) is not None],
+                      key=lambda r: (-score(r), r["name"].casefold(), r["participant"]))
+    previous, position = None, 0
+    for i, row in enumerate(complete, 1):
+        value = score(row)
+        if value != previous:
+            position = i
+        previous = value
+        if not row["released"]:
+            result = row["result"]
+            result["position"] = result.get("imported_position") or position
+            review = result.get("import_review")
+            if review and review.get("claimed_position") is not None and review["claimed_position"] != position:
+                review["warnings"].append("Imported position differs from the current class ranking.")
+            if row.get("ready"):
+                row["preview"] = hash_result(group_id, row["participant"], row["result"])
+        row["class_position"] = position
+    ranked = {r["participant"] for r in complete}
+    return complete + [r for r in rows if r["participant"] not in ranked]

@@ -8,7 +8,6 @@ import json
 import re
 from collections import defaultdict
 from decimal import Decimal
-from difflib import get_close_matches
 import unicodedata
 from pathlib import PurePosixPath
 from zipfile import ZipFile, BadZipFile
@@ -51,7 +50,7 @@ def cell_text(value):
     return value
 
 
-def read_rows(file_format, encoded):
+def read_rows(file_format, encoded, *, compiled_class=None):
     if not isinstance(encoded, str) or not encoded or len(encoded) > 4 * ((MAX_BYTES + 2) // 3):
         reject("Choose a file no larger than 512 KB.")
     try:
@@ -65,7 +64,7 @@ def read_rows(file_format, encoded):
             source = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
             return bounded_rows(source)
         if file_format == "xlsx":
-            return workbook_rows(raw)
+            return workbook_rows(raw, compiled_class=compiled_class)
         if file_format == "docx":
             from docx import Document
             with ZipFile(io.BytesIO(raw)) as archive:
@@ -82,11 +81,17 @@ def read_rows(file_format, encoded):
             if len(document.tables) != 1:
                 reject("Use a Word document with one marks table.")
             return bounded_rows([[cell.text for cell in row.cells] for row in document.tables[0].rows])
+        if file_format in {"png", "jpg", "jpeg", "webp"}:
+            from .exam_compiled_import import image_rows
+            return image_rows(raw)
         if file_format == "pdf":
             from pypdf import PdfReader
             reader = PdfReader(io.BytesIO(raw))
             if reader.is_encrypted or len(reader.pages) > 30:
                 reject("Use an unencrypted PDF with up to 30 pages.")
+            if compiled_class:
+                from .exam_compiled_import import ranked_pdf_rows
+                return ranked_pdf_rows(reader, compiled_class)
             lines = []
             for page in reader.pages:
                 extracted = page.extract_text(extraction_mode="layout")
@@ -123,7 +128,7 @@ def bounded_rows(source):
     return rows
 
 
-def workbook_rows(raw):
+def workbook_rows(raw, *, compiled_class=None):
     from openpyxl import load_workbook
     # Reject zip bombs, hidden external connection parts, macros and traversal
     # before handing bounded input to the XML parser.
@@ -150,6 +155,14 @@ def workbook_rows(raw):
     try:
         book = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
         try:
+            if compiled_class:
+                from .exam_compiled_import import class_key, compiled_workbook_rows
+                sheets = [sheet for sheet in book.worksheets if class_key(sheet.title) == class_key(compiled_class)]
+                if not sheets and len(book.worksheets) == 1:
+                    sheets = book.worksheets
+                if len(sheets) != 1:
+                    reject("Choose a workbook with exactly one worksheet named for the selected class.")
+                return compiled_workbook_rows(raw, sheets[0])
             if len(book.worksheets) != 1 or len(book.sheetnames) != 1:
                 reject("Use one worksheet containing the class marks.")
             sheet = book.worksheets[0]
@@ -212,14 +225,14 @@ def identify_headers(headers, components, subset=False):
     # A generated template has stable component identifiers, but a teacher
     # sheet may use exact assessment names or a simple Name/Score header.
     name_aliases = {"name", "full name", "camper", "camper name", "participant", "participant name", "student", "student name"}
-    id_aliases = {"uuid", "camper uuid", "participant uuid", "camper id", "participant id", "id"}
+    id_aliases = {"uuid", "camper uuid", "participant uuid", "camper id", "participant id", "candidate id", "id"}
     scores = {}
     identity = {}
     for col, header in enumerate(headers):
         label = normalized(header)
         if not label:
             continue
-        kind = "name" if label in name_aliases else ("uuid" if label in id_aliases else "house" if label in {"house", "camp house"} else None)
+        kind = "name" if label in name_aliases else ("uuid" if label in id_aliases else "house" if label in {"house", "camp house"} else "source" if label == "confirmed source name" else None)
         if kind:
             if kind in identity:
                 reject("Remove duplicate identity columns.")
@@ -263,13 +276,25 @@ def mutable_change(plan, record, component_id, value):
     return released_revision(record.released) < revision and component_id not in protected(plan.oral_components, record)
 
 
-def prepare(plan, people, components, rows, records, identities=None, subset=False):
-    identity, scores = identify_headers(rows[0], components, subset=subset)
+def prepare(plan, people, components, rows, records, identities=None, subset=False, compiled=False):
+    from .exam_compiled_import import compiled_headers, name_key, suggested_matches
+    identity, scores, metadata = compiled_headers(rows[0], components) if compiled else (*identify_headers(rows[0], components, subset=subset), {})
+    aliases = defaultdict(list)
+    for pk, record in records.items():
+        if pk in people:
+            for event in record.history:
+                if event.get("confirmed_alias"):
+                    aliases[name_key(event["confirmed_alias"])].append(pk)
     maxima = {c["id"]: Decimal(c["total"]) for c in components}
     by_name = defaultdict(list)
     identities = identities or {}
     by_id = {str(pk): pk for pk in people}
-    by_id.update({v["camper_id"].casefold(): pk for pk, v in identities.items()})
+    by_id.update({exam_results.subject(plan.group.edition_id, pk): pk for pk in people})
+    for pk, identity_fields in identities.items():
+        for field in ("camper_id", "candidate_id"):
+            if identity_fields.get(field):
+                key = identity_fields[field].casefold()
+                by_id[key] = pk if key not in by_id or by_id[key] == pk else None
     for pk, name in people.items():
         by_name[normalized(name)].append(pk)
     seen = set()
@@ -287,18 +312,23 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
             name = at(identity["name"]) if "name" in identity else ""
             uid = at(identity["uuid"]) if "uuid" in identity else ""
             house = at(identity["house"]) if "house" in identity else ""
+            source = at(identity["source"]) if "source" in identity else ""
+            if source and not uid:
+                reject("Confirm an alias with an explicit camper ID.")
             if uid:
                 pk = by_id.get(uid.lower())
                 if pk is None:
+                    suggestions = [{"participant": str(p), "name": people[p], **identities.get(p, {})} for p in suggested_matches(name, people)]
                     reject("Camper UUID is not eligible in this class.")
-                if name and normalized(name) != normalized(people[pk]):
+                if name and normalized(name) != normalized(people[pk]) and pk not in aliases.get(name_key(name), []):
+                    suggestions = [{"participant": str(pk), "name": people[pk], **identities.get(pk, {})}]
                     reject("Camper name does not match the provided UUID.")
             else:
-                matches = by_name.get(normalized(name), [])
+                matches = list(set(by_name.get(normalized(name), []) + aliases.get(name_key(name), [])))
                 if house:
                     matches = [pk for pk in matches if normalized(identities.get(pk, {}).get("house")) == normalized(house)]
                 if len(matches) != 1 or not name:
-                    suggested = matches or [pk for match in get_close_matches(normalized(name), by_name, n=4, cutoff=.6) for pk in by_name[match]]
+                    suggested = matches or suggested_matches(name, people)
                     suggestions = [{"participant": str(pk), "name": people[pk], **identities.get(pk, {})} for pk in suggested[:8]]
                     reject("Name is missing, unmatched or ambiguous; include the camper UUID from the class template.")
                 pk = matches[0]
@@ -331,13 +361,19 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
                 if old.get(key) != value:
                     updates[key] = value
                     previous[key] = old.get(key)
-            if updates:
+            if source and source != name and any(other != pk for other in aliases.get(name_key(source), []) + by_name.get(normalized(source), [])):
+                reject("This alias already belongs to another camper.")
+            imported = {}
+            if compiled:
+                from .exam_compiled_import import parse_metadata
+                imported = parse_metadata(metadata, at)
+            if updates or imported or source:
                 preview.append({"row": index, "participant": str(pk), "name": people[pk],
-                                "changes": updates, "previous": previous})
+                                "changes": updates, "previous": previous, **({"alias": source} if source and source != name else {}), **({"compiled": imported} if compiled else {})})
         except ValidationError as exc:
             detail = exc.detail
             errors.append({"row": index, "message": str(detail.get("detail", "Invalid row.")) if isinstance(detail, dict) else "Invalid row.",
-                           **({"suggestions": suggestions, "identity_columns": identity} if suggestions else {})})
+                           "suggestions": suggestions, "identity_columns": identity})
     return preview, errors, blanks
 
 
@@ -365,17 +401,22 @@ class ExamBulkMarks(exam_results.ExamResults):
             components = components_for(plan, selected)
             return Response({"xlsx": template(exam_results.eligible_people(group), components),
                              "filename": "dic-class-marks.xlsx"}, headers={"Cache-Control": "private, no-store"})
+        compiled = request.data.get("mode") == "compiled"
+        strategy = request.data.get("strategy", "recalculate")
+        if strategy not in ("recalculate", "preserve") or not compiled and strategy != "recalculate":
+            reject("Choose a valid import strategy.")
         edited = request.data.get("edited_rows")
         files = request.data.get("files")
         if files is not None:
             if not isinstance(files, list) or not 1 <= len(files) <= 5 or any(not isinstance(f, dict) for f in files):
                 reject("Upload one to five scoresheets at a time.")
             sources = [bounded_rows(f["edited_rows"]) if isinstance(f.get("edited_rows"), list)
-                       else read_rows(f.get("format"), f.get("content")) for f in files]
+                       else read_rows(f.get("format"), f.get("content"), compiled_class=group.name if compiled else None) for f in files]
         else:
-            sources = [bounded_rows(edited) if isinstance(edited, list) else read_rows(request.data.get("format"), request.data.get("content"))]
+            sources = [bounded_rows(edited) if isinstance(edited, list) else read_rows(request.data.get("format"), request.data.get("content"), compiled_class=group.name if compiled else None)]
         if sum(len(rows) for rows in sources) > MAX_ROWS + 1 + len(sources):
             reject("Use at most 1,000 total rows in one import.")
+        image_source = any(f.get("format") in {"png","jpg","jpeg","webp"} for f in files) if files is not None else request.data.get("format") in {"png","jpg","jpeg","webp"}
         with transaction.atomic():
             # Use the same lock sequence as single entry, configuration and
             # publication. Re-resolve eligibility and all rows on confirmed save.
@@ -384,6 +425,8 @@ class ExamBulkMarks(exam_results.ExamResults):
             plan = ExamProgramme.objects.select_for_update().filter(group=group).first()
             if not plan or version != plan.version:
                 reject("The gradebook changed. Refresh and preview again.")
+            if compiled and exam_results.exam_subjects.config(plan.papers)["version"] != 2:
+                reject("Configure the subject report and grade scale before importing compiled results.")
             components = components_for(plan, selected)
             people = exam_results.eligible_people(group)
             records = {record.participant_id: record for record in plan.marks.select_for_update()}
@@ -391,26 +434,39 @@ class ExamBulkMarks(exam_results.ExamResults):
             prepared, errors, blanks = [], [], 0
             merged = {}
             for index, rows in enumerate(sources, 1):
-                part, issues, gaps = prepare(plan, people, components, rows, records, identities, subset=len(sources) > 1)
+                part, issues, gaps = prepare(plan, people, components, rows, records, identities, subset=len(sources) > 1, compiled=compiled)
                 errors.extend({**issue, "file": index} for issue in issues)
                 blanks += gaps
                 for row in part:
                     old = merged.get(row["participant"])
                     if not old:
                         merged[row["participant"]] = row
-                    elif set(old["changes"]) & set(row["changes"]):
+                    elif set(old["changes"]) & set(row["changes"]) or compiled or old.get("alias") and row.get("alias") and old["alias"] != row["alias"]:
                         errors.append({"file": index, "row": row["row"], "message": "Duplicate or conflicting mark across scoresheets."})
                     else:
                         old["changes"].update(row["changes"])
                         old["previous"].update(row["previous"])
+                        if row.get("alias"):
+                            old["alias"] = row["alias"]
             prepared = list(merged.values())
-            digest = proof(request.user, plan, selected, prepared)
+            alias_owners = {}
+            from .exam_compiled_import import name_key
+            for row in prepared:
+                if row.get("alias"):
+                    alias = name_key(row["alias"])
+                    if alias in alias_owners and alias_owners[alias] != row["participant"]:
+                        errors.append({"row": row["row"], "message": "One alias was assigned to multiple campers."})
+                    alias_owners[alias] = row["participant"]
+            if compiled:
+                from .exam_compiled_import import review_compiled
+                review_compiled(prepared, exam_results.get_workspace(request, group, plan), plan, strategy, errors)
+            digest = proof(request.user, plan, [selected, compiled, strategy], prepared)
             count = sum(len(row["changes"]) for row in prepared)
             if action == "preview":
                 token = signing.dumps(digest, salt=SALT) if prepared and not errors else None
                 return Response({"rows": prepared, "errors": errors, "blanks": blanks,
-                                 "cells": count, "token": token, "editable_rows": sources[0] if errors and len(sources) == 1 else None,
-                                 "editable_files": sources if errors and len(sources) > 1 else None}, headers={"Cache-Control": "private, no-store"})
+                                 "cells": count, "token": token, "editable_rows": sources[0] if (errors or compiled or image_source) and len(sources) == 1 else None,
+                                 "editable_files": sources if (errors or compiled or image_source) and len(sources) > 1 else None}, headers={"Cache-Control": "private, no-store"})
             supplied = request.data.get("token")
             if request.data.get("confirmed") is not True or not isinstance(supplied, str) or len(supplied) > 2048:
                 reject("Review and confirm the spreadsheet before saving.")
@@ -430,7 +486,9 @@ class ExamBulkMarks(exam_results.ExamResults):
                 before = dict(record.marks)
                 record.marks = {**before, **row["changes"]}
                 record.history.append({"actor": request.user.pk, "at": now, "before": before,
-                                       "after": dict(record.marks), "source": "bulk_import"})
+                                       "after": dict(record.marks), "source": "bulk_import",
+                                       **({"confirmed_alias": row["alias"]} if row.get("alias") else {}),
+                                       **({"compiled": {**row["compiled"], "strategy": strategy, "marks_snapshot": dict(record.marks), "configuration": plan.papers}} if compiled else {})})
                 if record.pk:
                     record.save(update_fields=["marks", "history"])
                 else:
