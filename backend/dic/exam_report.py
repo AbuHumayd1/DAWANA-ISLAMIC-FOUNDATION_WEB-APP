@@ -138,6 +138,8 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         row = rows[0]
         result = row["result"]
         name_style = ParagraphStyle("camper", parent=bold, fontSize=13, leading=17)
+        if result.get("camper_id"):
+            content.append(p("Academic Performance Report", bold))
         content.append(p(row["name"], name_style))
         content.append(Spacer(1, 5))
         if result.get("camper_id"):
@@ -186,7 +188,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         ("BACKGROUND", (0, 0), (-1, 0), green), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#F7F8F5"), colors.white]),
         ("LINEBELOW", (0, 0), (-1, 0), 1, gold),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8), ("TOPPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8),
     ]))
     content.append(report)
     if individual and result.get("percentage") is not None:

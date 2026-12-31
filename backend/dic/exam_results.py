@@ -185,7 +185,7 @@ def get_workspace(request, group, plan):
                 continue
             key = row["subject"]
             score = row.get("result")
-            states[exam][key] = row.get("state") or "pending"
+            states[exam][key] = ("pending" if row.get("state") in ("submitted", "expired") else row.get("state") or "pending")
             if key in seen:
                 duplicates.add(key)
             seen.add(key)

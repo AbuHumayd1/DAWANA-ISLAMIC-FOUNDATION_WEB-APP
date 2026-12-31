@@ -153,7 +153,7 @@ def summarize_subjects(components, scale, assessment_weights=None):
     for c in components:
         name = c["subject"]
         key = subject_key(name)
-        item = totals.setdefault(key, {"name": name, "earned": Decimal(0), "possible": Decimal(0), "complete": True, "weighted": Decimal(0), "weight": Decimal(0)})
+        item = totals.setdefault(key, {"name": name, "earned": Decimal(0), "possible": Decimal(0), "complete": True, "kinds": {}})
         if c["marks"] is None or c["total"] is None:
             item["complete"] = False
         if c["marks"] is not None:
@@ -161,15 +161,22 @@ def summarize_subjects(components, scale, assessment_weights=None):
         if c["total"] is not None:
             item["possible"] += Decimal(c["total"])
         if c["marks"] is not None and c["total"] is not None:
-            weights = assessment_weights.get(key, {})
-            weight = Decimal(weights.get(c["kind"], c["total"]))
-            item["weighted"] += Decimal(c["marks"]) / Decimal(c["total"]) * weight
-            item["weight"] += weight
+            kind = item["kinds"].setdefault(c["kind"], [Decimal(0), Decimal(0)])
+            kind[0] += Decimal(c["marks"])
+            kind[1] += Decimal(c["total"])
     subjects = []
     for item in totals.values():
         complete = item["complete"] and item["possible"] > 0
-        score, grade = (normalized_grade(item["weighted"], item["weight"], scale) if assessment_weights.get(subject_key(item["name"]))
-                        else normalized_grade(item["earned"], item["possible"], scale)) if complete else (None, None)
+        weights = assessment_weights.get(subject_key(item["name"]), {})
+        if complete and weights:
+            weighted, total_weight = Decimal(0), Decimal(0)
+            for kind, (earned, possible) in item["kinds"].items():
+                weight = Decimal(weights.get(kind, possible))
+                weighted += earned / possible * weight
+                total_weight += weight
+            score, grade = normalized_grade(weighted, total_weight, scale)
+        else:
+            score, grade = normalized_grade(item["earned"], item["possible"], scale) if complete else (None, None)
         subjects.append({"name": item["name"], "marks": fmt(item["earned"]) if complete else None,
                          "total": fmt(item["possible"]) if item["possible"] else None, "score": score, "grade": grade})
     return subjects

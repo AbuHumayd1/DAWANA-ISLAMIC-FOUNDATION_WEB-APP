@@ -93,3 +93,10 @@ a new reference. Any individual linked CBT score and PDF is withheld at the
 Dawana camper gateway independently of the paper's remote policy. The released
 cumulative snapshot is the sole camper-facing academic report. Existing Madaar
 hold and exam recovery mechanisms remain in place. No new schema or dependency.
+
+While the report workspace is open and idle, grades refresh every minute and on
+window focus. Automatic refresh pauses during editing, configuration and import
+review; if another administrator changes the programme version, refresh manually
+to review it. Class performance shows averages of graded subjects and complete
+reports only. Suggested name matches require a deliberate selection and a second
+server-validated preview; they are never imported on similarity alone.

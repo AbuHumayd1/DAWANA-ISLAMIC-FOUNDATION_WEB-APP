@@ -82,3 +82,34 @@ class WithdrawalTests(test_exam_results.CombinedExamTests):
         pdf = self.send("pdf_bundle", 6, participants=[pk])
         self.assertEqual(pdf.status_code, 200)
         self.assertIn("60 / 100", PdfReader(BytesIO(b64decode(pdf.json()["pdf"]))).pages[0].extract_text())
+
+
+class MultiImportTests(test_exam_results.CombinedExamTests):
+    test_gradebook_identity_zero_release_snapshot_and_reports = None
+    test_remote_unheld_never_activates_or_publishes = None
+    test_single_paper_private_print_and_hold = None
+    test_portal_cannot_access_another_booking_or_gradebook = None
+
+    def test_multiple_subject_sheets_and_suggestions(self):
+        from .exam_result_models import ExamProgrammeMark
+        from .test_exam_bulk_marks import encode_csv
+        self.promote()
+        response = self.send("configure", papers=[], oral=[{"name":"Fiqh","total":"20"},{"name":"Hadith","total":"10"}])
+        components = [c["id"] for c in response.json()["oral_components"]]
+        pk = str(self.item.participant_id)
+        path = self.staff_path + "bulk/"
+        def submit(action, **fields):
+            return self.client.post(path, {"group":self.group.pk,"version":1,"components":components,
+                "action":action,**fields},content_type="application/json")
+        def file(rows):
+            return {"format":"csv","content":encode_csv(rows)}
+        files = [file([["Camper UUID","Fiqh"],[pk,"16"]]),file([["Camper UUID","Hadith"],[pk,"8"]])]
+        preview = submit("preview",files=files)
+        self.assertEqual(preview.status_code,200,preview.content)
+        self.assertEqual(preview.json()["cells"],2)
+        self.assertFalse(ExamProgrammeMark.objects.exists())
+        duplicate = submit("preview",files=[files[0],files[0]])
+        self.assertIsNone(duplicate.json()["token"])
+        self.assertEqual(submit("save",files=files,confirmed=True,token=preview.json()["token"]).status_code,200)
+        record = ExamProgrammeMark.objects.get(participant_id=pk)
+        self.assertEqual(record.marks,{components[0]:"16",components[1]:"8"})

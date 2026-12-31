@@ -8,6 +8,8 @@ import json
 import re
 from collections import defaultdict
 from decimal import Decimal
+from difflib import get_close_matches
+import unicodedata
 from pathlib import PurePosixPath
 from zipfile import ZipFile, BadZipFile
 
@@ -35,7 +37,7 @@ def reject(message):
 
 
 def normalized(value):
-    return " ".join(str(value or "").strip().split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).strip().split()).casefold()
 
 
 def cell_text(value):
@@ -271,6 +273,7 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
             continue
         def at(col):
             return row[col] if col < len(row) else ""
+        suggestions = []
         try:
             if any(at(c) for c in range(len(row)) if c >= len(rows[0]) or not rows[0][c]):
                 reject("A value is in a column without a heading.")
@@ -288,6 +291,8 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
                 if house:
                     matches = [pk for pk in matches if normalized(identities.get(pk, {}).get("house")) == normalized(house)]
                 if len(matches) != 1 or not name:
+                    suggested = matches or [pk for match in get_close_matches(normalized(name), by_name, n=4, cutoff=.6) for pk in by_name[match]]
+                    suggestions = [{"participant": str(pk), "name": people[pk], **identities.get(pk, {})} for pk in suggested[:8]]
                     reject("Name is missing, unmatched or ambiguous; include the camper UUID from the class template.")
                 pk = matches[0]
             if house and normalized(identities.get(pk, {}).get("house")) != normalized(house):
@@ -319,7 +324,8 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
                                 "changes": updates, "previous": previous})
         except ValidationError as exc:
             detail = exc.detail
-            errors.append({"row": index, "message": str(detail.get("detail", "Invalid row.")) if isinstance(detail, dict) else "Invalid row."})
+            errors.append({"row": index, "message": str(detail.get("detail", "Invalid row.")) if isinstance(detail, dict) else "Invalid row.",
+                           **({"suggestions": suggestions, "identity_columns": identity} if suggestions else {})})
     return preview, errors, blanks
 
 
