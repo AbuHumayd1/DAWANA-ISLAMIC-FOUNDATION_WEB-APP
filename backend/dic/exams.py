@@ -66,7 +66,7 @@ def exchange(command):
     try:
         response = requests.post(url, data=body, timeout=(3, 48 if command["action"] == "paper" else 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
-        if command["action"] in ("paper", "retire", "enter", "hall_code", "result_policy", "assessment_roster") and response.status_code == 400:
+        if command["action"] in ("paper", "retire", "enter", "hall_code", "result_policy", "assessment_roster", "reinstate") and response.status_code == 400:
             error = response.json()
             detail = error.get("detail") if isinstance(error, dict) else None
             raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
@@ -125,6 +125,15 @@ def projection(data):
     return {"state": data.get("state"), "result": {
         key: result.get(key) for key in ("marks", "total", "percentage", "grade")
     } if isinstance(result, dict) else None}
+
+
+def reinstatement_projection(row):
+    offer = row.get("reinstatement")
+    if (row.get("state") != "submitted" or not isinstance(offer, dict)
+            or type(offer.get("attempt")) is not int or not 0 < offer["attempt"] <= 2**63-1
+            or type(offer.get("remaining_seconds")) is not int or offer["remaining_seconds"] <= 0):
+        return None
+    return {k: offer[k] for k in ("attempt", "remaining_seconds")}
 
 
 class ExamNetworkThrottle(SimpleRateThrottle):
@@ -264,6 +273,8 @@ class ExamRoster(OperationsBaseView):
                          **{key: grade.get(key) for key in ("marks", "total", "percentage")}}
                 rows.append({"name": row["name"], "result": score, "released": False})
             return combined_report(rows, group.name, group.edition.year, private=True, title=binding["title"])
+        if isinstance(request.data, dict) and request.data.get("action") == "reinstate":
+            return self.reinstate(request)
         if isinstance(request.data, dict) and request.data.get("action") == "exam_only_access":
             return self.exam_only_access(request)
         if isinstance(request.data, dict) and request.data.get("action") == "hall_code":
@@ -445,6 +456,61 @@ class ExamRoster(OperationsBaseView):
                     target_type="madaar_exam", target_id=str(exam), details={"held": True})
         return Response({**row, "count": result["count"]})
 
+    def reinstate(self, request):
+        """A supervised continuation must not change a released school report."""
+        from .exam_result_models import ExamProgramme, ExamProgrammeMark
+        from .exam_results import eligible_people, raw_roster, subject
+        exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
+        entry = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("entry"))
+        expected = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("expected_attempt"))
+        reason = serializers.ChoiceField(choices=("accidental_submit", "accidental_exit", "device_failure")).run_validation(request.data.get("reason"))
+        if request.data.get("confirmed") is not True:
+            raise ValidationError("Confirm that the camper is present and ready to resume.")
+        binding = offerings().get(exam)
+        if not binding:
+            raise NotFound()
+        with transaction.atomic():
+            # Same lock order as class gradebook publication and class bindings.
+            CampEdition.objects.select_for_update().get(pk=binding["edition"])
+            group = AcademicClass.objects.select_for_update().filter(
+                pk=binding["class"], edition_id=binding["edition"], active=True).first()
+            if not group or offerings().get(exam) != binding:
+                raise NotFound()
+            roster = raw_roster(request, exam)
+            if not roster["held"]:
+                raise ValidationError("Hold individual CBT results before reinstating an exam.")
+            row = next((r for r in roster["rows"] if r.get("entry") == entry), None)
+            if not row:
+                raise NotFound()
+            offer = reinstatement_projection(row)
+            if not offer or expected != offer["attempt"]:
+                raise ValidationError("This camper is not eligible for reinstatement. Refresh the roster.")
+            person = next((pk for pk in eligible_people(group)
+                           if subject(group.edition_id, pk) == row.get("subject")), None)
+            if person is None:
+                raise PermissionDenied("This camper is not eligible for this class exam.")
+            if ExamProgrammeMark.objects.filter(participant_id=person,
+                    programme__group__edition_id=group.edition_id, released__isnull=False).exists():
+                raise ValidationError("This camper already has a published report. Do not reinstate the exam.")
+            response = exchange({"action": "reinstate", "exam": exam, "entry": entry,
+                "expected_attempt": expected, "officer": request.user.pk, "reason": reason, "confirmed": True})
+            if (type(response.get("attempt")) is not int or response["attempt"] <= 0
+                    or response["attempt"] == expected
+                    or type(response.get("remaining_seconds")) is not int
+                    or not 0 < response["remaining_seconds"] <= offer["remaining_seconds"]
+                    or not isinstance(response.get("expires_at"), str)):
+                raise ExamUnavailable()
+            DICAdminAuditEvent.objects.create(actor=request.user, action="exam.reinstate",
+                target_type="madaar_exam", target_id=str(exam), details={"entry": entry,
+                    "previous_attempt": expected, "continuation_attempt": response["attempt"],
+                    "remaining_seconds": response["remaining_seconds"], "reason": reason})
+            # Invalidate any stale combined-report preview without changing marks.
+            plan = ExamProgramme.objects.select_for_update().filter(group=group).first()
+            if plan:
+                plan.version += 1
+                plan.save(update_fields=["version", "updated_at"])
+            return Response({k: response[k] for k in ("attempt", "remaining_seconds", "expires_at")})
+
     def entry_command(self, request):
         form = EntryCommand(data=request.data)
         form.is_valid(raise_exception=True)
@@ -487,4 +553,6 @@ class ExamRoster(OperationsBaseView):
         from .exam_results import raw_roster
         data = raw_roster(request, exam)
         return Response({"title": data.get("title"), "held": data.get("held"), "can_delete": data.get("can_delete") is True, "rows": [
-            {"name": row["name"], **({"entry": row["entry"]} if row.get("entry") else {}), **projection(row)} for row in data["rows"]]})
+            {"name": row["name"], **({"entry": row["entry"]} if row.get("entry") else {}),
+             **({"reinstatement": reinstatement_projection(row)} if data["held"] and reinstatement_projection(row) else {}),
+             **projection(row)} for row in data["rows"]]})
