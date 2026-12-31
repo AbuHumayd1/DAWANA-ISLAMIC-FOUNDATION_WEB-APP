@@ -44,6 +44,12 @@ with sync_playwright() as p:
                     if body["action"] == "exam_only_access":
                         state["exam_only"] = body["operation"] == "enable"
                         return route.fulfill(json={"enabled": state["exam_only"], "url": "https://madaar.pages.dev/take-exam/dic?exam=5" if state["exam_only"] else None})
+                    if body["action"] == "reinstate":
+                        assert body == {"action": "reinstate", "exam": 5, "entry": 8, "expected_attempt": 100,
+                                        "reason": "accidental_exit", "confirmed": True}, body
+                        state["reinstated"] = True
+                        return route.fulfill(json={"attempt": 101, "remaining_seconds": 180,
+                            "expires_at": (datetime.now(timezone.utc)+timedelta(seconds=180)).isoformat()})
                     if body["action"] == "delete":
                         state["deleted"] = True
                         return route.fulfill(json={"deleted": True})
@@ -55,6 +61,13 @@ with sync_playwright() as p:
                 if "exam" in params:
                     if state["denied"]:
                         return route.fulfill(status=403, json={"detail": "Permission denied"})
+                    if state.get("reinstate_case"):
+                        row = {"entry": 8, "name": "Synthetic Camper", "state": "submitted",
+                               "result": {"marks": "1", "total": "2", "percentage": "50"},
+                               "reinstatement": {"attempt": 100, "remaining_seconds": 180}}
+                        if state.get("reinstated"):
+                            row = {"entry": 8, "name": "Synthetic Camper", "state": "in_progress", "result": None}
+                        return route.fulfill(json={"title": "Upper exam", "rows": [row], "held": True, "can_delete": False})
                     return route.fulfill(json={"title": "Upper exam", "rows": [], "can_delete": not state["started"]})
                 return route.fulfill(json={"exams": [] if state["deleted"] else [exam], "classes": [
                     {"id": 9, "name": "Tahdheeb Upper", "year": 2026}]})
@@ -118,6 +131,20 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_text("No campers have entered yet.")).to_be_visible()
         expect(page.get_by_role("button", name="Delete exam")).to_have_count(0)
+        state["reinstate_case"] = True
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        page.get_by_role("button", name="Reinstate exam", exact=True).click()
+        panel = page.get_by_role("region", name="Confirm reinstate exam")
+        expect(panel.get_by_text("3m 0s remaining · saved answers retained")).to_be_visible()
+        confirm = panel.get_by_role("button", name="Confirm & reinstate")
+        expect(confirm).to_be_disabled()
+        panel.get_by_role("button", name="Accidental exit").click()
+        expect(confirm).to_be_enabled()
+        confirm.click()
+        expect(page.get_by_text("Exam reinstated.", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Reinstate exam", exact=True)).to_have_count(0)
+        assert sum(c["action"] == "reinstate" for c in commands) == 1
+        state["reinstate_case"] = False
         state["started"] = False
         page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
@@ -128,6 +155,6 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Delete exam").click()
         expect(page.get_by_text("No exams connected")).to_be_visible()
         assert commands[-1]["action"] == "delete" and commands[-1]["confirmed"] is True
-        print(f"PASS {width}px: one-click exam entry, theme, results, private hall controls, safe delete and confirmation")
+        print(f"PASS {width}px: one-click exam entry, theme, results, private hall controls, supervised reinstatement, safe delete and confirmation")
         page.close()
     browser.close()

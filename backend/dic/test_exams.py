@@ -77,6 +77,62 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(response.json()["rows"], [{"name": "Test", "state": "submitted", "result": None}])
         self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"exam": 37, "action": "assessment_roster", "officer": self.id_manager.pk})
 
+    @patch("dic.exams.exchange")
+    def test_reinstatement_verifies_identity_result_privacy_and_superuser(self, exchange):
+        from .exam_results import subject
+        from .exam_result_models import ExamProgramme, ExamProgrammeMark
+        from .models import DICAdminAuditEvent
+        path = "/api/v1/dic/operations/exams/"
+        roster = {"held": True, "title": "Upper exam", "rows": [
+            {"entry": 8, "subject": subject(self.edition.pk, self.item.participant_id),
+             "name": "Test", "state": "submitted", "result": {"marks": "1"},
+             "reinstatement": {"attempt": 100, "remaining_seconds": 180, "private": "not projected"}}]}
+        response = {"attempt": 101, "remaining_seconds": 180, "expires_at": "2026-12-31T18:00:00Z"}
+        exchange.side_effect = lambda cmd: roster if cmd["action"] == "assessment_roster" else response
+        def send(**kwargs):
+            data = {"action": "reinstate", "exam": 37, "entry": 8, "expected_attempt": 100,
+                    "reason": "accidental_exit", "confirmed": True, **kwargs}
+            return self.client.post(path, data, content_type="application/json")
+        self.client.force_login(self.id_manager)
+        self.assertEqual(send().status_code, 403)
+        exchange.assert_not_called()
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertEqual(send(confirmed=False).status_code, 400)
+        self.assertEqual(send(reason="arbitrary").status_code, 400)
+        self.assertEqual(send(exam=999).status_code, 404)
+        exchange.assert_not_called()
+        self.assertEqual(send(entry=999).status_code, 404)
+        self.assertEqual(send(expected_attempt=999).status_code, 400)
+        roster["held"] = False
+        self.assertEqual(send().status_code, 400)
+        roster["held"] = True
+        self.assertEqual(self.client.get(path+"?exam=37").json()["rows"][0]["reinstatement"],
+                         {"attempt": 100, "remaining_seconds": 180})
+        self.assertNotIn("reinstatement", self.command(action="status").json())
+        old_subject = roster["rows"][0]["subject"]
+        roster["rows"][0]["subject"] = "a" * 64
+        self.assertEqual(send().status_code, 403)
+        roster["rows"][0]["subject"] = old_subject
+        plan = ExamProgramme.objects.create(group=self.assignment.academic_class, papers=[37])
+        record = ExamProgrammeMark.objects.create(programme=plan, participant_id=self.item.participant_id,
+                                                  released={"total": "100"})
+        self.assertEqual(send().status_code, 400)
+        self.assertEqual(exchange.call_args.args[0]["action"], "assessment_roster")
+        record.released = None
+        record.save(update_fields=["released"])
+        result = send(officer=999)
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json(), response)
+        self.assertEqual(exchange.call_args.args[0], {"action": "reinstate", "exam": 37, "entry": 8,
+            "expected_attempt": 100, "reason": "accidental_exit", "confirmed": True,
+            "officer": self.id_manager.pk})
+        event = DICAdminAuditEvent.objects.get(action="exam.reinstate")
+        self.assertEqual(event.details["previous_attempt"], 100)
+        self.assertEqual(event.details["continuation_attempt"], 101)
+        plan.refresh_from_db()
+        self.assertEqual(plan.version, 2)
+
     def test_exam_session_throttle_is_separate_on_shared_wifi(self):
         from .exams import COOKIE, ExamSessionThrottle, ExamNetworkThrottle
         from rest_framework.test import APIRequestFactory

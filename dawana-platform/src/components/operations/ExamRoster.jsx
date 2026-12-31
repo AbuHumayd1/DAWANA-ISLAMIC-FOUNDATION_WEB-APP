@@ -8,6 +8,7 @@ import { getOperationsData, postOperationsData } from '../../services/operations
 
 const workspace = 'https://madaar.pages.dev/app/exams'
 const groupName = group => group ? group.year + ' · ' + group.name : 'Inactive class'
+const formatRemaining = seconds => Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's'
 
 export default function ExamRoster() {
   const [uploading, setUploading] = useState(false)
@@ -23,10 +24,12 @@ export default function ExamRoster() {
   const [retry, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [reinstating, setReinstating] = useState(null)
+  const [reason, setReason] = useState('')
   const pending = useRef(null)
   const sessionDenied = useRef(false)
   useEffect(() => {
-    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setMessage('Exam information unavailable. Try refreshing.') }
+    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setReinstating(null); setReason(''); setMessage('Exam information unavailable. Try refreshing.') }
     window.addEventListener('operations-private-cleared', clear)
     window.addEventListener('operations-session-expired', clear)
     return () => {
@@ -55,7 +58,7 @@ export default function ExamRoster() {
     return () => controller.abort()
   }, [retry])
   useEffect(() => {
-    setData(null)
+    setData(null); setReinstating(null); setReason('')
     if (!exam || sessionDenied.current) return
     const controller = new AbortController()
     const { signal } = controller
@@ -131,6 +134,31 @@ export default function ExamRoster() {
       }
     } catch {
       if (!controller.signal.aborted) setMessage('Could not confirm the setting. Refresh before retrying.')
+    } finally {
+      if (pending.current === controller) { pending.current = null; setBusy(false) }
+    }
+  }
+  function chooseReinstatement(row) {
+    setReinstating(row); setReason(''); setMessage('')
+  }
+  async function reinstateExam() {
+    if (!linked || !reinstating || !reason || pending.current || !data?.held) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true); setMessage('')
+    try {
+      const outcome = await postOperationsData('/exams/', { action: 'reinstate', exam: linked.exam,
+        entry: reinstating.entry, expected_attempt: reinstating.reinstatement.attempt,
+        reason, confirmed: true }, { signal: controller.signal })
+      if (!controller.signal.aborted) {
+        setMessage('Exam reinstated. ' + formatRemaining(outcome.remaining_seconds) + ' restored. Open the hall if needed and have the camper enter again immediately.')
+        setReinstating(null); setReason(''); refresh(n => n + 1)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setMessage(error.status === 400 ? error.message : 'Reinstatement unconfirmed. Refresh the roster before retrying.')
+        setReinstating(null); setReason(''); refresh(n => n + 1)
+      }
     } finally {
       if (pending.current === controller) { pending.current = null; setBusy(false) }
     }
@@ -249,10 +277,17 @@ export default function ExamRoster() {
         <span><strong>{submitted}</strong>Submitted</span>
         <span><strong>{rows.filter(row => row.result).length}</strong>Graded</span>
       </div>
+      {reinstating && <section className="ed-screen ed-card" aria-label="Confirm reinstate exam">
+        <div className="ed-bar"><div><h3>Reinstate {reinstating.name}</h3><p>{formatRemaining(reinstating.reinstatement.remaining_seconds)} remaining · saved answers retained</p></div><button type="button" className="ed-btn" disabled={busy} onClick={() => { setReinstating(null); setReason('') }}>Cancel</button></div>
+        <div className="ed-actions" aria-label="Reason for early submission">{[['accidental_submit', 'Accidental submission'], ['accidental_exit', 'Accidental exit'], ['device_failure', 'Device failure']].map(([value, label]) => <button type="button" className={'ed-btn ' + (reason === value ? 'ed-primary' : '')} aria-pressed={reason === value} disabled={busy} key={value} onClick={() => setReason(value)}>{label}</button>)}</div>
+        <p>Verify the camper is present and ready. Once confirmed, their remaining timer starts immediately.</p>
+        <button type="button" className="ed-btn ed-primary" disabled={busy || !reason} onClick={reinstateExam}>Confirm &amp; reinstate</button>
+      </section>}
       {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Score (staff)</th></tr></thead>
-        <tbody>{rows.map(({ name, state, result, entry }, i) => <tr key={entry || i}>
+        <tbody>{rows.map(({ name, state, result, entry, reinstatement }, i) => <tr key={entry || i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
-            {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}</td>
+            {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}
+            {data.held && entry && reinstatement && <button type="button" className="ed-btn ed-screen" disabled={busy} onClick={() => chooseReinstatement({ name, entry, reinstatement })}>Reinstate exam</button>}</td>
         </tr>)}</tbody></table>}
     </section>}
     </>}
