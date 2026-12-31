@@ -80,6 +80,26 @@ test('429 Retry-After blocks shared-scope retries until deadline and permits suc
   } finally { globalThis.fetch = original; Date.now = clock }
 })
 
+test('password throttling does not block valid sessions or the recovery workspace', async () => {
+  const api = await fresh(), original = globalThis.fetch
+  let passwordRequests = 0
+  globalThis.fetch = async url => {
+    if (url.endsWith('/auth/password/login/')) {
+      passwordRequests++
+      return Response.json({ detail: 'Too many sign-in attempts. Ask a camp official.' }, { status: 429 })
+    }
+    return Response.json({ authenticated: true, orders: [], channels })
+  }
+  try {
+    await assert.rejects(api.participantRequest('/auth/password/login/', { identifier: 'synthetic-user', password: 'synthetic-only' }, { csrfToken: 'synthetic-csrf' }), e => e.status === 429)
+    for (const route of ['/auth/me/', '/enrollments/', '/auth/options/']) {
+      assert.equal((await api.participantRequest(route, undefined, { notifyExpiry: false })).authenticated, true)
+    }
+    await assert.rejects(api.participantRequest('/auth/password/login/', { identifier: 'synthetic-user', password: 'synthetic-only' }, { csrfToken: 'synthetic-csrf' }), e => e.status === 429)
+    assert.equal(passwordRequests, 1)
+  } finally { globalThis.fetch = original }
+})
+
 test('429 supports HTTP date headers and server message fallback', async () => {
   const original = globalThis.fetch, clock = Date.now
   Date.now = () => Date.parse('2026-10-25T12:00:00Z')

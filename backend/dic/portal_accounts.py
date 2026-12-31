@@ -108,13 +108,44 @@ def audit(account, action, **details):
         target_type='PortalAccount', target_id=str(account.pk), details=details)
 
 
+class PasswordSignInRateLimited(APIException):
+    status_code = 429
+    default_detail = 'Too many sign-in attempts. Ask a camp official to verify your details or try again later.'
+    default_code = 'portal_sign_in_rate_limited'
+
+
 def rate_limit(request, identifier, operation):
-    from .recovery_views import _consume_rate_limit, _rate_key
+    from .recovery_views import RecoveryRateLimited, _consume_rate_limit, _rate_key
     # Durable limits commit before authentication errors; never store raw identifiers.
+    # A verified credential recovery may start a fresh
+    # account-specific budget, but it must never reset the shared network limit.
     now = timezone.now()
-    with transaction.atomic():
-        _consume_rate_limit(_rate_key('portal-'+operation, username_alias(str(identifier)).casefold()), 10, now)
-        _consume_rate_limit(_rate_key('portal-'+operation+'-ip', request.META.get('REMOTE_ADDR', 'unknown')), 50, now)
+    key = _rate_key('portal-'+operation, username_alias(str(identifier)).casefold())
+    try:
+        with transaction.atomic():
+            try:
+                _consume_rate_limit(key, 10, now)
+            except RecoveryRateLimited:
+                if operation != 'password':
+                    raise
+                account = login_account(str(identifier))
+                if not usable(account):
+                    raise
+                # Lazy renewal also repairs legacy buckets that were exhausted
+                # before an already-completed, authorised password recovery.
+                # Only a server-created event for this immutable account counts.
+                verified_at = DICAdminAuditEvent.objects.filter(
+                    target_type='PortalAccount', target_id=str(account.pk),
+                    action__in=('camper_assisted_password_reset', 'portal_account_password_reset'),
+                ).order_by('-created_at').values_list('created_at', flat=True).first()
+                if verified_at is None:
+                    raise
+                _consume_rate_limit(key, 10, now, reset_after=verified_at)
+            _consume_rate_limit(_rate_key('portal-'+operation+'-ip', request.META.get('REMOTE_ADDR', 'unknown')), 50, now)
+    except RecoveryRateLimited:
+        if operation == 'password':
+            raise PasswordSignInRateLimited()
+        raise
 
 
 def booking_eligible(order):

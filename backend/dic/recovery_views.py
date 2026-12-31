@@ -145,13 +145,14 @@ def _rate_key(kind, value):
     return _digest("dic.registration-recovery.rate-limit", f"{kind}:{value}")
 
 
-def _consume_rate_limit(key, maximum, now, *, cooldown=False):
+def _consume_rate_limit(key, maximum, now, *, cooldown=False, reset_after=None):
     bucket, _ = RegistrationRecoveryRateLimit.objects.get_or_create(
         key_digest=key,
         defaults={"window_started_at": now},
     )
     bucket = RegistrationRecoveryRateLimit.objects.select_for_update().get(pk=bucket.pk)
-    if bucket.window_started_at + RATE_WINDOW <= now:
+    if (bucket.window_started_at + RATE_WINDOW <= now
+            or (reset_after is not None and bucket.window_started_at < reset_after <= now)):
         bucket.window_started_at = now
         bucket.request_count = 0
         bucket.cooldown_until = None

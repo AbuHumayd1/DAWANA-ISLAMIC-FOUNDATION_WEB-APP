@@ -111,7 +111,7 @@ class CamperAssistedRecoveryTests(APITestCase):
         self.assertIn('private', response['Cache-Control']); self.assertIn('no-store', response['Cache-Control'])
         self.assertEqual(response.data['username'], account_before.username_key)
         secret = response.data['temporary_password']
-        self.assertEqual(len(secret), 16)
+        self.assertRegex(secret, r'^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}$')
         self.assertNotEqual(secret, PASSWORD)
         account = self.account(); self.assertEqual(account.pk, account_before.pk)
         self.assertEqual(account.user_id, account_before.user_id)
@@ -136,6 +136,43 @@ class CamperAssistedRecoveryTests(APITestCase):
         self.assertEqual(list(RegistrationOrderItem.objects.filter(order=self.order).values()), items_before)
         self.assertEqual(list(CampEnrollment.objects.values()), enrollments_before)
         self.assertEqual(get_user_model().objects.count(), users_before)
+
+    def test_verified_reset_releases_only_the_account_lockout(self):
+        from .recovery_views import _rate_key
+        from .models import RegistrationRecoveryRateLimit
+        self.settle()
+        now = timezone.now()
+        identifier = self.account().username_key
+        key = _rate_key('portal-password', identifier)
+        network = _rate_key('portal-password-ip', '127.0.0.1')
+        unrelated = _rate_key('portal-password', 'other-camper')
+        for digest, count in ((key, 10), (network, 9), (unrelated, 10)):
+            RegistrationRecoveryRateLimit.objects.create(
+                key_digest=digest, window_started_at=now-timedelta(minutes=5), request_count=count)
+        browser = APIClient(enforce_csrf_checks=True)
+        blocked = self.camper_login(browser, PASSWORD)
+        self.assertEqual(blocked.status_code, 429, blocked.data)
+        self.assertIn('sign-in attempts', blocked.data['detail'])
+        official = self.signed_in()
+        row = self.search(official).data['results'][0]
+        self.assertEqual(self.recover(official, row, 'username').status_code, 200)
+        self.assertEqual(self.camper_login(browser, PASSWORD).status_code, 429)
+        secret = self.recover(official, row, 'reset').data['temporary_password']
+        self.assertEqual(self.camper_login(browser, secret).status_code, 200)
+        self.assertEqual(browser.get(reverse('dic:participant-enrollments')).status_code, 200)
+        self.assertEqual(RegistrationRecoveryRateLimit.objects.get(key_digest=key).request_count, 1)
+        self.assertEqual(RegistrationRecoveryRateLimit.objects.get(key_digest=network).request_count, 10)
+        self.assertEqual(RegistrationRecoveryRateLimit.objects.get(key_digest=unrelated).request_count, 10)
+        # One renewal only; an audit event from an earlier budget cannot bypass
+        # a newly exhausted budget or the network limit.
+        RegistrationRecoveryRateLimit.objects.filter(key_digest=key).update(
+            request_count=10, window_started_at=timezone.now())
+        self.assertEqual(self.camper_login(APIClient(enforce_csrf_checks=True), 'wrong').status_code, 429)
+        RegistrationRecoveryRateLimit.objects.filter(key_digest=network).update(request_count=50)
+        row = self.search(official).data['results'][0]
+        secret2 = self.recover(official, row, 'reset').data['temporary_password']
+        self.assertEqual(self.camper_login(APIClient(enforce_csrf_checks=True), secret2).status_code, 429)
+        self.assertEqual(RegistrationRecoveryRateLimit.objects.get(key_digest=network).request_count, 50)
 
     def test_search_distinguishes_same_name_and_accepts_uuid_ticket_and_participant_number(self):
         first = self.order.items.get()
