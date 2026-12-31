@@ -156,3 +156,20 @@ class GameControlTests(TestCase):
         self.assertEqual(s['scores'],[0,0])
         with self.assertRaises(engine.RuleError):
             engine.repair_quest(s,dict(mode='void',row=0),2)
+
+
+class FinalePresentationTests(TestCase):
+    def test_opt_in_presentation_does_not_change_game_or_reveal(self):
+        bank = [dict(id=1,correct=2,options=list('ABCD'),prompt='test')]
+        for format_name in ('classic', 'sprint'):
+            s = engine.live_state(bank, 10)
+            s.update(format=format_name, players={'1': dict(label='Player',score=0)})
+            engine.live_command(s, 'start', 100)
+            standard = engine.projection(s, 'live', 'display', 101)
+            self.assertEqual(standard.pop('presentation'), 'standard')
+            s['presentation'] = 'grand_finale'
+            finale = engine.projection(s, 'live', 'display', 101)
+            self.assertEqual(finale.pop('presentation'), 'grand_finale')
+            self.assertEqual(standard, finale)
+            self.assertNotIn('correct', finale['question'])
+            self.assertEqual(s['players']['1']['score'], 0)
