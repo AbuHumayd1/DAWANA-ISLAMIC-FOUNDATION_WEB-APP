@@ -1,6 +1,6 @@
 import { Review } from './GameTools'
 import { Passage } from './Recitation'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 import { joinLink } from './competitionApi'
 import { useQuestTickSound } from './questTimerSound'
@@ -100,11 +100,27 @@ function StageLeaderboard({ rows, finale=false }) {
   },[pages])
   const shown=rows.slice(current*pageSize,(current+1)*pageSize)
   const rowCount=Math.max(1,Math.ceil(shown.length/columns))
+  const previousPositions=useRef(new Map())
+  useLayoutEffect(()=>{
+    const positions=new Map()
+    const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    for (const row of ref.current?.querySelectorAll('[data-rank-label]')||[]) {
+      const position=row.getBoundingClientRect()
+      const label=row.dataset.rankLabel
+      const old=previousPositions.current.get(label)
+      if (finale && !reduced && old && old.page===current && row.animate) {
+        const x=old.left-position.left, y=old.top-position.top
+        if (Math.abs(x)+Math.abs(y)>2) row.animate([{transform:`translate(${x}px, ${y}px)`},{transform:'translate(0,0)'}],{duration:350,easing:'ease-out'})
+      }
+      positions.set(label,{left:position.left,top:position.top,page:current})
+    }
+    previousPositions.current=positions
+  },[shown,current,finale])
   const fontSize=Math.max(10,Math.min(22,Math.floor((size.width-(columns-1)*6)/columns/15),Math.floor((size.height-(rowCount-1)*4)/rowCount/2)))
   return <div className="cc-fit-leaderboard">
     <div className="cc-fit-leaderboard-title"><h2>Leaderboard</h2><span>{rows.length} players</span></div>
     <div ref={ref} className="cc-fit-leaderboard-grid" style={{'--board-columns':columns,'--board-rows':rowCount,'--board-font':fontSize+'px'}} aria-label="Ranked players">
-      {shown.map((row,i)=><div className={'cc-result'+(row.rank===1?' cc-rank-first':'')+(finale&&row.rank<=3?' cc-finale-top':'')+(finale&&row.movement>0?' cc-finale-rising':'')} key={row.label}>
+      {shown.map((row,i)=><div className={'cc-result'+(row.rank===1?' cc-rank-first':'')+(finale&&row.rank<=3?' cc-finale-top':'')+(finale&&row.movement>0?' cc-finale-rising':'')} key={row.label} data-rank-label={row.label}>
         <b>{String(row.rank??current*pageSize+i+1).padStart(2,'0')}</b><strong className={row.label.length>26?'cc-long-rank-label':undefined} title={row.label}>{row.label}{!!row.movement&&<small> {row.movement>0?'↑':'↓'}{Math.abs(row.movement)}</small>}</strong><span key={finale?row.score:undefined} className={finale?'cc-finale-score':undefined}>{row.score}</span>
       </div>)}
       {!rows.length&&<p>No scores yet.</p>}
@@ -164,7 +180,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
   return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(fitLeaderboard?' cc-fit-ranking':'')+(finale?' cc-grand-finale':'')+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
       <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?(finale?'DIC GRAND FINALE':'DIC KAHOOT'):'QUR’AN COMPETITION'}</b></div></div>
-      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : game.class_label || game.name}</span>
+      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : (game.kind==='live'?game.name || game.class_label:game.class_label || game.name)}</span>
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && game.kind==='quest' && <button type="button" className="cc-quiet" aria-pressed={questSound.enabled} onClick={questSound.toggle} aria-label={questSound.enabled?'Mute timer sound':'Enable timer sound'} title={questSound.enabled?'Mute timer sound':'Enable timer sound'}>{questSound.enabled?'🔊':'🔇'}</button>}
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
