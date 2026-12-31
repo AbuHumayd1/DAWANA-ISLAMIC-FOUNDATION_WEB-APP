@@ -53,10 +53,17 @@ with sync_playwright() as p:
         expect(page.get_by_text("Isolated hall screen")).to_be_visible()
         assert [c["action"] for c in commands] == ["status", "launch"], commands
         page.goto(url+"/tests/direct-exam-browser.html?page=staff")
-        page.get_by_label("Exam", exact=True).select_option("5")
+        try:
+            selector = page.get_by_role("combobox", name="Exam", exact=True)
+            expect(selector).to_be_visible()
+            selector.select_option("5")
+        except Exception:
+            print("Staff page:", page.locator("body").inner_text())
+            raise
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
         state["started"] = True
         page.get_by_role("button", name="Refresh").click()
+        expect(page.get_by_text("No campers have entered yet.")).to_be_visible()
         expect(page.get_by_role("button", name="Delete exam")).to_have_count(0)
         state["started"] = False
         page.get_by_role("button", name="Refresh").click()
