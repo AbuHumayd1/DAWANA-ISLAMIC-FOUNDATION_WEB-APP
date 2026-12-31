@@ -367,7 +367,7 @@ def reset_kahoot(event, actor, explicitly_reuse=False):
     archive = live_selection.journal(state, event.created_at.timestamp())
     fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
                               state.get('speed_points', 500))
-    for key in ('mode', 'parent', 'class_id', 'class_label', 'format', 'question_topic'):
+    for key in ('mode', 'parent', 'class_id', 'class_label', 'format', 'question_topic', 'presentation'):
         if key in state:
             fresh[key] = state[key]
     fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1,
@@ -944,6 +944,9 @@ class EventsView(CompetitionOfficial):
             if format_name:
                 state['format'] = format_name
             state['counts_toward_leaderboard'] = ranked
+            presentation = d.get('presentation', 'standard')
+            valid(presentation in ('standard', 'grand_finale'), 'Choose Standard or Grand Finale presentation.')
+            state['presentation'] = presentation
         elif kind == 'quran' and d.get('guided') is True:
             valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
                   .filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').exists(),
