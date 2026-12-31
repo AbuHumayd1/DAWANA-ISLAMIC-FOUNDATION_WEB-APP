@@ -54,3 +54,36 @@ def select(pool, count, counts, active, allow_reuse, rng, last=None):
             break
     rng.shuffle(result)
     return result
+
+TOPICS = ('quran', 'fiqh', 'seerah', 'aqeedah', 'hadith', 'akhlaaq', 'adhkaar')
+def topic_key(value):
+    label = ''.join(ch for ch in value.casefold() if ch.isalpha())
+    return {
+        'quran': 'quran', 'qurān': 'quran', 'quranandtafsir': 'quran',
+        'fiqh': 'fiqh', 'seerah': 'seerah', 'sirah': 'seerah', 'sīrah': 'seerah',
+        'aqeedah': 'aqeedah', 'aqidah': 'aqeedah', 'aqīdah': 'aqeedah',
+        'hadith': 'hadith', 'hadeeth': 'hadith', 'hadīth': 'hadith',
+        'akhlaq': 'akhlaaq', 'akhlaaq': 'akhlaaq', 'akhlaqandmanners': 'akhlaaq',
+        'adhkar': 'adhkaar', 'adhkaar': 'adhkaar',
+    }.get(label, '')
+
+
+def balanced(pool, count, counts, active, allow_reuse, rng, last=None):
+    # Reserve unseen questions first; balance the individual topics among each
+    # usage tier. Never duplicate an ID or take a question reserved elsewhere.
+    groups = {topic: select([q for q in pool if topic_key(q.get('subject', '')) == topic],
+                            count, counts, active, allow_reuse, rng, last) for topic in TOPICS}
+    for rows in groups.values():
+        rows.sort(key=lambda q: (counts.get(q['id'], 0), (last or {}).get(q['id'], 0)))
+    result, topic_counts = [], Counter()
+    while len(result) < count:
+        available = [topic for topic, rows in groups.items() if rows]
+        if not available:
+            break
+        rng.shuffle(available)
+        topic = min(available, key=lambda t: (counts.get(groups[t][0]['id'], 0), topic_counts[t],
+                                             (last or {}).get(groups[t][0]['id'], 0)))
+        result.append(groups[topic].pop(0))
+        topic_counts[topic] += 1
+    rng.shuffle(result)
+    return result
