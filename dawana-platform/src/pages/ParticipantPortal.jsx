@@ -34,7 +34,7 @@ export function ParticipantDeliveryStatus({ phase, channels, error, onRetry }) {
 export function ParticipantAuthStatus({ retryUntil, now, error, phase, channels, deliveryError, onRetry }) {
   if (retryUntil) {
     const seconds = Math.max(0, Math.ceil((retryUntil - now) / 1000))
-    return <div className="participant-error" role="alert"><p>{seconds ? `Too many requests. Try again in ${seconds} seconds.` : 'You can try secure access again now.'}</p><button className="button" type="button" disabled={seconds > 0} onClick={onRetry}>{seconds ? `Wait ${seconds}s` : 'Retry secure access'}</button></div>
+    return <div className="participant-error" role="alert"><p>{error ? <>{error} </> : null}{seconds ? `Try again in ${seconds} seconds.` : 'You can try secure access again now.'}</p><button className="button" type="button" disabled={seconds > 0} onClick={onRetry}>{seconds ? `Wait ${seconds}s` : 'Retry secure access'}</button></div>
   }
   if (error) return <div className="participant-error" role="alert"><p>{error}</p><button className="button" type="button" onClick={onRetry}>Retry secure access</button></div>
   return <ParticipantDeliveryStatus phase={phase} channels={channels} error={deliveryError} onRetry={onRetry} />
@@ -284,7 +284,7 @@ export default function ParticipantPortal() {
     const ticket = access.begin()
     setChecking(false); setBusy(true); setError(''); setRetryUntil(0)
     try { await action(ticket) } catch (e) { if (access.current(ticket) && e.name !== 'AbortError') {
-      if (e.status === 429) { setRetryUntil(e.retryAt || Date.now() + 60000); setNotice('') }
+      if (e.status === 429) { setRetryUntil(e.retryAt || Date.now() + 60000); setError(e.message); setNotice('') }
       else setError(e.message)
     } }
     finally { actionPending.current = false; if (access.current(ticket)) { setBusy(false); setLoggingOut(false) } }

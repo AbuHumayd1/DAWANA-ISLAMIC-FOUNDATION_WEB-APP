@@ -5,7 +5,7 @@ const inFlight = new Map()
 const cooldowns = new Map()
 let deliveryCache
 
-const scopeFor = path => path === '/auth/challenges/' ? 'request' : path === '/auth/verify/' ? 'verify' : 'session'
+const scopeFor = path => path === '/auth/challenges/' ? 'request' : path === '/auth/verify/' ? 'verify' : path === '/auth/password/login/' ? 'password' : 'session'
 
 function consume(promise, signal) {
   if (!signal) return promise

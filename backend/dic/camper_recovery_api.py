@@ -179,9 +179,11 @@ class CamperAccountRecoveryView(CamperAccountRecoveryBase):
         result = {'username': account.username_key}
         reset = data['action'] == 'reset'
         if reset:
-            # 16 independent characters (94+ bits); omit easily confused symbols.
-            alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-            password = ''.join(secrets.choice(alphabet) for _ in range(16))
+            # Three readable groups of four independent characters (~59 bits).
+            # No similar-looking I/O/0/1 or mixed-case transcription mistakes.
+            # The separators are part of the password. Existing passwords stay unchanged.
+            alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+            password = '-'.join(''.join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
             accounts.password_policy(password, account.user)
             account.user.set_password(password)
             account.user.save(update_fields=['password'])
