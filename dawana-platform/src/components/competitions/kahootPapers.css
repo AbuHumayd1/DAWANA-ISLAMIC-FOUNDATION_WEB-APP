@@ -1,0 +1,167 @@
+/* Kahoot game selection follows the calm, compact Operations typography. */
+.cc-centre .cc-kahoot-picker {
+  inline-size:100%;
+  min-width:0;
+  padding-block:.2rem 1rem;
+}
+.cc-centre .cc-kahoot-picker h2 {
+  margin:0 0 1.05rem;
+  color:var(--heading);
+  font:600 1.125rem/1.35 'Inter Variable',system-ui,sans-serif;
+  letter-spacing:-.02em;
+}
+.cc-kahoot-topic-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16.5rem),1fr));
+  gap:.8rem;
+}
+.cc-centre .cc-kahoot-tile {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:.8rem;
+  min-height:82px;
+  padding:1rem 1.15rem;
+  border:0;
+  border-radius:12px;
+  background:var(--panel,#fff);
+  color:var(--heading,#103e30);
+  text-align:start;
+  box-shadow:0 2px 8px #103e3009;
+  cursor:pointer;
+  transition:background .15s ease,box-shadow .15s ease;
+}
+.cc-centre .cc-kahoot-tile:hover {
+  background:var(--panel-green,#edf5ee);
+  box-shadow:0 5px 14px #103e3014;
+}
+.cc-centre .cc-kahoot-tile:focus-visible {
+  outline:2px solid var(--dic-gold,#b79b58);
+  outline-offset:3px;
+}
+.cc-kahoot-tile-icon {
+  display:grid;
+  place-items:center;
+  width:42px;
+  height:42px;
+  border-radius:11px;
+  background:var(--panel-green,#e7f0ea);
+  color:var(--heading,#103e30);
+}
+.cc-kahoot-tile-icon svg { width:23px;height:23px }
+.cc-centre .cc-kahoot-tile-title {
+  min-width:0;
+  font:550 1rem/1.3 'Inter Variable',system-ui,sans-serif;
+  letter-spacing:-.02em;
+  overflow-wrap:break-word;
+}
+.cc-kahoot-tile-arrow {
+  width:17px;height:17px;
+  color:var(--text-muted,#597369);
+}
+.cc-centre .cc-kahoot-tile-combined {
+  background:#103e30;
+  color:#f7f8f5;
+}
+.cc-centre .cc-kahoot-tile-combined:hover {background:#1b5140}
+.cc-kahoot-tile-combined .cc-kahoot-tile-icon {
+  background:#ffffff12;
+  color:#e7c783;
+}
+.cc-kahoot-tile-combined .cc-kahoot-tile-arrow {color:#e7c783}
+.cc-kahoot-create-workspace {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:1rem;
+  align-items:start;
+}
+.cc-kahoot-create-with-upload {
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+}
+.cc-centre .cc-kahoot-create-with-upload .cc-kahoot-setup {
+  width:100%;
+  inline-size:100%;
+}
+.cc-centre .cc-kahoot-create-workspace .cc-card {
+  border:0;
+  border-radius:12px;
+  box-shadow:0 2px 8px #103e3009;
+}
+.cc-centre .cc-kahoot-create-workspace .cc-card h2 {
+  font:600 1.125rem/1.35 'Inter Variable',system-ui,sans-serif;
+  letter-spacing:-.02em;
+}
+.cc-centre .cc-kahoot-paper label {
+  font-weight:500;
+  font-size:.875rem;
+}
+.cc-kahoot-paper input[type=file] { max-inline-size:100%; }
+@media(min-width:1250px) {
+  .cc-kahoot-topic-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:900px) {
+  .cc-kahoot-create-with-upload {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:520px) {
+  .cc-kahoot-topic-grid {grid-template-columns:minmax(0,1fr);gap:.6rem}
+  .cc-centre .cc-kahoot-tile {min-height:68px;padding:.75rem .9rem}
+  .cc-kahoot-tile-icon {width:36px;height:36px}
+  .cc-kahoot-tile-icon svg {width:21px;height:21px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .cc-centre .cc-kahoot-tile {transition:none}
+}
+.cc-centre .cc-kahoot-create-workspace {
+  font:400 .875rem/1.5 'Inter Variable',system-ui,sans-serif;
+}
+.cc-centre .cc-kahoot-create-workspace :is(.cc-button,.cc-primary,.cc-mode-set legend,.cc-field>span,.cc-format-options label,.cc-ranked-option strong,summary) {
+  font-family:'Inter Variable',system-ui,sans-serif;
+  font-weight:550;
+}
+.cc-kahoot-create-workspace .cc-kahoot-setup > .cc-button {margin-bottom:.8rem}
+.cc-centre .cc-kahoot-paper {background:var(--panel,#fff)}
+.cc-centre .cc-kahoot-paper-hint {margin:0 0 1.1rem;color:var(--text-muted,#53665b)}
+.cc-kahoot-file {display:grid;gap:.45rem;min-width:0}
+.cc-kahoot-file input[type=file] {
+  inline-size:100%;
+  min-height:48px;
+  padding:.5rem;
+  border:1px solid var(--line,#dbe4df);
+  border-radius:9px;
+  background:var(--panel-soft,#f7f8f5);
+  color:var(--text-main,#172420);
+}
+.cc-kahoot-file input[type=file]::file-selector-button {
+  margin-inline-end:.6rem;
+  border:0;
+  border-radius:6px;
+  padding:.65rem .8rem;
+  background:#103e30;
+  color:#fff;
+  font:550 .875rem/1.2 'Inter Variable',system-ui,sans-serif;
+  cursor:pointer;
+}
+.cc-kahoot-file input[type=file]:focus-visible {
+  outline:2px solid var(--dic-gold,#b79b58);
+  outline-offset:3px;
+}
+.cc-kahoot-paper-footer {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:.5rem;
+  margin-top:.7rem;
+}
+.cc-kahoot-paper-footer small {font-size:.78rem;color:var(--text-muted,#53665b)}
+.cc-centre .cc-kahoot-template {
+  display:inline-flex;
+  align-items:center;
+  min-height:40px;
+  padding:.4rem .65rem;
+  background:var(--panel-green,#edf5ee);
+  color:var(--heading,#103e30);
+  border-radius:7px;
+  font-weight:550;
+  text-decoration:none;
+}
