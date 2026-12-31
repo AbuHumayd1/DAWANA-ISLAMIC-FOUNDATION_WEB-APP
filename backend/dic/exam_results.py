@@ -265,7 +265,7 @@ def get_workspace(request, group, plan):
                 if override:
                     result["remarks"] = override
         rows.append({"participant": str(pk), "name": name, "result": result, "released": False,
-                     "oral_marks": marks, "cbt_states": cbt_states, **identity, "ready": complete, "previous_released": previous,
+                     "oral_marks": marks, "cbt_states": cbt_states, **identity, "has_history": bool(record and any("released_snapshot" in h for h in record.history)), "ready": complete, "previous_released": previous,
                      "protected_manual": protected_components(oral, record),
                      "preview": publication_hash(group.pk, pk, result) if complete else None})
     # Retain released history for staff even after a class change. Camper access
@@ -303,6 +303,18 @@ class ExamResults(OperationsBaseView):
     def get(self, request):
         group = self.group(request.query_params.get("group"))
         plan = ExamProgramme.objects.filter(group=group).first()
+        if request.query_params.get("history") is not None:
+            pk = participant_uuid(request.query_params["history"])
+            record = plan.marks.filter(participant_id=pk).first() if plan else None
+            if not record:
+                raise NotFound()
+            events = [{key: item[key] for key in ("released_at", "released_by", "withdrawn_at", "withdrawn_by", "reason")
+                       if key in item} | {"reference": item["released_snapshot"].get("report_reference")}
+                      for item in record.history if "released_snapshot" in item]
+            if record.released is not None:
+                events.append({"released_at": record.released_at.isoformat(), "released_by": record.released_by_id,
+                               "reference": record.released.get("report_reference")})
+            return Response({"events": events}, headers={"Cache-Control": "private, no-store"})
         if request.query_params.get("paper") is not None:
             exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.query_params["paper"])
             if exam not in scoped_papers(group):

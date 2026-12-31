@@ -95,6 +95,10 @@ def read_rows(file_format, encoded):
                 for line in extracted.splitlines():
                     if line.strip():
                         parts = re.split(r"\s{2,}|\t|\|", line.strip())
+                        if lines and parts == lines[0]:
+                            continue  # repeated page header
+                        if lines and len(parts) != len(lines[0]):
+                            reject("PDF rows have missing or inconsistent columns. Use CSV/Excel to preserve blank marks.")
                         lines.append(parts)
             if not lines or len(lines[0]) < 2:
                 reject("Use a text PDF with separated table columns, or Excel.")
@@ -225,7 +229,10 @@ def identify_headers(headers, components, subset=False):
         if label in {"s/n", "sn", "no", "serial", "serial number"}:
             continue
         for c in components:
-            if label in {normalized(c.get("subject", "")), normalized(c["name"] + " /" + c["total"]),
+            header_match = re.fullmatch(r"(.+?)\s*(?:/\s*|\(\s*(?:max\s*)?)([0-9.]+)(?:\s*marks?)?\s*\)?", label)
+            explicit_max = bool(header_match and header_match.group(1).strip() in {normalized(c["name"]), normalized(c.get("subject", ""))}
+                                and header_match.group(2) == c["total"])
+            if explicit_max or label in {normalized(c.get("subject", "")), normalized(c["name"] + " /" + c["total"]),
                          normalized(c["name"] + " (" + c["total"] + ")")}:
                 if c["id"] not in matches:
                     matches.append(c["id"])
@@ -310,6 +317,11 @@ def prepare(plan, people, components, rows, records, identities=None, subset=Fal
                     blanks += 1
                     continue  # blank never erases a recorded mark
                 try:
+                    if "/" in value:
+                        earned, maximum = value.split("/", 1)
+                        if exam_results.numeric(maximum.strip(), positive=True) != maxima[key]:
+                            reject("The scoresheet maximum does not match the configured assessment.")
+                        value = earned.strip()
                     value = exam_results.fmt(exam_results.numeric(value, maximum=maxima[key]))
                 except ValidationError:
                     reject("Invalid mark for {} (0–{}, at most two decimal places).".format(

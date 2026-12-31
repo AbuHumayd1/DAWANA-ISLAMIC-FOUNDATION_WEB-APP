@@ -76,6 +76,10 @@ class WithdrawalTests(test_exam_results.CombinedExamTests):
         result = self.camper().json()["combined"]["result"]
         self.assertNotEqual(snapshot["report_reference"], result["report_reference"])
         self.assertEqual(result["score"], "60")
+        events = self.client.get(self.staff_path, {"group":self.group.pk,"history":pk}).json()["events"]
+        self.assertEqual(len(events),2)
+        self.assertEqual(events[0]["reason"],"Correct recorded mark")
+        self.assertEqual(events[1]["reference"],result["report_reference"])
         export = self.send("xlsx", 6, participants=[pk])
         self.assertEqual(export.status_code, 200)
         self.assertEqual(load_workbook(BytesIO(b64decode(export.json()["xlsx"]))).active.max_row, 2)
@@ -103,7 +107,7 @@ class MultiImportTests(test_exam_results.CombinedExamTests):
                 "action":action,**fields},content_type="application/json")
         def file(rows):
             return {"format":"csv","content":encode_csv(rows)}
-        files = [file([["Camper UUID","Fiqh"],[pk,"16"]]),file([["Camper UUID","Hadith"],[pk,"8"]])]
+        files = [file([["Camper UUID","Fiqh (20 marks)"],[pk,"16/20"]]),file([["Camper UUID","Hadith"],[pk,"8"]])]
         preview = submit("preview",files=files)
         self.assertEqual(preview.status_code,200,preview.content)
         self.assertEqual(preview.json()["cells"],2)

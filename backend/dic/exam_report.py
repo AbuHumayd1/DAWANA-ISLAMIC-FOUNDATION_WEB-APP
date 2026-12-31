@@ -121,7 +121,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         canvas.drawRightString(width-32, 25, f"Page {document.page}")
     heading = ParagraphStyle("heading", parent=bold, fontSize=20, leading=24, textColor=green)
     score_style = ParagraphStyle("score", parent=bold, fontSize=27, leading=32, textColor=green)
-    content = [p("Academic report sheet" if individual and rows[0]["result"].get("report_version") == 2 else title, heading), Spacer(1, 12)]
+    content = [p(("Academic Performance Report" if rows[0]["result"].get("grading_mode") == "subjects" else "Academic report sheet") if individual and rows[0]["result"].get("report_version") == 2 else title, heading), Spacer(1, 12)]
     def shown(value):
         return value if value is not None else "—"
     def overall(result):
@@ -138,8 +138,6 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         row = rows[0]
         result = row["result"]
         name_style = ParagraphStyle("camper", parent=bold, fontSize=13, leading=17)
-        if result.get("camper_id"):
-            content.append(p("Academic Performance Report", bold))
         content.append(p(row["name"], name_style))
         content.append(Spacer(1, 5))
         if result.get("camper_id"):
