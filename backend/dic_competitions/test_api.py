@@ -120,6 +120,35 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(blocked.status_code, 400)
         self.assertIn('has 1 approved questions available', str(blocked.data))
 
+    def test_named_kahoot_upload_and_games_share_questions_without_duplication(self):
+        from .models import Question
+        self.client.force_login(self.host)
+        base = '/api/v1/dic/operations/competitions/'
+        query = f'?edition={self.edition.pk}'
+        rows = [dict(bank='live', prompt=f'Synthetic question {i}', options=['A','B','C','D'],
+                     correct=0, reference='Fixture', subject=topic)
+                for i, topic in enumerate(('fiqh','quran','fiqh','quran'))]
+        body = dict(action='import_reviewed', confirmed=True, rows=rows)
+        response = self.client.post(base+'bank/'+query, body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self.client.post(base+'bank/'+query, body, format='json').status_code, 400)
+        self.assertEqual(Question.objects.filter(edition=self.edition).count(), 4)
+        stats = self.client.get(base+'roster/'+query).data['kahoot_pool_stats']
+        self.assertEqual(stats['live|fiqh']['']['approved'], 2)
+        self.assertEqual(stats['live|mixed']['']['approved'], 4)
+        def game(topic, format, count):
+            return self.client.post(base+'events/'+query, dict(kind='live', name=topic, format=format,
+                questions=count, question_topic=topic), format='json')
+        fiqh = game('fiqh', 'classic', 1)
+        self.assertEqual(fiqh.status_code, 201, fiqh.data)
+        first = Event.objects.get(pk=fiqh.data['id'])
+        self.assertEqual(first.state['bank'][0]['subject'], 'fiqh')
+        mixed = game('mixed', 'sprint', 2)
+        self.assertEqual(mixed.status_code, 201, mixed.data)
+        deck = Event.objects.get(pk=mixed.data['id']).state['bank']
+        self.assertEqual({q['subject'] for q in deck}, {'fiqh','quran'})
+        self.assertNotIn(first.state['bank'][0]['id'], [q['id'] for q in deck])
+
     def test_live_difficulty_and_intentional_reuse(self):
         from .models import Question
         self.client.force_login(self.host)
