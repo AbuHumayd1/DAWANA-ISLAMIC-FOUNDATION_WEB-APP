@@ -164,12 +164,12 @@ class CamperExams(PortalView):
                 raise ValueError()
         except ValueError:
             raise NotFound()
-        from .exam_results import camper_combined, paper_hidden
+        from .exam_results import camper_combined
         item, class_id = exam_identity(request, item_id)
         exams = {k: row for k, row in offerings().items()
                  if row["class"] == class_id and row["edition"] == item.order.edition_id}
         payload = {"exams": [{"exam": k, "title": row["title"], "open": row.get("open", True),
-            **({"results_held": True} if paper_hidden(k, class_id) else {})} for k, row in exams.items()]}
+            "results_held": True} for k, row in exams.items()]}
         combined = camper_combined(item, class_id)
         if combined is not None:
             payload["combined"] = combined
@@ -179,7 +179,7 @@ class CamperExams(PortalView):
         form = ExamCommand(data=request.data)
         form.is_valid(raise_exception=True)
         values = form.validated_data
-        from .exam_results import camper_combined, paper_hidden, subject
+        from .exam_results import camper_combined, subject
         item, class_id = exam_identity(request, values["item"])
         if values["action"] == "combined_report":
             from .exam_report import combined_report
@@ -193,7 +193,9 @@ class CamperExams(PortalView):
                  if row["class"] == class_id and row["edition"] == item.order.edition_id}
         if values.get("exam") not in exams:
             raise NotFound()
-        held = paper_hidden(values["exam"], class_id)
+        # DIC results are published only via approved cumulative snapshots.
+        # Fail closed even for historical linked papers not yet in a programme.
+        held = True
         command = {"subject": subject(item.order.edition_id, item.participant_id), "exam": values["exam"], "action": values["action"]}
         if command["action"] == "report":
             if held:
@@ -219,7 +221,7 @@ class CamperExams(PortalView):
             return Response({"url": player + "/take-exam/portal#" + ticket})
         data = exchange(command)
         if held:
-            data["result"] = None
+            data = {**data, "result": None}
         if data.get("state") == "open" and not exams[values["exam"]].get("open", True):
             data["state"] = "closed"
         availability = data.get("availability") or {}

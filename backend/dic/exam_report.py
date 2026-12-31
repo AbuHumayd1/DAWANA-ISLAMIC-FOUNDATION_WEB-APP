@@ -139,11 +139,15 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         result = row["result"]
         name_style = ParagraphStyle("camper", parent=bold, fontSize=13, leading=17)
         content.append(p(row["name"], name_style))
-        content.append(Spacer(1, 8))
+        content.append(Spacer(1, 5))
+        if result.get("camper_id"):
+            content.extend([p(f"Camper ID: {result['camper_id']}  |  House: {result.get('house', 'Unassigned')}"),
+                            p(f"Academic session: {year}  |  Class: {class_name}"),
+                            p("The Outliers: Thriving in the Drift, Leading as the Best Nation", small), Spacer(1, 9)])
         if result.get("percentage") is not None:
             summary = Table([[p("OVERALL SCORE", small), p("GRADE", small)],
                              [p(overall(result), score_style), p(shown(result.get("grade")), score_style)],
-                             [p("Raw marks: " + raw(result), small), p("Weighted by actual marks", small)]],
+                             [p("Raw marks: " + raw(result), small), p("Weighted subject average" if result.get("grading_mode") == "subjects" else "Weighted by actual marks", small)]],
                             colWidths=[doc.width * .61, doc.width * .39])
             summary.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EAF1EC")),
                 ("LINEBELOW", (0, -1), (-1, -1), 1, gold), ("LEFTPADDING", (0, 0), (-1, -1), 12),
@@ -191,7 +195,66 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
             content.extend([Spacer(1, 14), p("Grade bands: " + "  ·  ".join(f"{letter} ≥ {scale[letter]}" for letter in ("A", "B", "C", "D", "E")) + f"  ·  F < {scale['E']}", small)])
         else:
             content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
+    if individual and result.get("camper_id"):
+        content.extend([Spacer(1, 12), p("Academic remarks: " + (result.get("remarks") or "Pending"), bold),
+                        p("Reference: " + result.get("report_reference", "Draft"), small),
+                        p("Issued: " + (result.get("released_at", "")[:10] or "Not issued"), small),
+                        Spacer(1, 22)])
+        signatures = Table([[p("____________________________"), p("____________________________")],
+                            [p("Programmes Director", small), p("Camp Director", small)]], colWidths=[doc.width/2]*2)
+        content.append(signatures)
     if private:
         content.extend([Spacer(1, 12), p("Pending marks are not zero. This staff copy does not publish results.", small)])
     doc.build(content, onFirstPage=page, onLaterPages=page)
     return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")}, headers={"Cache-Control": "private, no-store"})
+
+
+def report_bundle(rows, class_name, year):
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    for row in rows:
+        response = combined_report([row], class_name, year, private=True, individual=True)
+        writer.append(PdfReader(BytesIO(base64.b64decode(response.data["pdf"]))))
+    output = BytesIO()
+    writer.write(output)
+    return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")},
+                    headers={"Cache-Control": "private, no-store"})
+
+
+def class_workbook(rows, class_name, year):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from .exam_subjects import subject_key
+    subjects = {}
+    for row in rows:
+        for item in row["result"].get("subjects", []):
+            subjects.setdefault(subject_key(item["name"]), item["name"])
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Academic results"
+    sheet.append(["Camper ID", "Camper name", "House", *[label for name in subjects.values()
+                  for label in (name + " /100", name + " grade")], "Overall /100", "Overall grade", "Remarks", "Status"])
+    for row in rows:
+        result = row["result"]
+        by_subject = {subject_key(item["name"]): item for item in result.get("subjects", [])}
+        values = []
+        for key in subjects:
+            item = by_subject.get(key, {})
+            values.extend([float(item["score"]) if item.get("score") is not None else None, item.get("grade")])
+        score = result.get("score", result.get("percentage"))
+        sheet.append([result.get("camper_id", row["participant"]), row["name"], result.get("house"), *values,
+                      float(score) if score is not None else None, result.get("grade"), result.get("remarks"),
+                      "Released" if row["released"] else "Ready" if row.get("ready") else "Incomplete"])
+    # Explicit strings prevent spreadsheet formula injection from names, remarks or headings.
+    for cells in sheet.iter_rows():
+        for cell in cells:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            if cell.row == 1:
+                cell.font = Font(bold=True)
+    sheet.freeze_panes = "D2"
+    sheet.auto_filter.ref = sheet.dimensions
+    output = BytesIO()
+    book.save(output)
+    return Response({"xlsx": base64.b64encode(output.getvalue()).decode("ascii"), "filename": "dic-academic-results.xlsx"},
+                    headers={"Cache-Control": "private, no-store"})
