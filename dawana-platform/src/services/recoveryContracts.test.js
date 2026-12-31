@@ -79,9 +79,9 @@ test('anonymous staff probes and failed credentials reject without false session
   try {
     await assert.rejects(getOperationsUser(), error => error.status === 401)
     await assert.rejects(signIn('synthetic', 'synthetic'), error => error.status === 401)
-    assert.deepEqual(events, [])
+    assert.deepEqual(events, Array(3).fill('operations-private-cleared'))
     await assert.rejects(getOperationsData('/participants/'), error => error.status === 401)
-    assert.deepEqual(events, ['operations-session-expired'])
+    assert.deepEqual(events, [...Array(4).fill('operations-private-cleared'), 'operations-session-expired'])
     assert.ok(calls.every(options => !Object.hasOwn(options, 'notifySessionExpiry')))
   } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow }
 })
