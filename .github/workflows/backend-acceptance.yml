@@ -50,6 +50,7 @@ jobs:
           curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:5173/
           python tests/paper_wizard_browser.py http://127.0.0.1:5173 camp
           python tests/direct_exam_browser.py http://127.0.0.1:5173
+          python tests/combined_exam_browser.py http://127.0.0.1:5173
 
   policy:
     runs-on: ubuntu-24.04

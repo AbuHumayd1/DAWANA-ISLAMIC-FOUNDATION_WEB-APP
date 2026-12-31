@@ -1,4 +1,5 @@
 import PaperWizard from './PaperWizard.jsx'
+import CombinedExamResults from './CombinedExamResults.jsx'
 import { downloadExamReport } from '../../services/examReport.js'
 import { examRead } from '../../services/examRead.js'
 import './exam-roster.css'
@@ -11,6 +12,8 @@ const groupName = group => group ? group.year + ' · ' + group.name : 'Inactive 
 export default function ExamRoster() {
   const [uploading, setUploading] = useState(false)
   const [started, setStarted] = useState(false)
+  const [combined, setCombined] = useState(false)
+  const [reportBusy, setReportBusy] = useState(false)
   const [index, setIndex] = useState(null)
   const [papers, setPapers] = useState(null)
   const [exam, choose] = useState('')
@@ -21,8 +24,19 @@ export default function ExamRoster() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const pending = useRef(null)
-  useEffect(() => () => pending.current?.abort(), [])
+  const sessionDenied = useRef(false)
   useEffect(() => {
+    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setMessage('Exam information unavailable. Try refreshing.') }
+    window.addEventListener('operations-private-cleared', clear)
+    window.addEventListener('operations-session-expired', clear)
+    return () => {
+      pending.current?.abort()
+      window.removeEventListener('operations-private-cleared', clear)
+      window.removeEventListener('operations-session-expired', clear)
+    }
+  }, [])
+  useEffect(() => {
+    if (sessionDenied.current) return
     const controller = new AbortController()
     const { signal } = controller
     setIndex(null)
@@ -33,8 +47,8 @@ export default function ExamRoster() {
         ? examRead('catalogue', fetchPage, signal, () => setPapers('waking'))
         : fetchPage()
       result
-        .then(payload => { if (!signal.aborted) save(payload) })
-        .catch(() => { if (!signal.aborted) save(false) })
+        .then(payload => { if (!signal.aborted && !sessionDenied.current) save(payload) })
+        .catch(() => { if (!signal.aborted && !sessionDenied.current) save(false) })
     }
     load('/exams/', setIndex)
     load('/exams/?catalogue=1', setPapers, true)
@@ -42,12 +56,12 @@ export default function ExamRoster() {
   }, [retry])
   useEffect(() => {
     setData(null)
-    if (!exam) return
+    if (!exam || sessionDenied.current) return
     const controller = new AbortController()
     const { signal } = controller
     examRead('roster', () => getOperationsData('/exams/?exam=' + exam, { signal }), signal, () => setData('waking'))
-      .then(payload => { if (!signal.aborted) setData(payload) })
-      .catch(() => { if (!signal.aborted) setData(false) })
+      .then(payload => { if (!signal.aborted && !sessionDenied.current) setData(payload) })
+      .catch(() => { if (!signal.aborted && !sessionDenied.current) setData(false) })
     return () => controller.abort()
   }, [exam, retry])
 
@@ -90,6 +104,37 @@ export default function ExamRoster() {
       }
     }
   }
+  async function printScores() {
+    if (!linked || pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setReportBusy(true); setMessage('')
+    try {
+      const report = await postOperationsData('/exams/', { action: 'print_scores', exam: linked.exam }, { signal: controller.signal })
+      if (!controller.signal.aborted) downloadExamReport(report, linked.exam, 'scores')
+    } catch {
+      if (!controller.signal.aborted) setMessage('Could not prepare score PDF. Try again.')
+    } finally {
+      if (pending.current === controller) { pending.current = null; setReportBusy(false) }
+    }
+  }
+  async function holdResults() {
+    if (!linked || pending.current || !window.confirm('Hold individual CBT scores from campers until cumulative results are released?')) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true); setMessage('')
+    try {
+      const result = await postOperationsData('/exams/', { action: 'result_policy', exam: linked.exam, operation: 'hold' }, { signal: controller.signal })
+      if (!controller.signal.aborted && result.held) {
+        setData(previous => ({ ...previous, held: true }))
+        setMessage('Individual results held. Staff can still view and print grades.')
+      }
+    } catch {
+      if (!controller.signal.aborted) setMessage('Could not confirm the setting. Refresh before retrying.')
+    } finally {
+      if (pending.current === controller) { pending.current = null; setBusy(false) }
+    }
+  }
   const connecting = papers === null || papers === 'waking'
   const years = [...new Set(classes.map(c => c.year))]
   const submitted = rows.filter(row => ['submitted', 'expired'].includes(row.state)).length
@@ -97,15 +142,17 @@ export default function ExamRoster() {
     <div className="ed-bar ed-screen">
       <h1>Exams</h1>
       <div className="ed-actions">
+        {!!classes.length && !combined && <button className="ed-btn ed-primary" onClick={() => setCombined(true)}>Combined results</button>}
         <span className="ed-status" role="status" data-state={connecting ? 'waiting' : papers ? 'ready' : 'error'}>
           {connecting ? 'Connecting to Madaar' : papers ? 'Madaar connected' : 'Madaar unavailable'}
         </span>
         <button className="ed-btn" disabled={busy || (connecting && index !== false)}
-          onClick={() => { setData(null); setMessage(''); refresh(n => n + 1) }}>
+          onClick={() => { sessionDenied.current = false; setData(null); setMessage(''); refresh(n => n + 1) }}>
           <Icon name="refresh"/>Refresh
         </button>
       </div>
     </div>
+    {combined ? <CombinedExamResults classes={classes} initialClass={linked?.class} onClose={() => setCombined(false)}/> : <>
     <div className="ed-hero ed-screen">
       <PaperArt/>
       <h2>Create a class exam</h2>
@@ -179,6 +226,11 @@ export default function ExamRoster() {
               {data?.can_delete && <button className="ed-btn ed-danger" disabled={busy}
                 onClick={() => change(linked, linked.class, 'delete')}>Delete exam</button>}
             </div>
+            {data?.rows && typeof data.held === 'boolean' && <div className="ed-result-policy">
+              <strong>{data.held ? 'Individual results held' : 'Individual result release enabled'}</strong>
+              {!data.held && <button className="ed-btn ed-primary" disabled={busy} onClick={holdResults}>Hold results</button>}
+              <button className="ed-btn" onClick={() => setCombined(true)}>Combine CBT &amp; oral marks</button>
+            </div>}
             {data?.rows && linked && <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />}
             {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
             {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
@@ -189,19 +241,20 @@ export default function ExamRoster() {
     </div>}
     {linked && data?.rows && <section className="ed-card ed-register">
       <div className="ed-bar"><div><h2>{data.title}</h2><p>{groupName(classes.find(c => c.id === linked.class))}</p></div>
-        <button className="ed-btn ed-screen" onClick={() => window.print()}>Print or save PDF</button>
+        <button className="ed-btn ed-screen" disabled={reportBusy} onClick={printScores}>{reportBusy ? "Preparing PDF…" : "Download score PDF"}</button>
       </div>
       <div className="ed-counts">
         <span><strong>{rows.length}</strong>Entered</span>
         <span><strong>{submitted}</strong>Submitted</span>
-        <span><strong>{rows.filter(row => row.result).length}</strong>Released</span>
+        <span><strong>{rows.filter(row => row.result).length}</strong>Graded</span>
       </div>
-      {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
+      {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Score (staff)</th></tr></thead>
         <tbody>{rows.map(({ name, state, result, entry }, i) => <tr key={entry || i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
             {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}</td>
         </tr>)}</tbody></table>}
     </section>}
+    </>}
   </section>
 }
 

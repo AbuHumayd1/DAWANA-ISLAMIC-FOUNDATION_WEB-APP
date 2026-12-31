@@ -18,3 +18,11 @@ Use this with Madaar institutional portal access. Dawana owns registration eligi
 ## Rollback
 
 Remove mappings and disable partner access to stop new launches. Existing sessions keep their original deadlines. Use Madaar session revocation if required. Preserve assessment, candidate and registration records. Never log request bodies, launch URLs or signing keys.
+
+### Combined class results (CBT + oral)
+
+Operations → Exams → **Combined results**. Choose the camp class, tick its CBT papers and add oral assessments with maximum marks. Saving the configuration holds individual Madaar results; staff can still view actual graded scores and download a branded score PDF. Save oral marks per camper. A blank entry is missing, not zero; zero is an explicit mark. CBT scores are matched using the signed edition/participant subject digest rather than names.
+
+**Review & release results** fetches the latest graded partner snapshot, verifies all selected CBT papers are held, previews complete rows and requires explicit confirmation. The system releases completed rows only, summing actual earned marks and possible marks, and keeps incomplete rows private. Previously released rows and assessment configuration are locked. Incomplete campers can be assessed and released later. Staff PDFs can include incomplete rows; the Camper Portal receives only that camper's released cumulative report. No score is published just by submitting an exam. A staff hold action cannot retract a score already seen.
+
+Release order: deploy the Madaar private assessment-roster and result-policy contract first, then this Dawana version. Migration dic.0053_exam_programme creates two empty tables with no grants. The existing production guard refuses a pending schema; obtain explicit approval for the exact release commit before using the one-time non-promoting build with DAWANA_EXAM_PROGRAMME_APPROVAL=APPROVE-DAWANA-DIC2026-EXAM-PROGRAMME and DAWANA_EXAM_PROGRAMME_RELEASE_COMMIT equal to RENDER_GIT_COMMIT. Verify the sentinel 0053_TWO_EMPTY_TABLES_VERIFIED_NO_GRANTS; remove the one-time flags before the normal deployment. No ordinary migrate or production data change is needed.

@@ -35,3 +35,10 @@
  .cp-exams button.cp-exam-primary,.cp-exams button.cp-exam-secondary { width:100%; }
  .cp-exams .cp-exam-result button {width:auto;}
 }
+.cp-final-result { display:grid; gap:12px; padding:16px; }
+.cp-final-result h3, .cp-final-result p { margin:0; }
+.cp-final-score { font-size:clamp(1.15rem,3vw,1.5rem); }
+.cp-result-breakdown { display:grid; gap:8px; }
+.cp-result-breakdown > div { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.cp-result-breakdown strong { flex-shrink:0; }
+.cp-final-result .cp-exam-primary { justify-self:start; }

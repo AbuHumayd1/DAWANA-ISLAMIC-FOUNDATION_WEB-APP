@@ -70,12 +70,12 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.id_manager.save(update_fields=["is_superuser"])
         self.client.force_login(self.id_manager)
         post.return_value.status_code = 200
-        post.return_value.json.return_value = {"title": "Upper exam", "rows": [
+        post.return_value.json.return_value = {"title": "Upper exam", "held": True, "rows": [
             {"name": "Test", "state": "submitted", "private": "internal", "result": None}]}
         response = self.client.get("/api/v1/dic/operations/exams/?exam=37")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["rows"], [{"name": "Test", "state": "submitted", "result": None}])
-        self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"exam": 37, "action": "roster"})
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"exam": 37, "action": "assessment_roster", "officer": self.id_manager.pk})
 
     def test_exam_session_throttle_is_separate_on_shared_wifi(self):
         from .exams import COOKIE, ExamSessionThrottle, ExamNetworkThrottle
@@ -158,7 +158,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         pdf = base64.b64decode(response.json()["pdf"])
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertIn(b"/Image", pdf)
-        exchange.return_value = {"rows": [row]}
+        exchange.return_value = {"held": True, "rows": [row]}
         self.assertEqual(send(action="report", entry=9).status_code, 404)
         self.assertEqual(send(action="report").status_code, 200)
         self.assignment.delete()

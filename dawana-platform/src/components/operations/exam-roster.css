@@ -100,3 +100,32 @@
 .ed-shared-hall .ed-hall-code { font-size:2rem; font-weight:700; letter-spacing:.16em; font-variant-numeric:tabular-nums; color:inherit; margin:10px 0; line-height:1.2; }
 .ed-shared-hall p { font-size:.85rem; margin:8px 0 12px; }
 @media print { .ed-shared-hall { display:none!important; } }
+
+.ed-result-policy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ed-result-policy strong { flex-basis:100%; font-size:14px; color:var(--ed-green); }
+.ed-gradebook .ed-grade-counts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); background:var(--ed-tint); border-radius:12px; text-align:center; padding:12px 4px; }
+.ed-grade-counts span { font-size:12px; }
+.ed-grade-counts strong { display:block; font-size:22px; }
+.ed-grade-config { display:grid; gap:14px; padding:16px; background:var(--ops-ex-canvas); border-radius:12px; }
+.ed-gradebook h3 { font-size:15px; margin:0; }
+.ed-grade-checks { display:flex; flex-wrap:wrap; gap:8px; }
+.ed-gradebook .ed-grade-checks label { display:flex; align-items:center; padding:10px; gap:8px; background:var(--ops-ex-surface); border-radius:8px; }
+.ed-gradebook input[type=checkbox] { width:20px; height:20px; accent-color:var(--ed-green); margin:0; }
+.ed-gradebook input:not([type=checkbox]) { min-height:44px; width:100%; min-width:0; padding:10px; background:var(--ops-ex-surface); color:var(--ed-ink); border:1px solid var(--ed-line); border-radius:9px; font-size:16px; box-sizing:border-box; }
+.ed-oral-field { display:grid; grid-template-columns:2fr 1fr auto; align-items:end; gap:8px; }
+.ed-grade-rows { display:grid; gap:8px; }
+.ed-grade-row { display:grid; grid-template-columns:minmax(140px,1fr) minmax(0,2fr) auto; gap:16px; align-items:start; border-radius:10px; background:var(--ops-ex-canvas); padding:13px; }
+.ed-grade-person { display:grid; gap:4px; overflow-wrap:anywhere; }
+.ed-grade-person small, .ed-grade-row small { font-size:12px; }
+.ed-grade-scores { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:10px; align-items:end; }
+.ed-grade-scores > div { display:grid; min-width:0; overflow-wrap:anywhere; gap:5px; }
+.ed-grade-scores label { overflow-wrap:anywhere; font-size:13px!important; }
+.ed-grade-total { display:grid; gap:8px; justify-items:end; }
+@container (max-width:720px) {
+  .ed-grade-row { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .ed-grade-total { grid-template-columns:auto minmax(0,1fr); justify-items:start; align-items:center; }
+  .ed-grade-total .ed-actions { justify-content:end; }
+  .ed-gradebook .ed-grade-total .ed-btn { width:auto; }
+  .ed-oral-field { grid-template-columns:1fr 1fr; }
+  .ed-oral-field > button { grid-column:1 / -1; }
+}

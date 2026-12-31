@@ -92,9 +92,9 @@ function ExamEntry({ item, row, csrf }) {
       </div>
     </div>
     {visible && <div className="cp-exam-result">
-      {data?.result ? <><strong>{data.result.marks} / {data.result.total} · {data.result.percentage}% · {data.result.grade}</strong>
+      {data?.result && !row.results_held ? <><strong>{data.result.marks} / {data.result.total} · {data.result.percentage}% · {data.result.grade}</strong>
         <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('report')}>{busy === 'report' ? 'Preparing…' : 'Download report'}</button></>
-        : <><span role="status">{busy === 'status' && !data ? 'Checking results…' : submitted ? 'Submitted · awaiting result release' : data?.availability?.message || (data ? 'No published result yet.' : '')}</span>
+        : <><span role="status">{busy === 'status' && !data ? 'Checking results…' : submitted ? (row.results_held ? 'Submitted · final results will appear here after release' : 'Submitted · awaiting result release') : data?.availability?.message || (data ? 'No published result yet.' : '')}</span>
           <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Refresh results</button></>}
     </div>}
     {error && <p className="cp-exam-error" role="alert">{error}</p>}
@@ -117,8 +117,45 @@ export default function CamperExams({ item }) {
     return () => { clear(); dispose(); window.removeEventListener('participant-private-denied', clear); window.removeEventListener('participant-session-expired', clear) }
   }, [item])
   const exams = state.data?.exams
+  const combined = state.data?.combined
+  const [reportBusy, setReportBusy] = useState(false)
+  const [reportError, setReportError] = useState('')
+  const reportPending = useRef(null)
+  useEffect(() => {
+    const clear = () => { reportPending.current?.abort(); setReportError(''); setReportBusy(false) }
+    const dispose = subscribeParticipantSessionClosed(clear)
+    window.addEventListener('participant-private-denied', clear)
+    window.addEventListener('participant-session-expired', clear)
+    return () => { dispose(); clear(); window.removeEventListener('participant-private-denied', clear); window.removeEventListener('participant-session-expired', clear) }
+  }, [item])
+  async function combinedPDF() {
+    if (reportPending.current || participantSessionClosed()) return
+    const controller = new AbortController()
+    reportPending.current = controller
+    setReportBusy(true); setReportError('')
+    try {
+      const csrfToken = await csrf.current?.catch(() => null)
+      controller.signal.throwIfAborted()
+      const response = await participantRequest(endpoint, { item, action: 'combined_report' }, { signal: controller.signal, csrfToken })
+      if (!controller.signal.aborted && !participantSessionClosed()) downloadExamReport(response, 'final')
+    } catch {
+      if (!controller.signal.aborted) setReportError('Unable to download the report. Try again.')
+    } finally {
+      if (reportPending.current === controller) { reportPending.current = null; setReportBusy(false) }
+    }
+  }
   return <section className="cp-card cp-exams" id="exams" aria-labelledby="cp-exams-heading">
-    <div className="cp-exam-heading"><h2 id="cp-exams-heading">Exams</h2><span>CBT</span></div>
+    <div className="cp-exam-heading"><h2 id="cp-exams-heading">Exams</h2></div>
+    {combined && <article className="cp-exam-entry cp-final-result">
+      <h3>Final assessment result</h3>
+      {combined.state === 'released' && combined.result ? <>
+        <strong className="cp-final-score">{combined.result.marks} / {combined.result.total} · {combined.result.percentage}%</strong>
+        <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
+          <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>
+        <button className="cp-exam-primary" disabled={reportBusy} onClick={combinedPDF}>{reportBusy ? 'Preparing…' : 'Download final report'}</button>
+      </> : <p>Results will appear after they are released.</p>}
+      {reportError && <p role="alert">{reportError}</p>}
+    </article>}
     {state.error ? <div className="cp-exam-empty"><span role="alert">Exams unavailable.</span><button className="cp-exam-secondary" onClick={state.retry}>Retry</button></div>
       : !exams ? <div className="cp-exam-skeleton" role="status" aria-label="Preparing exams"><span/><span/></div>
       : !exams.length ? <p className="cp-exam-empty">No exams for your class yet.</p>
