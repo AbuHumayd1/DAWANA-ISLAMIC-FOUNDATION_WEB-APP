@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
 import { postOfficial } from './competitionApi'
+import './kahootPapers.css'
 
 export const kahootTiles = [
   ['', 'DIC Kahoot'], ['quran', 'Qur’an Challenge'], ['fiqh', 'Fiqh Challenge'],
@@ -8,11 +9,24 @@ export const kahootTiles = [
   ['akhlaaq', 'Akhlaaq Challenge'], ['adhkaar', 'Adhkaar Challenge'], ['mixed', 'Combined Challenge'],
 ]
 
+const gameIcons = {
+  '': <><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/><path d="m12 7 1.6 3.4L17 12l-3.4 1.6L12 17l-1.6-3.4L7 12l3.4-1.6Z"/></>,
+  quran: <><path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z"/><path d="M12 6v14"/></>,
+  fiqh: <><path d="M12 3v17m-5 0h10M5 6h14M5 6l-3 7h6L5 6Zm14 0-3 7h6l-3-7Z"/><path d="M2 13a3 3 0 0 0 6 0m8 0a3 3 0 0 0 6 0"/></>,
+  seerah: <><path d="M4 19 20 5M4 5v14h16"/><circle cx="8" cy="15.5" r="2"/><circle cx="15" cy="9" r="2"/></>,
+  aqeedah: <><path d="m12 3 9 5v8l-9 5-9-5V8Z"/><path d="m12 7 4.5 2.5v5L12 17l-4.5-2.5v-5Z"/></>,
+  hadith: <><path d="M4 5h16v12H9l-5 4V5Z"/><path d="M8 9h8m-8 4h5"/></>,
+  akhlaaq: <path d="M20 8c0 5-8 10-8 10S4 13 4 8a4 4 0 0 1 8-1 4 4 0 0 1 8 1Z"/>,
+  adhkaar: <><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></>,
+  mixed: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
+}
+
 export function KahootTiles({choose}) {
-  const icons={'':'✦',quran:'◫',fiqh:'◇',seerah:'✧',aqeedah:'◈',hadith:'▤',akhlaaq:'❖',adhkaar:'☼',mixed:'✦'}
-  return <div className="cc-kahoot-topic-grid" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 190px), 1fr))',gap:12}}>{kahootTiles.map(([key,title])=>
-    <button type="button" className="cc-button" key={key} onClick={()=>choose(key,title)} style={{display:'grid',gridTemplateColumns:'auto 1fr auto',alignItems:'center',textAlign:'start',gap:12,minHeight:80,padding:'16px'}}>
-      <span aria-hidden="true" style={{fontSize:24}}>{icons[key]}</span><strong>{title}</strong><span aria-hidden="true">→</span>
+  return <div className="cc-kahoot-topic-grid">{kahootTiles.map(([key,title])=>
+    <button type="button" className={'cc-kahoot-tile'+(key==='mixed'?' cc-kahoot-tile-combined':'')} key={key} onClick={()=>choose(key,title)}>
+      <span className="cc-kahoot-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{gameIcons[key]}</svg></span>
+      <span className="cc-kahoot-tile-title">{title}</span>
+      <svg className="cc-kahoot-tile-arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
     </button>
   )}</div>
 }
@@ -70,11 +84,11 @@ export function KahootPapers({topic, bank, canApprove, onSaved}) {
     finally{setBusy(false)}
   }
   if(!bank||!topic||topic==='mixed')return null
-  return <section className="cc-card">
+  return <section className="cc-card cc-kahoot-paper">
     <h2>Upload questions</h2>
-    <p>Word (.docx) or Excel/CSV, up to 200 questions. Use numbered questions, A–D options and Answer: A lines for Word.</p>
-    <a download="kahoot-question-template.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent(headers.join(',')+'\n')}>Spreadsheet template</a>
-    <label>Question paper <input type="file" disabled={busy} accept=".docx,.xlsx,.csv,.tsv" onChange={e=>{upload(e.target.files?.[0]);e.target.value=''}}/></label>
+    <p className="cc-kahoot-paper-hint">Word, Excel or CSV · Up to 200 questions</p>
+    <label className="cc-kahoot-file"><span>Question paper</span><input type="file" disabled={busy} accept=".docx,.xlsx,.csv,.tsv" onChange={e=>{upload(e.target.files?.[0]);e.target.value=''}}/></label>
+    <div className="cc-kahoot-paper-footer"><small>Word: numbered questions, A–D and answer key.</small><a className="cc-kahoot-template" download="kahoot-question-template.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent(headers.join(',')+'\n')}>Excel template</a></div>
     {fileName&&rows.length>0&&<p>{fileName} · {rows.length} questions</p>}
     {message&&<p role="status">{message}</p>}
     {rows.map((q,i)=><div className="cc-repeat" key={i}>
