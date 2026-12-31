@@ -8,6 +8,8 @@ import json
 import re
 from collections import defaultdict
 from decimal import Decimal
+from difflib import get_close_matches
+import unicodedata
 from pathlib import PurePosixPath
 from zipfile import ZipFile, BadZipFile
 
@@ -35,7 +37,7 @@ def reject(message):
 
 
 def normalized(value):
-    return " ".join(str(value or "").strip().split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).strip().split()).casefold()
 
 
 def cell_text(value):
@@ -64,15 +66,56 @@ def read_rows(file_format, encoded):
             return bounded_rows(source)
         if file_format == "xlsx":
             return workbook_rows(raw)
+        if file_format == "docx":
+            from docx import Document
+            with ZipFile(io.BytesIO(raw)) as archive:
+                if len(archive.infolist()) > 200 or sum(i.file_size for i in archive.infolist()) > MAX_UNPACKED:
+                    reject("Word archive is too large.")
+                for i in archive.infolist():
+                    if i.flag_bits & 1 or i.filename.startswith("/") or ".." in PurePosixPath(i.filename).parts:
+                        reject("Unsupported Word archive.")
+                    if i.filename.endswith((".xml", ".rels")):
+                        part = archive.read(i)
+                        if b"<!DOCTYPE" in part.upper() or b"<!ENTITY" in part.upper() or (i.filename.endswith(".rels") and re.search(rb"TargetMode\s*=\s*['\"]External", part, re.I)):
+                            reject("Unsupported Word XML or external link.")
+            document = Document(io.BytesIO(raw))
+            if len(document.tables) != 1:
+                reject("Use a Word document with one marks table.")
+            return bounded_rows([[cell.text for cell in row.cells] for row in document.tables[0].rows])
+        if file_format == "pdf":
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(raw))
+            if reader.is_encrypted or len(reader.pages) > 30:
+                reject("Use an unencrypted PDF with up to 30 pages.")
+            lines = []
+            for page in reader.pages:
+                extracted = page.extract_text(extraction_mode="layout")
+                if not extracted.strip():
+                    reject("Scanned PDFs require transcription into a marks table.")
+                for line in extracted.splitlines():
+                    if line.strip():
+                        parts = re.split(r"\s{2,}|\t|\|", line.strip())
+                        if lines and parts == lines[0]:
+                            continue  # repeated page header
+                        if lines and len(parts) != len(lines[0]):
+                            reject("PDF rows have missing or inconsistent columns. Use CSV/Excel to preserve blank marks.")
+                        lines.append(parts)
+            if not lines or len(lines[0]) < 2:
+                reject("Use a text PDF with separated table columns, or Excel.")
+            return bounded_rows(lines)
     except (UnicodeError, csv.Error, BadZipFile, OSError):
         reject("Could not read this spreadsheet. Use a UTF-8 CSV or Excel .xlsx file.")
-    reject("Use CSV or .xlsx (not .xls or macro-enabled Excel).")
+    except ValidationError:
+        raise
+    except Exception:
+        reject("Could not read the marks document. Check its format.")
+    reject("Use CSV, Excel .xlsx, Word .docx or a text PDF.")
 
 
 def bounded_rows(source):
     rows = []
     for row in source:
-        if len(rows) >= MAX_ROWS + 1 or len(row) > MAX_COLS:
+        if not isinstance(row, (list, tuple)) or len(rows) >= MAX_ROWS + 1 or len(row) > MAX_COLS:
             reject("Use at most 1,000 camper rows and 24 columns.")
         rows.append([cell_text(v) for v in row])
     if not rows or not any(rows[0]):
@@ -165,7 +208,7 @@ def template(people, components):
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
-def identify_headers(headers, components):
+def identify_headers(headers, components, subset=False):
     # A generated template has stable component identifiers, but a teacher
     # sheet may use exact assessment names or a simple Name/Score header.
     name_aliases = {"name", "full name", "camper", "camper name", "participant", "participant name", "student", "student name"}
@@ -176,19 +219,29 @@ def identify_headers(headers, components):
         label = normalized(header)
         if not label:
             continue
-        kind = "name" if label in name_aliases else ("uuid" if label in id_aliases else None)
+        kind = "name" if label in name_aliases else ("uuid" if label in id_aliases else "house" if label in {"house", "camp house"} else None)
         if kind:
             if kind in identity:
                 reject("Remove duplicate identity columns.")
             identity[kind] = col
             continue
         matches = [c["id"] for c in components if label in {normalized(c["name"]), normalized(header_for(c)), normalized(c["id"])}]
+        if label in {"s/n", "sn", "no", "serial", "serial number"}:
+            continue
+        for c in components:
+            header_match = re.fullmatch(r"(.+?)\s*(?:/\s*|\(\s*(?:max\s*)?)([0-9.]+)(?:\s*marks?)?\s*\)?", label)
+            explicit_max = bool(header_match and header_match.group(1).strip() in {normalized(c["name"]), normalized(c.get("subject", ""))}
+                                and header_match.group(2) == c["total"])
+            if explicit_max or label in {normalized(c.get("subject", "")), normalized(c["name"] + " /" + c["total"]),
+                         normalized(c["name"] + " (" + c["total"] + ")")}:
+                if c["id"] not in matches:
+                    matches.append(c["id"])
         if len(components) == 1 and label in {"score", "scores", "mark", "marks", "grade", "oral score", "oral marks"}:
             matches = [components[0]["id"]]
         if len(matches) != 1 or matches[0] in scores:
             reject("Unrecognized or duplicate mark column: {}. Use the template or select matching assessments.".format(header[:100]))
         scores[matches[0]] = col
-    if not identity or set(scores) != {c["id"] for c in components}:
+    if not ({"name", "uuid"} & set(identity)) or not scores or (not subset and set(scores) != {c["id"] for c in components}):
         reject("Include camper UUID or name and a column for every selected assessment.")
     return identity, scores
 
@@ -210,11 +263,13 @@ def mutable_change(plan, record, component_id, value):
     return released_revision(record.released) < revision and component_id not in protected(plan.oral_components, record)
 
 
-def prepare(plan, people, components, rows, records):
-    identity, scores = identify_headers(rows[0], components)
+def prepare(plan, people, components, rows, records, identities=None, subset=False):
+    identity, scores = identify_headers(rows[0], components, subset=subset)
     maxima = {c["id"]: Decimal(c["total"]) for c in components}
     by_name = defaultdict(list)
+    identities = identities or {}
     by_id = {str(pk): pk for pk in people}
+    by_id.update({v["camper_id"].casefold(): pk for pk, v in identities.items()})
     for pk, name in people.items():
         by_name[normalized(name)].append(pk)
     seen = set()
@@ -225,11 +280,13 @@ def prepare(plan, people, components, rows, records):
             continue
         def at(col):
             return row[col] if col < len(row) else ""
+        suggestions = []
         try:
             if any(at(c) for c in range(len(row)) if c >= len(rows[0]) or not rows[0][c]):
                 reject("A value is in a column without a heading.")
             name = at(identity["name"]) if "name" in identity else ""
             uid = at(identity["uuid"]) if "uuid" in identity else ""
+            house = at(identity["house"]) if "house" in identity else ""
             if uid:
                 pk = by_id.get(uid.lower())
                 if pk is None:
@@ -238,9 +295,15 @@ def prepare(plan, people, components, rows, records):
                     reject("Camper name does not match the provided UUID.")
             else:
                 matches = by_name.get(normalized(name), [])
+                if house:
+                    matches = [pk for pk in matches if normalized(identities.get(pk, {}).get("house")) == normalized(house)]
                 if len(matches) != 1 or not name:
+                    suggested = matches or [pk for match in get_close_matches(normalized(name), by_name, n=4, cutoff=.6) for pk in by_name[match]]
+                    suggestions = [{"participant": str(pk), "name": people[pk], **identities.get(pk, {})} for pk in suggested[:8]]
                     reject("Name is missing, unmatched or ambiguous; include the camper UUID from the class template.")
                 pk = matches[0]
+            if house and normalized(identities.get(pk, {}).get("house")) != normalized(house):
+                reject("House does not match the camper.")
             if pk in seen:
                 reject("Duplicate camper row; keep exactly one row.")
             seen.add(pk)
@@ -254,6 +317,11 @@ def prepare(plan, people, components, rows, records):
                     blanks += 1
                     continue  # blank never erases a recorded mark
                 try:
+                    if "/" in value:
+                        earned, maximum = value.split("/", 1)
+                        if exam_results.numeric(maximum.strip(), positive=True) != maxima[key]:
+                            reject("The scoresheet maximum does not match the configured assessment.")
+                        value = earned.strip()
                     value = exam_results.fmt(exam_results.numeric(value, maximum=maxima[key]))
                 except ValidationError:
                     reject("Invalid mark for {} (0–{}, at most two decimal places).".format(
@@ -268,7 +336,8 @@ def prepare(plan, people, components, rows, records):
                                 "changes": updates, "previous": previous})
         except ValidationError as exc:
             detail = exc.detail
-            errors.append({"row": index, "message": str(detail.get("detail", "Invalid row.")) if isinstance(detail, dict) else "Invalid row."})
+            errors.append({"row": index, "message": str(detail.get("detail", "Invalid row.")) if isinstance(detail, dict) else "Invalid row.",
+                           **({"suggestions": suggestions, "identity_columns": identity} if suggestions else {})})
     return preview, errors, blanks
 
 
@@ -296,7 +365,17 @@ class ExamBulkMarks(exam_results.ExamResults):
             components = components_for(plan, selected)
             return Response({"xlsx": template(exam_results.eligible_people(group), components),
                              "filename": "dic-class-marks.xlsx"}, headers={"Cache-Control": "private, no-store"})
-        rows = read_rows(request.data.get("format"), request.data.get("content"))
+        edited = request.data.get("edited_rows")
+        files = request.data.get("files")
+        if files is not None:
+            if not isinstance(files, list) or not 1 <= len(files) <= 5 or any(not isinstance(f, dict) for f in files):
+                reject("Upload one to five scoresheets at a time.")
+            sources = [bounded_rows(f["edited_rows"]) if isinstance(f.get("edited_rows"), list)
+                       else read_rows(f.get("format"), f.get("content")) for f in files]
+        else:
+            sources = [bounded_rows(edited) if isinstance(edited, list) else read_rows(request.data.get("format"), request.data.get("content"))]
+        if sum(len(rows) for rows in sources) > MAX_ROWS + 1 + len(sources):
+            reject("Use at most 1,000 total rows in one import.")
         with transaction.atomic():
             # Use the same lock sequence as single entry, configuration and
             # publication. Re-resolve eligibility and all rows on confirmed save.
@@ -308,13 +387,30 @@ class ExamBulkMarks(exam_results.ExamResults):
             components = components_for(plan, selected)
             people = exam_results.eligible_people(group)
             records = {record.participant_id: record for record in plan.marks.select_for_update()}
-            prepared, errors, blanks = prepare(plan, people, components, rows, records)
+            identities = exam_results.report_identities(group, people)
+            prepared, errors, blanks = [], [], 0
+            merged = {}
+            for index, rows in enumerate(sources, 1):
+                part, issues, gaps = prepare(plan, people, components, rows, records, identities, subset=len(sources) > 1)
+                errors.extend({**issue, "file": index} for issue in issues)
+                blanks += gaps
+                for row in part:
+                    old = merged.get(row["participant"])
+                    if not old:
+                        merged[row["participant"]] = row
+                    elif set(old["changes"]) & set(row["changes"]):
+                        errors.append({"file": index, "row": row["row"], "message": "Duplicate or conflicting mark across scoresheets."})
+                    else:
+                        old["changes"].update(row["changes"])
+                        old["previous"].update(row["previous"])
+            prepared = list(merged.values())
             digest = proof(request.user, plan, selected, prepared)
             count = sum(len(row["changes"]) for row in prepared)
             if action == "preview":
                 token = signing.dumps(digest, salt=SALT) if prepared and not errors else None
                 return Response({"rows": prepared, "errors": errors, "blanks": blanks,
-                                 "cells": count, "token": token}, headers={"Cache-Control": "private, no-store"})
+                                 "cells": count, "token": token, "editable_rows": sources[0] if errors and len(sources) == 1 else None,
+                                 "editable_files": sources if errors and len(sources) > 1 else None}, headers={"Cache-Control": "private, no-store"})
             supplied = request.data.get("token")
             if request.data.get("confirmed") is not True or not isinstance(supplied, str) or len(supplied) > 2048:
                 reject("Review and confirm the spreadsheet before saving.")

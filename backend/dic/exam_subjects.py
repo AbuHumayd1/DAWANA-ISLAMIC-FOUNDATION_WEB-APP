@@ -146,23 +146,67 @@ def normalized_grade(earned, total, scale):
     return fmt(score), grade
 
 
-def summarize_subjects(components, scale):
+def summarize_subjects(components, scale, assessment_weights=None):
     from .exam_results import fmt
     totals = OrderedDict()
+    assessment_weights = assessment_weights or {}
     for c in components:
         name = c["subject"]
         key = subject_key(name)
-        item = totals.setdefault(key, {"name": name, "earned": Decimal(0), "possible": Decimal(0), "complete": True})
+        item = totals.setdefault(key, {"name": name, "earned": Decimal(0), "possible": Decimal(0), "complete": True, "kinds": {}})
         if c["marks"] is None or c["total"] is None:
             item["complete"] = False
         if c["marks"] is not None:
             item["earned"] += Decimal(c["marks"])
         if c["total"] is not None:
             item["possible"] += Decimal(c["total"])
+        if c["marks"] is not None and c["total"] is not None:
+            kind = item["kinds"].setdefault(c["kind"], [Decimal(0), Decimal(0)])
+            kind[0] += Decimal(c["marks"])
+            kind[1] += Decimal(c["total"])
     subjects = []
     for item in totals.values():
         complete = item["complete"] and item["possible"] > 0
-        score, grade = normalized_grade(item["earned"], item["possible"], scale) if complete else (None, None)
+        weights = assessment_weights.get(subject_key(item["name"]), {})
+        if complete and weights:
+            weighted, total_weight = Decimal(0), Decimal(0)
+            for kind, (earned, possible) in item["kinds"].items():
+                weight = Decimal(weights.get(kind, possible))
+                weighted += earned / possible * weight
+                total_weight += weight
+            score, grade = normalized_grade(weighted, total_weight, scale)
+        else:
+            score, grade = normalized_grade(item["earned"], item["possible"], scale) if complete else (None, None)
         subjects.append({"name": item["name"], "marks": fmt(item["earned"]) if complete else None,
                          "total": fmt(item["possible"]) if item["possible"] else None, "score": score, "grade": grade})
     return subjects
+
+
+REMARKS = {"A": "Excellent", "B": "Very Good", "C": "Good", "D": "Fair", "E": "Pass", "F": "Fail"}
+
+
+def validate_weights(value, *, assessment=False):
+    from .exam_results import numeric, fmt
+    if not isinstance(value, dict) or len(value) > 200:
+        raise ValidationError("Enter valid subject weights.")
+    result = {}
+    for name, weight in value.items():
+        key = subject_key(subject_name(name))
+        if key in result:
+            raise ValidationError("Duplicate subject weights.")
+        if assessment:
+            if not isinstance(weight, dict) or not weight or set(weight) - {"CBT", "Oral", "Written", "Manual"}:
+                raise ValidationError("Choose valid assessment types and weights.")
+            result[key] = {kind: fmt(numeric(w, positive=True)) for kind, w in weight.items()}
+        else:
+            result[key] = fmt(numeric(weight, positive=True))
+    return result
+
+
+def overall_subject_grade(subjects, scale, weights=None):
+    if not subjects or any(s["score"] is None for s in subjects):
+        return None, None
+    weights = weights or {}
+    weighted = [(Decimal(s["score"]), Decimal(weights.get(subject_key(s["name"]), "1"))) for s in subjects]
+    return normalized_grade(sum(score * weight for score, weight in weighted),
+                            sum(weight for _, weight in weighted) * 100, scale)

@@ -33,7 +33,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
     @patch("dic.exams.requests.post")
     def test_registration_and_launch(self, post):
         response = self.browser.get(self.path, {"item": self.item.pk})
-        self.assertEqual(response.json()["exams"], [{"exam": 37, "title": "Upper exam", "open": True}])
+        self.assertEqual(response.json()["exams"], [{"exam": 37, "title": "Upper exam", "open": True, "results_held": True}])
         post.return_value.status_code = 200
         post.return_value.json.return_value = {"state": "registered", "private": "internal"}
         response = self.command(subject="forged", name="other")
@@ -178,7 +178,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         exchange.return_value = {"state": "open"}
         self.assertEqual(self.command(exam=42, action="status").json()["state"], "closed")
         exchange.return_value = {"state": "submitted", "result": {"marks": "12"}}
-        self.assertEqual(self.command(exam=42, action="status").json()["result"]["marks"], "12")
+        self.assertIsNone(self.command(exam=42, action="status").json()["result"])
         self.assignment.academic_class = other
         self.assignment.save()
         self.assertEqual(self.command(exam=42, action="status").status_code, 404)
@@ -208,12 +208,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         row = {"entry": 8, "name": "Test", "state": "submitted",
                "result": {"marks": "0", "total": "10", "percentage": "0"}}
         exchange.return_value = row
-        response = self.command(action="report")
-        self.assertEqual(exchange.call_args.args[0]["action"], "status")
-        self.assertIn("no-store", response["Cache-Control"])
-        pdf = base64.b64decode(response.json()["pdf"])
-        self.assertTrue(pdf.startswith(b"%PDF"))
-        self.assertIn(b"/Image", pdf)
+        self.assertEqual(self.command(action="report").status_code, 404)
         exchange.return_value = {"held": True, "rows": [row]}
         self.assertEqual(send(action="report", entry=9).status_code, 404)
         self.assertEqual(send(action="report").status_code, 200)

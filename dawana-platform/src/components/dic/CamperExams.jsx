@@ -160,6 +160,7 @@ export default function CamperExams({ item }) {
             <strong>{subject.score} / 100 · {subject.grade}</strong></div>)}</div>
           : <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
             <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>}
+        {combined.result.remarks && <p>{combined.result.remarks}</p>}
         <button className="cp-exam-primary" disabled={reportBusy} onClick={combinedPDF}>{reportBusy ? 'Preparing…' : 'Download final report'}</button>
       </> : <p>Results will appear after they are released.</p>}
       {reportError && <p role="alert">{reportError}</p>}

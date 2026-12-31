@@ -25,16 +25,18 @@ function downloadWorkbook(payload) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function BulkExamMarks({group, version, components, onSaved, disabled = false}) {
+export default function BulkExamMarks({group, version, components, onSaved, onOpenChange, disabled = false}) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState([])
   const [upload, setUpload] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [edited,setEdited] = useState(null)
   const [pending, setPending] = useState('')
   const [message, setMessage] = useState('')
   const fileInput = useRef(null)
   const generation = useRef(0)
   const request = useRef(null)
+  useEffect(()=>{onOpenChange?.(open);return ()=>onOpenChange?.(false)},[open,onOpenChange])
   const componentKey = (components || []).map(c => c.id).join(':')
   const current = (components || []).filter(c => selected.includes(c.id))
   function invalidate() {
@@ -42,6 +44,7 @@ export default function BulkExamMarks({group, version, components, onSaved, disa
     request.current?.abort()
     request.current = null
     setPreview(null)
+    setEdited(null)
     setUpload(null)
     setPending('')
     setMessage('')
@@ -82,7 +85,7 @@ export default function BulkExamMarks({group, version, components, onSaved, disa
       }, {signal: controller.signal})
       if (epoch !== generation.current) return
       if (action === 'template') downloadWorkbook(response)
-      if (action === 'preview') setPreview(response)
+      if (action === 'preview') {setPreview(response);setEdited(response.editable_files || (response.editable_rows ? [response.editable_rows] : null))}
       if (action === 'save') {
         invalidate()
         setOpen(false)
@@ -95,20 +98,19 @@ export default function BulkExamMarks({group, version, components, onSaved, disa
     }
   }
   async function choose(event) {
-    const file = event.target.files?.[0]
+    const files = [...(event.target.files || [])]
     invalidate()
-    if (!file) return
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    if (!['csv', 'xlsx'].includes(ext) || file.size > MAX_BYTES) {
-      setMessage('Use an Excel .xlsx or UTF-8 CSV file up to 512 KB.')
+    if (!files.length) return
+    if(files.length > 5 || files.some(file=>!['csv','xlsx','docx','pdf'].includes(file.name.split('.').pop()?.toLowerCase()) || file.size > MAX_BYTES)) {
+      setMessage('Choose up to five Excel, CSV, Word or text PDF files, each up to 512 KB.')
       return
     }
     const epoch = generation.current
     setPending('reading')
     try {
-      const content = await readBase64(file)
+      const documents = await Promise.all(files.map(async file=>({format:file.name.split(".").pop().toLowerCase(),content:await readBase64(file)})))
       if (epoch !== generation.current) return
-      const fields = {format: ext, content}
+      const fields = documents.length===1 ? documents[0] : {files:documents}
       setUpload(fields)
       setPending('')
       // call receives the same selected assessment snapshot; a changed
@@ -120,6 +122,24 @@ export default function BulkExamMarks({group, version, components, onSaved, disa
         setMessage('Could not read this file. Choose it again.')
       }
     }
+  }
+  function chooseMatch(error, camper) {
+    setEdited(old=>old.map((sheet,f)=>{
+      if(f !== (error.file || 1)-1) return sheet
+      const indexes=error.identity_columns
+      const currentUuid=sheet[0].indexOf("Camper UUID")
+      const uuidCol=indexes.uuid ?? (currentUuid>=0?currentUuid:sheet[0].length)
+      return sheet.map((row,i)=>{
+        const next=[...row]
+        while(next.length<=uuidCol)next.push('');if(i===0 && indexes.uuid==null)next[uuidCol]='Camper UUID'
+        if(i===error.row-1) {
+          next[uuidCol]=camper.participant
+          if(indexes.name!=null)next[indexes.name]=camper.name
+          if(indexes.house!=null)next[indexes.house]=camper.house || ''
+        }
+        return next
+      })
+    }))
   }
   if (!version || !components?.length) return null
   return <section className="ed-bulk-marks" aria-label="Bulk manual marks">
@@ -134,16 +154,17 @@ export default function BulkExamMarks({group, version, components, onSaved, disa
       </fieldset>
       <div className="ed-actions">
         <button className="ed-btn" type="button" disabled={disabled || !!pending || !current.length} onClick={() => call('template')}>{pending==='template'?'Preparing…':'Download class template'}</button>
-        <label className="ed-btn">Choose Excel / CSV
-          <input ref={fileInput} type="file" accept=".csv,.xlsx" disabled={disabled || !!pending || !current.length} onChange={choose} aria-label="Choose marks file"/>
+        <label className="ed-btn">Choose scoresheet
+          <input ref={fileInput} type="file" multiple accept=".csv,.xlsx,.docx,.pdf" disabled={disabled || !!pending || !current.length} onChange={choose} aria-label="Choose marks file"/>
         </label>
       </div>
       {pending && pending!=='template' && <p role="status">{pending==='save'?'Saving marks…':'Checking spreadsheet…'}</p>}
       {message && <p className="ed-note" role="alert">{message}</p>}
       {preview && <>
         <p role="status"><strong>{preview.rows.length} campers · {preview.cells} changed marks</strong>{preview.blanks ? ' · blank cells unchanged' : ''}</p>
-        {preview.errors.length>0 && <div role="alert" className="ed-note"><strong>Correct these rows and upload again.</strong>
-          <ul>{preview.errors.map((error,i)=><li key={i}>Row {error.row}: {error.message}</li>)}</ul></div>}
+        {preview.errors.length>0 && <div role="alert" className="ed-note"><strong>Correct these rows below and review again.</strong>
+          <ul>{preview.errors.map((error,i)=><li key={i}>File {error.file || 1}, row {error.row}: {error.message}{error.suggestions?.map(camper=><button key={camper.participant} type="button" className="ed-btn" onClick={()=>chooseMatch(error,camper)}>{camper.name} · {camper.house} · {camper.camper_id}</button>)}</li>)}</ul></div>}
+        {edited && <div className="ed-bulk-preview">{edited.map((sheet,f)=><div key={f}><strong>Scoresheet {f+1}</strong><table><tbody>{sheet.map((row,i)=><tr key={i}>{row.map((value,j)=><td key={j}><input aria-label={`File ${f+1}, row ${i+1}, column ${j+1}`} value={value} onChange={e=>setEdited(old=>old.map((sh,x)=>x===f?sh.map((r,k)=>k===i?r.map((v,l)=>l===j?e.target.value:v):r):sh))}/></td>)}</tr>)}</tbody></table></div>)}<button className="ed-btn" disabled={disabled || !!pending} onClick={()=>{const fields=edited.length===1?{edited_rows:edited[0]}:{files:edited.map(edited_rows=>({edited_rows}))};setUpload(fields);call('preview',fields)}}>Review corrected rows</button></div>}
         {preview.rows.length>0 && <div className="ed-bulk-preview"><table><thead><tr><th>Camper</th><th>Changes</th></tr></thead>
           <tbody>{preview.rows.map(row=><tr key={row.participant}><td>{row.name}</td><td>
             {current.filter(c=>Object.hasOwn(row.changes,c.id)).map(c=><div key={c.id}>{c.name}: {row.previous[c.id] ?? '—'} → <strong>{row.changes[c.id]}</strong> / {c.total}</div>)}</td></tr>)}</tbody>

@@ -44,7 +44,7 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         self.assertEqual([q["id"] for q in payload["questions"]], [101, 102, 103])
         self.assertNotIn("question_marks", str(payload))
         return {"papers": [37], "subject_mode": True, "mapping_confirmed": True,
-                "grade_scale": dict(DEFAULT_SCALE),
+                "grade_scale": dict(DEFAULT_SCALE), "grading_mode": "raw",
                 "paper_mappings": {"37": {"digest": payload["digest"], "ranges": [
                     {"start": 1, "end": 1, "subject": "Fiqh"},
                     {"start": 2, "end": 2, "subject": "Hadith"},

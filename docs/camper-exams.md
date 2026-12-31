@@ -62,3 +62,41 @@ proof of physical presence. Close the hall when admission is finished. Closing
 new exam access disables exam-only opt-in too; re-enabling is explicit.
 Already admitted attempts retain their established deadlines. No passwords or
 existing marks are changed.
+
+### Unified Academic Report Centre
+
+The existing Operations → Exams → Combined results workspace is now the Academic
+Report Centre. For a new subject report, the default overall score is the average
+of normalized subject scores (equal subject weights). Advanced grade settings
+can choose subject weights or assessment-type weights within each subject.
+Existing saved legacy grading configurations and published snapshots are not
+automatically converted. Save the setup explicitly; paper headings are proposed
+automatically when every canonical question has a section, otherwise review
+the original numbers. Refresh grades retrieves one signed roster per selected
+paper; incomplete, unheld or unavailable grades never become zero.
+
+Upload one to five scoresheets at a time (CSV, XLSX, DOCX single table, PDF
+with extractable and separated text columns), each at most 512 KB. Select the
+configured assessments; headers can use assessment names or subjects. Use a
+printed camper ID, roster UUID, exact unique name or name and house. Review and
+edit problematic extracted cells in the browser, then preview again before
+saving. No fuzzy match is assigned automatically. A scanned or complex PDF
+must be transcribed to a structured table first. Existing marks can be replaced
+through a new reviewed import; blank cells never delete marks.
+
+Download staff-only individual reports, a class summary, a selected-camper or
+whole-class bundle of individual PDFs, or an Excel consolidated results sheet.
+Release individual ready reports or all ready reports only after confirmation.
+Withdraw explicitly with a reason before correcting previously published marks;
+the original snapshot remains in private history and a subsequent release gets
+a new reference. Any individual linked CBT score and PDF is withheld at the
+Dawana camper gateway independently of the paper's remote policy. The released
+cumulative snapshot is the sole camper-facing academic report. Existing Madaar
+hold and exam recovery mechanisms remain in place. No new schema or dependency.
+
+While the report workspace is open and idle, grades refresh every minute and on
+window focus. Automatic refresh pauses during editing, configuration and import
+review; if another administrator changes the programme version, refresh manually
+to review it. Class performance shows averages of graded subjects and complete
+reports only. Suggested name matches require a deliberate selection and a second
+server-validated preview; they are never imported on similarity alone.

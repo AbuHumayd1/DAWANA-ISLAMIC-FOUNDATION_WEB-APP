@@ -7,36 +7,6 @@ const endpoint = '/exam-results/'
 const message = (error, fallback) => error.status === 400 && error.message ? error.message : fallback
 
 const DEFAULT_SCALE = { A: '70', B: '60', C: '50', D: '45', E: '40', F: '0' }
-const cents = value => Math.round(Number(value) * 100)
-function sumScores(scores, scale) {
-  if (!scores.length || scores.some(c => c.marks == null || c.total == null)) return { marks: null, total: null, score: null, grade: null }
-  const earned = scores.reduce((sum, c) => sum + cents(c.marks), 0)
-  const possible = scores.reduce((sum, c) => sum + cents(c.total), 0)
-  if (!possible) return { marks: null, total: null, score: null, grade: null }
-  const quotient = BigInt(earned) * 10000n / BigInt(possible)
-  const remainder = BigInt(earned) * 10000n % BigInt(possible)
-  const rounded = quotient + (remainder * 2n >= BigInt(possible) ? 1n : 0n)
-  const score = String(Number(rounded) / 100)
-  return { marks: String(earned / 100), total: String(possible / 100), score,
-    grade: Object.keys(DEFAULT_SCALE).find(letter => Number(score) >= Number(scale[letter])) }
-}
-function rowTotal(result, marks, components, scale) {
-  const subjectMode = result.report_version === 2
-  const scores = result.components.filter(component => component.kind === 'CBT').concat(
-    components.map(c => ({ name: c.name, ...(subjectMode ? { subject: c.subject || c.name } : {}),
-      kind: c.kind || 'Oral', marks: marks[c.id] ?? null, total: c.total })))
-  const total = sumScores(scores, scale)
-  if (!subjectMode) return { ...result, components: scores, marks: total.marks, total: total.total, percentage: total.score }
-  const bySubject = new Map()
-  for (const score of scores) {
-    const key = score.subject.normalize("NFKC").replace(/[’‘]/g,"'").toLocaleLowerCase()
-    if (!bySubject.has(key)) bySubject.set(key, [])
-    bySubject.get(key).push(score)
-  }
-  return { ...result, components: scores, ...total, percentage: total.score,
-    subjects: [...bySubject.values()].map(group => ({ name: group[0].subject, ...sumScores(group, scale) })) }
-}
-
 function sourceHeadingRanges(questions) {
   if (!questions.length || questions.some(q => !q.section)) return []
   const ranges = []
@@ -72,13 +42,13 @@ function SubjectMapping({ paper, mapping, preview, load, change, busy, locked })
   </section>
 }
 
-function GradeRow({ row, components, busy, save, pdf, marks, change }) {
+function GradeRow({ row, components, busy, save, pdf, marks, change, release, withdraw, remarks, checked, select, history }) {
   const dirty = components.some(c => String(marks[c.id] ?? '') !== String(row.oral_marks[c.id] ?? ''))
   const valid = components.every(c => marks[c.id] == null || marks[c.id] === '' ||
     (Number.isFinite(Number(marks[c.id])) && Number(marks[c.id]) >= 0 && Number(marks[c.id]) <= Number(c.total)))
   const cbt = row.result.components.filter(c => c.kind === 'CBT')
   return <article className="ed-grade-row">
-    <div className="ed-grade-person"><strong>{row.name}</strong>
+    <div className="ed-grade-person"><label><input type="checkbox" checked={checked} onChange={select} disabled={busy}/> <strong>{row.name}</strong></label><small>{row.camper_id} · {row.house}</small><small>{Object.values(row.cbt_states || {}).join(" · ")}</small>
       <small>{row.released ? 'Released' : row.result.marks != null ? 'Complete' : 'Pending marks'}{row.historical ? ' · Previous class' : ''}{row.previous_released ? ' · Previous report remains published' : ''}</small>
     </div>
     <div className="ed-grade-scores">
@@ -97,6 +67,10 @@ function GradeRow({ row, components, busy, save, pdf, marks, change }) {
         {!!components.length && !row.released && <button className="ed-btn ed-primary" disabled={busy || !dirty || !valid}
           onClick={() => save(row.participant, Object.fromEntries(components.map(c => [c.id, marks[c.id] === '' || marks[c.id] == null ? null : marks[c.id]])))}>Save marks</button>}
         <button className="ed-btn" disabled={busy || dirty} onClick={() => pdf(row.participant)}>PDF</button>
+        {row.ready && !row.released && <button className="ed-btn" disabled={busy || dirty} onClick={() => release(row.participant)}>Release</button>}
+        {row.released && <button className="ed-btn" disabled={busy || dirty} onClick={() => withdraw(row.participant)}>Withdraw</button>}
+        {(row.released || row.has_history || row.previous_released) && <button className="ed-btn" disabled={busy || dirty} onClick={()=>history(row)}>Publication history</button>}
+        {!row.released && <button className="ed-btn" disabled={busy || dirty} onClick={() => remarks(row)}>Remarks</button>}
       </div>
     </div>
   </article>
@@ -117,6 +91,13 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
   const [error, warn] = useState('')
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
+  const [checked,setChecked] = useState([])
+  const [bulkOpen,setBulkOpen] = useState(false)
+  const [statusFilter,setStatusFilter] = useState('all')
+  const [publicationHistory,setPublicationHistory] = useState(null)
+  const [gradingMode,setGradingMode] = useState('subjects')
+  const [subjectWeights,setSubjectWeights] = useState({})
+  const [assessmentWeights,setAssessmentWeights] = useState({})
   const [drafts, setDrafts] = useState({})
   const [deniedUI, setDeniedUI] = useState(false)
   const pending = useRef(null)
@@ -124,10 +105,13 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
 
   function hydrate(payload) {
     setData(payload)
+    setChecked([])
+    setPublicationHistory(null)
+    setGradingMode(payload.grading_mode || "subjects"); setSubjectWeights(payload.subject_weights || {}); setAssessmentWeights(payload.assessment_weights || {})
     setDrafts({})
-    setSelected(payload.selected)
+    setSelected(payload.version ? payload.selected : payload.papers.filter(p=>payload.suggested_mappings?.[p.exam]).map(p=>p.exam))
     setOral(payload.oral_components.map(c => ({ ...c, subject:c.subject || c.name, kind:c.kind || 'Oral' })))
-    setMappings(payload.paper_mappings || {})
+    setMappings(payload.version ? (payload.paper_mappings || {}) : (payload.suggested_mappings || {}))
     setPreviews({})
     setScale(payload.grade_scale || DEFAULT_SCALE)
     setReviewed(false)
@@ -154,7 +138,7 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
       setDeniedUI(true)
       pending.current?.abort()
       pending.current = null
-      setData(null); setSelected([]); setOral([]); setMappings({}); setPreviews({}); setReviewed(false); setScale(DEFAULT_SCALE); setRevising(false); setDrafts({}); setSearch(''); wait(''); warn(''); setNotice('')
+      setData(null); setPublicationHistory(null); setSelected([]); setOral([]); setMappings({}); setPreviews({}); setReviewed(false); setScale(DEFAULT_SCALE); setRevising(false); setDrafts({}); setSearch(''); wait(''); warn(''); setNotice('')
     }
     window.addEventListener('operations-private-cleared', clear)
     window.addEventListener('operations-session-expired', clear)
@@ -182,35 +166,53 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
 
   const command = (body, signal) => postOperationsData(endpoint, { group: Number(group), version: data.version, ...body }, { signal })
   const hasDrafts = Object.keys(drafts).length > 0
+  useEffect(()=>{
+    if (!group || !data?.version || configuration || bulkOpen || hasDrafts || busy || deniedUI) return
+    const controller=new AbortController()
+    let inFlight=false
+    const tick=async()=>{
+      if(inFlight || pending.current || document.hidden || denied.current) return
+      inFlight=true
+      try {
+        const latest=await getOperationsData(endpoint+'?group='+group,{signal:controller.signal})
+        if(!controller.signal.aborted && !denied.current) {
+          if(latest.version===data.version) setData(latest)
+          else {setNotice('The gradebook changed. Refresh to review the latest results.')}
+        }
+      } catch { /* Keep last private review; explicit refresh/release revalidates. */ }
+      finally {inFlight=false}
+    }
+    const timer=setInterval(tick,60000)
+    window.addEventListener('focus',tick)
+    return ()=>{controller.abort();clearInterval(timer);window.removeEventListener('focus',tick)}
+  },[group,data?.version,configuration,bulkOpen,hasDrafts,busy,deniedUI])
   const refresh = () => call('Refreshing', signal => getOperationsData(endpoint + '?group=' + group, { signal }), hydrate, 'Gradebook unavailable. Try again.')
   const changeMapping = (exam, value) => { setReviewed(false); setMappings(old => ({ ...old, [exam]: value })) }
   const loadPaper = exam => call('Reviewing questions', signal => getOperationsData(endpoint + '?group=' + group + '&paper=' + exam, { signal }), payload => {
     setPreviews(old => ({ ...old, [exam]: payload }))
     setReviewed(false)
     setMappings(old => ({ ...old, [exam]: old[exam]?.digest === payload.digest ? old[exam] : {
-      digest: payload.digest, ranges: [{start: payload.questions[0].number, end: payload.questions.at(-1).number, subject:''}] } }))
+      digest: payload.digest, ranges: sourceHeadingRanges(payload.questions).length ? sourceHeadingRanges(payload.questions) : [{start: payload.questions[0].number, end: payload.questions.at(-1).number, subject:''}] } }))
   }, 'Question list unavailable. Try Review questions again.')
   const saveConfig = () => call('Saving', async signal => {
     const paper_mappings = Object.fromEntries(selected.map(exam => [exam, { digest:mappings[exam].digest,
       ranges:mappings[exam].ranges.map(r => ({...r,start:Number(r.start),end:Number(r.end)})) }]))
     await command({ action: 'configure', papers: selected, oral, subject_mode:true, grade_scale:scale,
-      paper_mappings, mapping_confirmed:reviewed, revise:revising }, signal)
+      paper_mappings, mapping_confirmed:reviewed, revise:revising, grading_mode:gradingMode, subject_weights:subjectWeights, assessment_weights:assessmentWeights }, signal)
     return getOperationsData(endpoint + '?group=' + group, { signal })
   }, payload => { hydrate(payload); configure(false); setNotice('Assessment components saved. Individual CBT results held.') }, 'Could not confirm settings. Refresh before retrying.')
-  const save = (participant, marks) => call('Saving', signal => command({ action: 'save_marks', participant, marks }, signal), payload => {
-    setData(current => ({ ...current, version: payload.version, rows: current.rows.map(row => row.participant === participant ?
-      { ...row, oral_marks: payload.oral_marks, result: rowTotal(row.result, payload.oral_marks, current.oral_components, current.grade_scale || DEFAULT_SCALE) } : row) }))
-    setDrafts(previous => { const next = { ...previous }; delete next[participant]; return next })
-    setNotice('Marks saved.')
-  }, 'Could not save marks. Check the gradebook before retrying.')
+  const save = (participant, marks) => call('Saving', async signal => {
+    await command({ action:'save_marks', participant, marks }, signal)
+    return getOperationsData(endpoint + '?group=' + group, { signal })
+  }, payload => { hydrate(payload); setNotice('Marks saved.') }, 'Could not save marks. Check the gradebook before retrying.')
   const pdf = participant => call('Preparing PDF', signal => command({ action: 'pdf', ...(participant ? { participant } : {}) }, signal),
     payload => downloadExamReport(payload, 'combined-' + group, participant), 'Could not prepare the report. Try again.')
-  const release = () => call('Preparing release', async signal => {
+  const release = participant => call('Preparing release', async signal => {
     const latest = await getOperationsData(endpoint + '?group=' + group, { signal })
     signal.throwIfAborted()
     hydrate(latest)
     if (latest.unavailable.length) throw new Error('Check that all selected papers are held and available.')
-    const ready = latest.rows.filter(r => r.ready && !r.released)
+    const ready = latest.rows.filter(r => r.ready && !r.released && (!participant || r.participant === participant))
     const incomplete = latest.rows.filter(r => !r.ready && !r.released).length
     if (!ready.length) return { cancelled: true, detail: 'No complete results to release yet.' }
     if (!window.confirm('Publish ' + ready.length + ' completed results to the camper portals? ' +
@@ -226,9 +228,39 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
     hydrate(output.saved); setNotice(output.count + ' results released.')
   }, 'Could not release results. Refresh to verify before retrying.')
 
-  const countReady = data?.rows.filter(row => !row.released && row.result.marks != null).length || 0
+  const exportReports = action => call('Preparing download', signal => command({action, ...(checked.length ? {participants:checked} : {})},signal), payload => {
+    if(action === 'pdf_bundle') downloadExamReport(payload,'academic-reports-' + group)
+    else {
+      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(payload.xlsx), c => c.charCodeAt(0))], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+      const link = document.createElement('a'); link.href=url; link.download=payload.filename; document.body.append(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000)
+    }
+  }, 'Could not download reports.')
+  const withdraw = participant => {
+    const reason = window.prompt('Withdraw this report from the camper portal. Enter the reason:')
+    if (!reason || !window.confirm('Withdraw the released report?')) return
+    call('Withdrawing', async signal => {
+      await command({action:'withdraw',participants:[participant],reason,confirmed:true},signal)
+      return getOperationsData(endpoint + '?group=' + group,{signal})
+    },payload=>{hydrate(payload);setNotice('Report withdrawn.')},'Could not withdraw report.')
+  }
+  const history = row => call('Publication history',signal=>getOperationsData(endpoint+'?group='+group+'&history='+row.participant,{signal}),payload=>setPublicationHistory({name:row.name,events:payload.events}), 'Publication history unavailable.')
+  const remarks = row => {
+    const text=window.prompt('Academic remarks (leave blank for automatic remarks)',row.result.remarks || '')
+    if(text === null) return
+    call('Saving remarks',async signal=>{
+      await command({action:'remarks',participant:row.participant,remarks:text},signal)
+      return getOperationsData(endpoint + '?group=' + group,{signal})
+    },hydrate,'Could not save remarks.')
+  }
+  const countReady = data?.rows.filter(row => !row.released && row.ready).length || 0
   const countReleased = data?.rows.filter(row => row.released).length || 0
   const countPending = data ? data.rows.length-countReady-countReleased : 0
+  const completeRows = (data?.rows || []).filter(r=>!r.historical && r.result.percentage!=null)
+  const classAverage = completeRows.length ? (completeRows.reduce((sum,r)=>sum+Number(r.result.percentage),0)/completeRows.length).toFixed(2) : null
+  const subjectAverages = new Map()
+  for(const row of data?.rows || []) if(!row.historical) for(const item of row.result.subjects || []) if(item.score!=null) {
+    const values=subjectAverages.get(item.name)||[];values.push(Number(item.score));subjectAverages.set(item.name,values)
+  }
   const valid = selected.length + oral.length > 0 && selected.length + oral.length <= 12 && reviewed &&
     oral.every(c => c.name.trim() && c.subject.trim() && Number(c.total) > 0 && Number(c.total) <= 10000) &&
     selected.every(exam => mappings[exam]?.digest && mappings[exam].ranges.length && mappings[exam].ranges.every(r =>
@@ -244,7 +276,7 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
   const mappingLocked = data?.has_published && data?.subject_mode
   if (deniedUI) return null
   return <section className="ed-card ed-gradebook">
-    <div className="ed-bar"><h2>School report sheets</h2><button className="ed-btn" onClick={() => { if (!hasDrafts || window.confirm('Discard unsaved marks?')) onClose() }}>Back to exams</button></div>
+    <div className="ed-bar"><h2>Academic Report Centre</h2><button className="ed-btn" onClick={() => { if (!hasDrafts || window.confirm('Discard unsaved marks?')) onClose() }}>Back to exams</button></div>
     <label>Camp class<select value={group} disabled={Boolean(busy)} onChange={event => {
       if (hasDrafts && !window.confirm('Discard unsaved marks?')) return
       setDrafts({}); setPreviews({}); setMappings({}); setReviewed(false); pending.current?.abort(); pending.current = null; setData(null); warn(''); setNotice(''); setSearch('')
@@ -254,14 +286,23 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
       {error && <button className="ed-btn" onClick={refresh}>Refresh</button>}</div>}
     {data && <>
       <div className="ed-grade-counts">
+        <span><strong>{data.rows.filter(r=>!r.historical).length}</strong>Campers</span>
+        <span><strong>{data.rows.filter(r=>Object.keys(r.cbt_states || {}).length && Object.values(r.cbt_states).every(v=>v==='completed')).length}</strong>CBT complete</span>
+        <span><strong>{data.rows.filter(r=>data.oral_components.length && data.oral_components.every(c=>r.oral_marks[c.id]!=null)).length}</strong>Oral complete</span>
         <span><strong>{countReady}</strong>Ready</span><span><strong>{countPending}</strong>Incomplete</span><span><strong>{countReleased}</strong>Released</span>
       </div>
+      <details className="ed-grade-scale"><summary>Class performance {classAverage!=null && `· ${classAverage} / 100`}</summary>
+        <small>Overall average of {completeRows.length} complete reports</small>
+        <ul>{[...subjectAverages].map(([name,values])=><li key={name}>{name}: {(values.reduce((a,b)=>a+b,0)/values.length).toFixed(2)} / 100 · {values.length} graded</li>)}</ul>
+      </details>
       <div className="ed-actions">
         {(!data.locked || revising) && <button className="ed-btn" disabled={Boolean(busy) || hasDrafts} onClick={() => { configure(!configuration); if (revising) setRevising(false) }}>{configuration ? 'Hide setup' : 'Assessment setup'}</button>}
         {data.locked && !revising && <button className="ed-btn" disabled={Boolean(busy) || hasDrafts} onClick={() => {setRevising(true);configure(true);setReviewed(false)}}>Add later assessment</button>}
         <button className="ed-btn" disabled={Boolean(busy) || hasDrafts} onClick={refresh}>Refresh grades</button>
         <button className="ed-btn" disabled={Boolean(busy) || hasDrafts || !data.version} onClick={() => pdf()}>Download class PDF</button>
-        <button className="ed-btn ed-primary" disabled={Boolean(busy) || hasDrafts || !countReady || legacyDraft || revising} onClick={release}>Review &amp; release results</button>
+        <button className="ed-btn" disabled={Boolean(busy) || hasDrafts || !data.version} onClick={()=>exportReports('pdf_bundle')}>Download {checked.length ? 'selected' : 'all'} reports</button>
+        <button className="ed-btn" disabled={Boolean(busy) || hasDrafts || !data.version} onClick={()=>exportReports('xlsx')}>Excel results</button>
+        <button className="ed-btn ed-primary" disabled={Boolean(busy) || hasDrafts || !countReady || legacyDraft || revising} onClick={()=>release()}>Review &amp; release results</button>
         {hasDrafts && <button className="ed-btn" disabled={Boolean(busy)} onClick={() => setDrafts({})}>Discard unsaved marks</button>}
       </div>
       {data.unavailable.length > 0 && <p className="ed-note" role="alert">Selected CBT papers unavailable or results not held: {data.unavailable.join(', ')}. No scores assumed.</p>}
@@ -296,17 +337,25 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
         <details className="ed-grade-scale"><summary>Grade boundaries</summary>
           <div>{Object.keys(DEFAULT_SCALE).map(letter=><label key={letter}>{letter}<input type="number" min="0" max="100" step=".01" value={scale[letter]} disabled={Boolean(busy) || letter === 'F' || mappingLocked}
             onChange={e=>{setScale({...scale,[letter]:e.target.value});setReviewed(false)}}/></label>)}</div>
-          <small>Overall grade uses total earned ÷ total possible × 100.</small>
+          <label>Overall grading<select value={gradingMode} disabled={mappingLocked} onChange={e=>{setGradingMode(e.target.value);setReviewed(false)}}><option value="subjects">Equal or weighted subject average</option><option value="raw">Legacy raw marks</option></select></label>
+          {gradingMode === 'subjects' && [...new Set([...Object.values(mappings).flatMap(m=>m.ranges.map(r=>r.subject)),...oral.map(c=>c.subject)].filter(Boolean).map(v=>v.normalize("NFKC").replace(/[’‘]/g,"'").toLowerCase()))].map(subject=><div key={subject}><strong>{subject}</strong>
+            <label>Subject weight<input type="number" min=".01" step=".01" value={subjectWeights[subject] ?? '1'} disabled={mappingLocked} onChange={e=>{setSubjectWeights(old=>({...old,[subject]:e.target.value}));setReviewed(false)}}/></label>
+            {['CBT','Oral','Written','Manual'].map(kind=><label key={kind}>{kind} weight (optional)<input type="number" min=".01" step=".01" value={assessmentWeights[subject]?.[kind] ?? ''} disabled={mappingLocked} onChange={e=>{setAssessmentWeights(old=>{const next={...(old[subject]||{})};if(e.target.value)next[kind]=e.target.value;else delete next[kind];const all={...old};if(Object.keys(next).length)all[subject]=next;else delete all[subject];return all});setReviewed(false)}}/></label>)}
+          </div>)}
         </details>
         <label className="ed-mapping-confirm"><input type="checkbox" checked={reviewed} disabled={Boolean(busy)} onChange={e=>setReviewed(e.target.checked)}/>I confirm the subject assignments and grade scale.</label>
         <p>Individual CBT scores stay private. Release the completed combined report when ready.</p>
         <button className="ed-btn ed-primary" disabled={!valid || Boolean(busy)} onClick={saveConfig}>{revising ? 'Start revised report' : 'Save assessments'}</button>
       </section>}
+      {publicationHistory && <section className="ed-grade-config"><div className="ed-bar"><strong>{publicationHistory.name} · Publication history</strong><button className="ed-btn" onClick={()=>setPublicationHistory(null)}>Close</button></div>
+        {publicationHistory.events.length ? publicationHistory.events.map((event,i)=><p key={i}>{event.reference || 'Previous report'} · Released {event.released_at}{event.withdrawn_at && ` · Withdrawn ${event.withdrawn_at} · ${event.reason}`}</p>):<p>No issued report history.</p>}
+      </section>}
       {data.version > 0 && <>
-        <BulkExamMarks group={Number(group)} version={data.version} components={data.oral_components} disabled={Boolean(busy) || hasDrafts || configuration} onSaved={refresh}/>
-        <label>Find camper<input type="search" placeholder="Camper name" value={search} onChange={e => setSearch(e.target.value)}/></label>
-        <div className="ed-grade-rows">{data.rows.filter(row => row.name.toLowerCase().includes(search.trim().toLowerCase())).map(row =>
-          <GradeRow key={group + ':' + row.participant + ':' + (row.released ? 'released' : 'draft')} row={row} components={data.oral_components} busy={Boolean(busy)} save={save} pdf={pdf}
+        <BulkExamMarks group={Number(group)} version={data.version} components={data.oral_components} disabled={Boolean(busy) || hasDrafts || configuration} onSaved={refresh} onOpenChange={setBulkOpen}/>
+        <label>Find camper<input type="search" placeholder="Name, ID or house" value={search} onChange={e => setSearch(e.target.value)}/></label>
+        <label>Status<select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All</option><option value="ready">Ready</option><option value="pending">Incomplete</option><option value="released">Released</option></select></label>
+        <div className="ed-grade-rows">{data.rows.filter(row => [row.name,row.camper_id,row.house].some(value=>String(value||'').toLowerCase().includes(search.trim().toLowerCase())) && (statusFilter==='all'||statusFilter==='ready'&&row.ready&&!row.released||statusFilter==='released'&&row.released||statusFilter==='pending'&&!row.released&&!row.ready)).map(row =>
+          <GradeRow key={group + ':' + row.participant + ':' + (row.released ? 'released' : 'draft')} row={row} components={data.oral_components} busy={Boolean(busy)} save={save} pdf={pdf} release={release} withdraw={withdraw} remarks={remarks} history={history} checked={checked.includes(row.participant)} select={()=>setChecked(old=>old.includes(row.participant)?old.filter(id=>id!==row.participant):[...old,row.participant])}
             marks={drafts[row.participant] || row.oral_marks} change={(id, value) => setDrafts(previous => ({
               ...previous, [row.participant]: { ...(previous[row.participant] || row.oral_marks), [id]: value }
             }))}/>)}</div>
