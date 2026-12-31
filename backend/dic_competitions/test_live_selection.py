@@ -62,3 +62,28 @@ class LiveSelectionTests(TestCase):
             self.assertEqual((min(frequencies), max(frequencies)), (18, 18))
             self.assertEqual(len(set(counts) & ({q['id'] for q in pool} - known_old)), 60)
         self.assertEqual((len(counts), sum(counts.values())), (375, 6750))
+
+    def test_mixed_deck_prioritizes_unused_balances_and_reserves(self):
+        from .live_selection import balanced, TOPICS
+        pool = [{'id': i * 10 + j, 'subject': topic} for i, topic in enumerate(TOPICS) for j in range(1, 5)]
+        result = balanced(pool, 14, {}, {1}, False, Random(1))
+        self.assertEqual(Counter(q['subject'] for q in result), dict.fromkeys(TOPICS, 2))
+        self.assertNotIn(1, [q['id'] for q in result])
+        self.assertEqual(len(set(q['id'] for q in result)), 14)
+
+    def test_word_upload_reads_separate_compact_answer_key(self):
+        import io, base64
+        from docx import Document
+        from .paper_import import parse_word
+        doc = Document()
+        for i in range(1, 3):
+            doc.add_paragraph(f'{i}. Synthetic question {i}?')
+            for label in 'ABCD':
+                doc.add_paragraph(f'{label}. Option {label}')
+        doc.add_paragraph('Answer Key')
+        doc.add_paragraph('1. B 2. D')
+        buf = io.BytesIO()
+        doc.save(buf)
+        rows = parse_word(base64.b64encode(buf.getvalue()).decode())
+        self.assertEqual([x['correct'] for x in rows], [1, 3])
+        self.assertEqual(len(rows), 2)

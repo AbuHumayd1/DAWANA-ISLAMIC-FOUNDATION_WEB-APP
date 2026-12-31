@@ -1,6 +1,6 @@
 import { Review } from './GameTools'
 import { Passage } from './Recitation'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 import { joinLink } from './competitionApi'
 import { useQuestTickSound } from './questTimerSound'
@@ -9,6 +9,7 @@ import { leaderboardLayout } from '../../services/competitionLeaderboard'
 import './competition.css'
 import './competitionArena.css'
 import './competitionRedesign.css'
+import './competitionFinale.css'
 
 export function QR({ value }) {
   const canvas = useRef(null)
@@ -77,7 +78,7 @@ function Results({ rows, quran=false }) {
   </div>
 }
 
-function StageLeaderboard({ rows }) {
+function StageLeaderboard({ rows, finale=false }) {
   const ref=useRef(null)
   const [size,setSize]=useState({width:890,height:320})
   const [page,setPage]=useState(0)
@@ -99,12 +100,42 @@ function StageLeaderboard({ rows }) {
   },[pages])
   const shown=rows.slice(current*pageSize,(current+1)*pageSize)
   const rowCount=Math.max(1,Math.ceil(shown.length/columns))
+  const previousLayout=useRef(null)
+  const rankAnimations=useRef([])
+  useLayoutEffect(()=>{
+    const order=JSON.stringify(shown.map(row=>row.label))
+    const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const container=ref.current?.getBoundingClientRect()
+    const previous=previousLayout.current
+    const sameLayout=previous && previous.page===current && previous.width===size.width &&
+      previous.height===size.height && previous.left===container?.left && previous.top===container?.top
+    const orderChanged=previous && previous.order!==order
+    if (sameLayout && !orderChanged && previous.finale===finale && !reduced) return
+    for (const animation of rankAnimations.current) animation.cancel()
+    rankAnimations.current=[]
+    const positions=new Map()
+    for (const row of ref.current?.querySelectorAll('[data-rank-label]')||[]) {
+      const position=row.getBoundingClientRect()
+      const label=row.dataset.rankLabel
+      const old=previous?.positions.get(label)
+      if (finale && !reduced && sameLayout && orderChanged && old && row.animate) {
+        const x=old.left-position.left, y=old.top-position.top
+        if (Math.abs(x)+Math.abs(y)>2) rankAnimations.current.push(row.animate(
+          [{transform:`translate(${x}px, ${y}px)`},{transform:'translate(0,0)'}],
+          {duration:350,easing:'ease-out'}))
+      }
+      positions.set(label,{left:position.left,top:position.top})
+    }
+    previousLayout.current={positions,order,page:current,width:size.width,height:size.height,
+      left:container?.left,top:container?.top,finale}
+  },[shown,current,finale,size.width,size.height])
+  useEffect(()=>()=>{for (const animation of rankAnimations.current) animation.cancel()},[])
   const fontSize=Math.max(10,Math.min(22,Math.floor((size.width-(columns-1)*6)/columns/15),Math.floor((size.height-(rowCount-1)*4)/rowCount/2)))
   return <div className="cc-fit-leaderboard">
     <div className="cc-fit-leaderboard-title"><h2>Leaderboard</h2><span>{rows.length} players</span></div>
     <div ref={ref} className="cc-fit-leaderboard-grid" style={{'--board-columns':columns,'--board-rows':rowCount,'--board-font':fontSize+'px'}} aria-label="Ranked players">
-      {shown.map((row,i)=><div className={'cc-result'+(row.rank===1?' cc-rank-first':'')} key={row.label}>
-        <b>{String(row.rank??current*pageSize+i+1).padStart(2,'0')}</b><strong className={row.label.length>26?'cc-long-rank-label':undefined} title={row.label}>{row.label}{!!row.movement&&<small> {row.movement>0?'↑':'↓'}{Math.abs(row.movement)}</small>}</strong><span>{row.score}</span>
+      {shown.map((row,i)=><div className={'cc-result'+(row.rank===1?' cc-rank-first':'')+(finale&&row.rank<=3?' cc-finale-top':'')+(finale&&row.movement>0?' cc-finale-rising':'')} key={row.label} data-rank-label={row.label}>
+        <b>{String(row.rank??current*pageSize+i+1).padStart(2,'0')}</b><strong className={row.label.length>26?'cc-long-rank-label':undefined} title={row.label}>{row.label}{!!row.movement&&<small> {row.movement>0?'↑':'↓'}{Math.abs(row.movement)}</small>}</strong><span key={finale?row.score:undefined} className={finale?'cc-finale-score':undefined}>{row.score}</span>
       </div>)}
       {!rows.length&&<p>No scores yet.</p>}
     </div>
@@ -150,6 +181,9 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       (player && game.phase === 'question' && (!game.submitted || game.can_change_answer)) || (host && ['question','steal'].includes(game.phase)))
   const canSelect = connected && !submitting && (host || seat && game.active===game.seat) && game.phase === 'board' && !game.paused
   const fitLeaderboard=game.kind==='live' && game.phase==='leaderboard' && ['host','display'].includes(role) && Array.isArray(game.leaderboard)
+  const finale=game.kind==='live' && game.presentation==='grand_finale'
+  const sharedFinale=finale && ['host','display'].includes(role)
+  const champion=game.podium?.some(row=>row.place===1)
   const question = game.question
   const knockout = game.match - (game.preliminaries ? 4 : 0)
   const status = game.ended_early ? 'SESSION ENDED' : game.paused ? 'MATCH PAUSED' : game.pending_clock ? 'QUESTION READY' : game.tie_breaker && game.phase==='board' ? 'TIE-BREAKER' : ({question:'QUESTION IN PLAY',steal:'ANSWER STEAL',steal_answer:'AWAITING CONFIRMATION',answer:'AWAITING CONFIRMATION',reveal:'THE REVEAL',board:'CHOOSE A NUMBER',selection:'NUMBER SELECTED',between:'NEXT MATCH',finished:'FINAL RESULTS',finale:'THE FINALE',leaderboard:'LEADERBOARD',lobby:'JOIN THE GAME',ready:'RECITATION PREPARATION',reciting:'NOW RECITING'}[game.phase] || game.phase)
@@ -157,10 +191,10 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
     setSelected(option)
     onAction?.({action:host?'submit':'answer',option,tile:game.selected,match:game.match,index:game.index,answer_generation:game.answer_generation,answer_revision:game.answer_revision})
   }
-  return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(fitLeaderboard?' cc-fit-ranking':'')+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
+  return <section ref={stageRef} data-phase={game.phase} data-role={role} className={'cc-stage cc-arena cc-'+game.kind+(fitLeaderboard?' cc-fit-ranking':'')+(finale?' cc-grand-finale':'')+(game.phase==='steal' || game.phase==='steal_answer' ? ' cc-steal' : '')}>
     <header className="cc-stage-header">
-      <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?'DIC KAHOOT':'QUR’AN COMPETITION'}</b></div></div>
-      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : game.class_label || game.name}</span>
+      <div className="cc-brand"><img src="/dawana-official-logo.png" alt="Dawana Islamic Foundation"/><div><small>DARUL ISLAM CAMP · 2026</small><b>{game.kind==='quest'?'DIC QUEST':game.kind==='live'?(finale?'DIC GRAND FINALE':'DIC KAHOOT'):'QUR’AN COMPETITION'}</b></div></div>
+      <span className="cc-arena-event">{game.rehearsal ? <span className="cc-open-play-label">OPEN PLAY</span> : (game.kind==='live'?game.name || game.class_label:game.class_label || game.name)}</span>
       <span className={'cc-connection '+(!connected?'cc-offline':'')}><i/>{connected ? 'LIVE' : 'RECONNECTING'}</span>
       {role==='display' && game.kind==='quest' && <button type="button" className="cc-quiet" aria-pressed={questSound.enabled} onClick={questSound.toggle} aria-label={questSound.enabled?'Mute timer sound':'Enable timer sound'} title={questSound.enabled?'Mute timer sound':'Enable timer sound'}>{questSound.enabled?'🔊':'🔇'}</button>}
       {role==='display' && <button className="cc-quiet" onClick={() => document.fullscreenElement ? document.exitFullscreen?.() : stageRef.current?.requestFullscreen?.()} aria-label="Toggle fullscreen">⛶</button>}
@@ -171,7 +205,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       <HouseScore side="b" team={game.teams?.[1]} score={game.scores?.[1]} active={!game.paused && game.active===1}/>
     </div>}
     <main className="cc-stage-main">
-      <div className="cc-stage-heading"><span className="cc-kicker">{status}</span><Clock game={game} tick={role==='display' && connected && game.kind==='quest' && questSound.enabled ? questSound.play : undefined}/></div>
+      <div className="cc-stage-heading"><span key={sharedFinale?game.phase+':'+game.index:undefined} className="cc-kicker">{status}</span><Clock game={game} tick={role==='display' && connected && game.kind==='quest' && questSound.enabled ? questSound.play : undefined}/></div>
       {game.kind==='quest' && ['board','selection'].includes(game.phase) && <div className="cc-board" key={'board-'+game.match}>
         <h1>{game.phase==='selection' ? 'Number '+(game.selected+1)+' selected' : 'Choose your question'}</h1>
         {game.phase==='selection' && host && !game.paused && <div className="cc-stage-host-action cc-reveal-question">
@@ -184,7 +218,7 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
       {game.kind==='quest' && game.phase==='between' && <div className="cc-hero"><small>Match result</small><h1>{game.matches?.at(-1)?.winner?.name} advances</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p><p>Up next · {game.teams?.map(team=>team.name).join(' vs ')}</p></div>}
       {game.ended_early && <div className="cc-hero"><h1>Session ended</h1></div>}
       {game.kind==='quest' && game.phase==='finished' && !game.ended_early && <div className="cc-hero cc-winner"><span>✦</span><p>{game.single_match?'MATCH WINNER':'CLASS CHAMPION'}</p><h1>{game.winner?.name}</h1><p>{game.matches?.at(-1)?.teams?.[0]?.name} {game.matches?.at(-1)?.scores?.join(' – ')} {game.matches?.at(-1)?.teams?.[1]?.name}</p></div>}
-      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} joined</p>{game.nicknames?.length>0 && <div className="cc-lobby-names" aria-label="Joined players">{game.nicknames.map(name=><span key={name}>{name}</span>)}</div>}</div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b><a className="cc-audience-join" href={joinLink(game.pin)}>Join Kahoot</a><small className="cc-audience-url">Or open {new URL(joinLink(game.pin)).host}/dic and tap Join Kahoot.</small></div>}</div>}
+      {game.kind==='live' && game.phase==='lobby' && <div className="cc-lobby"><div><h1>{player ? 'You’re in!' : sharedFinale ? <>The Grand<br/>Finale.</> : <>Everyone<br/>can play.</>}</h1><p>{player ? 'Wait for the games master to start.' : game.mode==='classroom'?'Camper Portal · My Day · DIC Kahoot':'Join on your phone. Internet connection required.'}</p>{game.pin && <><small>GAME PIN</small><strong className="cc-pin">{game.pin}</strong></>}<p>{game.players} player{game.players===1?'':'s'} joined</p>{game.nicknames?.length>0 && <div className="cc-lobby-names" aria-label="Joined players">{game.nicknames.map(name=><span key={name}>{name}</span>)}</div>}</div>{game.pin && game.mode!=='classroom' && <div className="cc-qr-wrap"><QR value={joinLink(game.pin)}/><b>SCAN TO JOIN</b><a className="cc-audience-join" href={joinLink(game.pin)}>Join Kahoot</a><small className="cc-audience-url">Or open {new URL(joinLink(game.pin)).host}/dic and tap Join Kahoot.</small></div>}</div>}
       {question && <div className="cc-question" key={key}>
         {game.kind==='live' ? <small>QUESTION {game.index+1} / {game.count}</small> : game.kind==='quest' && <small>{game.tie_breaker?'TIE-BREAKER':'QUESTION '+String((game.selected??0)+1).padStart(2,'0')}</small>}
         <h1>{question.prompt}</h1>
@@ -207,14 +241,15 @@ export default function CompetitionStage({ game, role, onAction, connected=true,
         {['question','steal'].includes(game.phase)&&game.deadline!=null&&game.server_time>=game.deadline&&<button type="button" className="cc-primary" disabled={submitting} onClick={()=>onAction({action:'resolve'})}>{game.phase==='question'?'Transfer to Opposing House':'Reveal Answer'}</button>}
       </div>}
       {game.kind==='live' && game.podium && <div className="cc-hero">
-        <h1>{game.podium.length ? 'The podium' : 'Time is up'}</h1>
+        {sharedFinale && champion && <div className="cc-finale-confetti" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--piece':i,'--fall-x':(i*37%100)+'%'}}/>)}</div>}
+        <h1>{sharedFinale&&champion?'DIC’26 Champions':game.podium.length ? 'The podium' : 'Time is up'}</h1>
         {!game.podium.length && <p>{game.podium_size ? 'The results are ready. Await the announcement.' : 'This session has ended.'}</p>}
         <div className="cc-podium" aria-label="Revealed podium places" aria-live="polite">{game.podium.map(row=><article className="cc-podium-entry" data-place={row.place} key={row.place}>
           <span className="cc-podium-place">{['Champion','Second place','Third place'][row.place-1]}</span>
           <h2>{row.label}</h2><strong>{row.score} pts</strong>
         </article>)}</div>
       </div>}
-      {fitLeaderboard&&<StageLeaderboard rows={game.leaderboard}/>}
+      {fitLeaderboard&&<StageLeaderboard rows={game.leaderboard} finale={sharedFinale}/>}
       {!fitLeaderboard && game.kind==='live' && game.leaderboard && <><h2 className="cc-live-leaderboard-heading">{game.phase==='finished'?'Audience champions':'Leaderboard'}</h2><Results rows={game.leaderboard}/>{player&&game.feedback&&<p>Your rank · {game.feedback.rank}</p>}</>}
       {game.kind==='quran' && !game.ended_early && (game.guided&&game.count>0&&game.current&&(!game.passage||game.closed&&!game.ready_to_mark)&&!game.question_number?<div className="cc-hero"><h1>{game.current.name}</h1><p>Choose a question</p><div className="cc-tiles"  style={{'--cc-columns':3}}>{Array.from({length:game.count},(_,i)=><button disabled key={i}>{game.used.includes(i)?'✓':i+1}</button>)}</div></div>:game.passage&&!game.closed&&!game.paused?<Passage game={game} publicView/>:game.phase==='finished' ? <div><h1>Category results</h1>{[...new Set(game.results?.map(row=>row.category))].map(category=><section key={category}><h2>{category}</h2><Results rows={game.results.filter(row=>row.category===category)}/></section>)}</div> : <div className="cc-hero"><small>{game.current?.category || 'INDIVIDUAL COMPETITION'}</small><h1>{game.current?.name || 'Qur’an competition'}</h1><p>{game.question_number ? 'Question '+game.question_number+' / '+(game.question_total??game.count) : game.phase==='reciting'?'Please listen in silence.':'Preparing for the next recitation.'}</p></div>)}
       {game.paused && <div className="cc-pause-overlay"><span>Ⅱ</span><h1>Match paused</h1><p>Your progress is saved.</p></div>}

@@ -7,6 +7,7 @@ import { createRefreshLoop, openCompetitionWakeup, competitionRefreshDelay } fro
 import { primeCompetitionCsrf } from '../../services/operationsApi'
 import { createStatePoll, competitionPollDelay, eventPath, gameLink, getOfficial, hifzParticipantLink, judgeInviteLink, sharedJudgeLink, hifzReportUrl, joinLink, postOfficial } from './competitionApi'
 import { headers, parseCompetitionImport, workbookRowsToCsv } from '../../services/competitionImport'
+import {KahootTiles, KahootPapers} from './KahootPapers'
 import './competition.css'
 
 const number = v => Number(v)
@@ -167,7 +168,7 @@ function QuestClasses({roster, busy, open, create}) {
   </>
 }
 
-function CreateEvent({ initialParent, kind, roster, events, create, editingGame, openBank, busy }) {
+function CreateEvent({ initialParent, kind, roster, events, create, editingGame, openBank, busy, canUpload, canApprove, onUploaded }) {
   const [name,setName]=useState(editingGame?.name|| (kind==='live'?'DIC Kahoot':'Qur’an competition'))
   const [date,setDate]=useState('')
   const [parent,setParent]=useState(initialParent||'')
@@ -175,6 +176,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const [classId,setClassId]=useState('')
   const [ranked,setRanked] = useState(false)
   const [format,setFormat]=useState('classic')
+  const [presentation,setPresentation]=useState('standard')
   function chooseFormat(choice) {
     setFormat(choice)
     setCount(choice==='sprint'?12:15)
@@ -195,10 +197,12 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const categories=cats.map(t=>t.name.trim()).filter(Boolean)
   const total=criteria.reduce((sum,c)=>sum+number(c.marks),0)
   const quranValid=categories.length===cats.length&&new Set(categories).size===categories.length&&criteria.every(c=>c.name.trim()&&number(c.marks)>0)&&new Set(criteria.map(c=>c.name.trim())).size===criteria.length&&total===100&&entries.every(e=>categories.includes(e.category))&&entries.length>0&&judgeIds.length>=number(judges)
+  const [gameTopic,setGameTopic]=useState(initialParent?'':null)
   const [liveDifficulty,setLiveDifficulty]=useState('')
   const [allowQuestionReuse,setAllowQuestionReuse]=useState(false)
   const selectedClass = roster.classes.find(item=>String(item.id)===String(classId))
-  const bankKey = mode==='classroom' ? selectedClass && 'live:'+selectedClass.name : 'live'
+  const bankBase = mode==='classroom' ? selectedClass && 'live:'+selectedClass.name : 'live'
+  const bankKey = bankBase && (gameTopic ? bankBase+'|'+gameTopic : bankBase)
   const availability = (allowQuestionReuse || !ranked) ? roster.kahoot_availability : roster.ranked_kahoot_availability
   const byDifficulty = bankKey && roster.kahoot_pool_stats?.[bankKey]
   const pool = byDifficulty?.[liveDifficulty]
@@ -208,6 +212,8 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
     e.preventDefault()
     let data={kind,name,scheduled_at:date?date+':00+01:00':null}
     if(kind==='live')data={...data,format,counts_toward_leaderboard:ranked,difficulty:liveDifficulty,allow_question_reuse:allowQuestionReuse,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
+    if(kind==='live'&&gameTopic)data.question_topic=gameTopic
+    if(kind==='live')data.presentation=presentation
     if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.map(c=>[c.name.trim(),number(c.marks)])),portions:Object.fromEntries(cats.map(c=>[c.name.trim(),c.portion])),judge_ids:judgeIds,judges:number(judges),entries}
     create(data)
   }
@@ -215,7 +221,9 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
     const validSettings = name.trim() && Number.isInteger(Number(count)) && count>=1 && count<=50 && seconds>=5 && seconds<=3600 &&
       accuracyPoints>=1 && accuracyPoints<=1000 && speedPoints!=='' && speedPoints>=0 && speedPoints<=1000
     const needsTarget = (mode==='classroom'&&!classId) || (mode==='intermission'&&!parent)
-    return <Card title="New game" className="cc-kahoot-setup">
+    if(gameTopic===null)return <Card title="Choose a game" className="cc-kahoot-setup"><KahootTiles choose={(topic,title)=>{setGameTopic(topic);setName(title)}}/></Card>
+    return <><Card title={name||'New game'} className="cc-kahoot-setup">
+      <Btn onClick={()=>{setGameTopic(null);setLiveDifficulty('')}}>Choose another game</Btn>
       <form onSubmit={submit}>
         <fieldset className="cc-mode-set">
           <legend>Game format</legend>
@@ -239,6 +247,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
         <details className="cc-kahoot-options">
           <summary>Game options</summary>
           <div className="cc-kahoot-option-fields">
+            <label className="cc-ranked-option"><input type="checkbox" checked={presentation==='grand_finale'} onChange={e=>setPresentation(e.target.checked?'grand_finale':'standard')}/><span><strong>Grand Finale</strong><small>Celebratory stage, rankings and podium.</small></span></label>
             <label className="cc-ranked-option"><input type="checkbox" checked={ranked} onChange={e=>setRanked(e.target.checked)}/>
               <span><strong>Count toward camper leaderboard</strong><small>Signed-in campers can earn up to 10 points after the podium reveal.</small></span>
             </label>
@@ -265,7 +274,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
         </details>
         <Btn type="submit" primary disabled={busy||shortOnQuestions||needsTarget||!validSettings}>{busy?'Opening lobby…':'Open lobby'}</Btn>
       </form>
-    </Card>
+    </Card>{canUpload&&<KahootPapers key={bankBase+'|'+gameTopic} topic={gameTopic} bank={bankBase} canApprove={canApprove} onSaved={onUploaded}/>}</>
   }
   return <Card title="Edit competition setup">
     <form onSubmit={submit}>
@@ -888,7 +897,7 @@ export default function CompetitionCentre({user}){
       {id&&game?.kind==='quran'&&!game.guided&&game.phase==='ready'&&editingSetup?<CreateEvent key={game.id+'-edit'} kind="quran" editingGame={game} roster={roster} events={events} create={async data=>{if(await action('update_setup',data))setEditingSetup(false)}}/>:id&&game?.phase==='draft'?<Card title={game.class_label}><p>The opening draw uses the eight active houses.</p><Btn primary onClick={()=>change('quest')}>Open class draw</Btn></Card>:id&&game?<><RecitationDesk key={game.live_practice?game.entries?.[0]?.id:game.id} game={game} action={action} busy={busy} host={host} roster={roster} connected={trackingConnected}/><div className={host?'cc-match-workspace'+(game.kind==='quest'?' cc-quest-workspace':''):''}>{game.kind==='quest'&&
         <CompetitionStage game={freezing?.id===id?freezing:game} role="host" submitting={busy} onAction={({action:name,...details})=>action(name,details)}/>}
         {freezing&&<p role="status">Pause requested. Wait for server confirmation.</p>}
-        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} acceptGame={next=>setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={freezing?.id===id?freezing:game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
+        {host&&<HostControls key={game.id} game={game} action={action} issue={issue} links={links} roster={roster} run={run} createProjectorLink={createProjectorLink} closeProjectorLink={closeProjectorLink} projectorUrl={projectorUrl} busy={busy} acceptGame={next=>setGame(g=>g&&g.id===next.id&&g.version<=next.version?{...next,receivedAt:Date.now()}:g)} onNewLive={()=>{change('live');setInitialParent(game.id);setCreating(true)}}/>}{game.kind==='live'&&<CompetitionStage game={freezing?.id===id?freezing:game} role="host"/>}</div>{(game.rehearsal||!host)&&<MarkForm game={game} action={action} busy={busy}/>}</>:id?(error?null:<p>Loading competition…</p>):host&&roster&&creating&&tab==='quran'?<OpenRegistration roster={roster} busy={busy} create={data=>run(async()=>{const next=await postOfficial('/events/',data);setCreating(false);openEvent(next.id);await load()})}/>:host&&roster&&creating?<CreateEvent initialParent={initialParent} key={tab} kind={tab} roster={roster} events={events} busy={busy} canUpload={user.permissions.competition_bank} canApprove={user.permissions.competition_review} onUploaded={load} openBank={canBank?()=>change('bank'):undefined} create={data=>run(async()=>{const next=await postOfficial('/events/',data);openEvent(next.id);await load()})}/>:null}
     </>}
   </div>
 }

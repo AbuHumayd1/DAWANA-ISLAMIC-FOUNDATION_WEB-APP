@@ -304,32 +304,38 @@ def kahoot_usage(edition, exclude_event=None):
 def kahoot_pool_stats(edition):
     rows = Question.objects.filter(edition=edition, approved_by__isnull=False).filter(
         Q(bank='live') | Q(bank__startswith='live:')
-    ).exclude(aptitude_question_filter()).values_list('pk', 'bank', 'difficulty')
+    ).exclude(aptitude_question_filter()).values_list('pk', 'bank', 'difficulty', 'subject')
     used, active, _ = kahoot_usage(edition)
     stats = {}
-    for pk, key, difficulty in rows:
-        by_difficulty = stats.setdefault(key, {})
-        for scope in {'', difficulty.strip().casefold()}:
-            count = by_difficulty.setdefault(scope, {'approved': 0, 'available': 0, 'unused': 0})
-            count['approved'] += 1
-            if pk not in active:
-                count['available'] += 1
-                if pk not in used:
-                    count['unused'] += 1
+    for pk, key, difficulty, subject in rows:
+        topic = live_selection.topic_key(subject)
+        keys = [key] + ([key + '|'+ topic, key + '|mixed'] if topic else [])
+        for group in keys:
+            by_difficulty = stats.setdefault(group, {})
+            for scope in {'', difficulty.strip().casefold()}:
+                count = by_difficulty.setdefault(scope, {'approved': 0, 'available': 0, 'unused': 0})
+                count['approved'] += 1
+                if pk not in active:
+                    count['available'] += 1
+                    if pk not in used:
+                        count['unused'] += 1
     return stats
 
 
 def kahoot_availability(edition, ranked=False):
     key = 'unused' if ranked else 'available'
-    return {bank: data[''][key] for bank, data in kahoot_pool_stats(edition).items() if data[''][key]}
+    return {bank: data[''][key] for bank, data in kahoot_pool_stats(edition).items() if data[''][key] and '|' not in bank}
 
 
-def select_kahoot_bank(edition, key, count, difficulty, reuse, exclude_event=None):
+def select_kahoot_bank(edition, key, count, difficulty, reuse, exclude_event=None, topic=""):
     pool = questions(edition, key)
     if difficulty:
         pool = [q for q in pool if q['difficulty'].strip().casefold() == difficulty]
     used, active, last = kahoot_usage(edition, exclude_event)
-    deck = live_selection.select(pool, count, used, active, reuse, secrets.SystemRandom(), last)
+    if topic and topic != 'mixed':
+        pool = [q for q in pool if live_selection.topic_key(q['subject']) == topic]
+    selector = live_selection.balanced if topic == 'mixed' else live_selection.select
+    deck = selector(pool, count, used, active, reuse, secrets.SystemRandom(), last)
     valid(len(deck) == count,
           f'The selected Kahoot pool has {len(deck)} approved questions available. This game needs {count}. '
           'Choose fewer questions or explicitly allow previously used questions.')
@@ -357,11 +363,11 @@ def reset_kahoot(event, actor, explicitly_reuse=False):
     bank_key = 'live:' + state['class_label'] if state.get('mode') == 'classroom' else 'live'
     difficulty = state.get('difficulty_filter', '')
     reuse = explicitly_reuse or state.get('allow_question_reuse', not state.get('usage_aware', False))
-    bank = select_kahoot_bank(event.edition, bank_key, bank_size, difficulty, reuse, event.pk)
+    bank = select_kahoot_bank(event.edition, bank_key, bank_size, difficulty, reuse, event.pk, state.get("question_topic", ""))
     archive = live_selection.journal(state, event.created_at.timestamp())
     fresh = engine.live_state(bank, state['seconds'], state.get('accuracy_points', 500),
                               state.get('speed_points', 500))
-    for key in ('mode', 'parent', 'class_id', 'class_label', 'format'):
+    for key in ('mode', 'parent', 'class_id', 'class_label', 'format', 'question_topic', 'presentation'):
         if key in state:
             fresh[key] = state[key]
     fresh.update(counts_toward_leaderboard=False, generation=state.get('generation', 0) + 1,
@@ -705,7 +711,7 @@ class RosterView(CompetitionOfficial):
             quests[state['class_id']] = summary
         live_stats = kahoot_pool_stats(e)
         def totals(kind):
-            return {key: data[''][kind] for key, data in live_stats.items() if data[''][kind]}
+            return {key: data[''][kind] for key, data in live_stats.items() if data[''][kind] and '|' not in key}
         return Response(dict(edition=e.pk, kahoot_availability=totals('available'),
                              ranked_kahoot_availability=totals('unused'),
                              kahoot_approved_totals=totals('approved'),
@@ -759,14 +765,25 @@ class BankView(CompetitionOfficial):
                     q.save(update_fields=['approved_by'])
             return Response(dict(ids=ids, id=ids[0], approved=True))
         require_perm(request.user, 'manage_bank')
+        if data.get('action') == 'preview_word':
+            from .paper_import import parse_word
+            return Response(dict(rows=parse_word(data.get('content'))),
+                            headers={'Cache-Control': 'private, no-store'})
         CampEdition.objects.select_for_update().get(pk=e.pk)
         rows = data.get('rows', [])
         valid(isinstance(rows, list) and 0 < len(rows) <= 200, 'Import 1–200 questions per batch.')
+        approve_now = data.get('action') == 'import_reviewed'
+        if approve_now:
+            require_perm(request.user, 'approve_bank')
+            valid(data.get('confirmed') is True, 'Confirm each answer and reference.')
         ids = []
         for index, row in enumerate(rows, 1):
             try:
                 valid(isinstance(row, dict), 'Invalid row.')
                 bank = string(row.get('bank'), 120)
+                if approve_now:
+                    valid(not row.get('id') and (bank == 'live' or bank.startswith('live:')),
+                          'Reviewed uploads must add new Kahoot questions.')
                 if bank.startswith('live:'):
                     valid(AcademicClass.objects.filter(edition=e, active=True, name=bank[5:]).exists(), 'Choose an active class.')
                 elif bank not in ('live', 'tie'):
@@ -796,7 +813,8 @@ class BankView(CompetitionOfficial):
                         setattr(q, key, value)
                     q.save()
                 else:
-                    q = Question.objects.create(edition=e, created_by=request.user, **values)
+                    q = Question.objects.create(edition=e, created_by=request.user,
+                        approved_by=request.user if approve_now else None, **values)
                 ids.append(q.pk)
             except ValidationError as exc:
                 raise ValidationError({'detail': f'Row {index}: {exc.detail.get("detail", exc.detail) if isinstance(exc.detail, dict) else exc.detail}'}) from exc
@@ -914,16 +932,21 @@ class EventsView(CompetitionOfficial):
             difficulty = string(d.get('difficulty', ''), 20, False).casefold()
             reuse = d.get('allow_question_reuse', False)
             valid(type(reuse) is bool, 'Choose whether previously used questions may be reused.')
-            deck = select_kahoot_bank(e, 'live:' + cls.name if cls else 'live', count, difficulty, reuse or not ranked)
+            topic = d.get('question_topic', '')
+            valid(topic in ('', 'mixed', *live_selection.TOPICS), 'Choose a recognised Kahoot game.')
+            deck = select_kahoot_bank(e, 'live:' + cls.name if cls else 'live', count, difficulty, reuse or not ranked, topic=topic)
             state = engine.live_state(deck, number(d.get('seconds', 10 if format_name == 'sprint' else 20), 5, 3600),
                                       number(d.get('accuracy_points',500),1,1000), number(d.get('speed_points',500),0,1000))
             state.update(mode=mode, parent=str(parent.pk) if parent else None, difficulty_filter=difficulty,
-                         allow_question_reuse=reuse or not ranked, usage_aware=True)
+                         allow_question_reuse=reuse or not ranked, usage_aware=True, question_topic=topic)
             if cls:
                 state.update(class_id=cls.pk, class_label=cls.name)
             if format_name:
                 state['format'] = format_name
             state['counts_toward_leaderboard'] = ranked
+            presentation = d.get('presentation', 'standard')
+            valid(presentation in ('standard', 'grand_finale'), 'Choose Standard or Grand Finale presentation.')
+            state['presentation'] = presentation
         elif kind == 'quran' and d.get('guided') is True:
             valid(not Event.objects.filter(edition=e,kind='quran',state__guided=True)
                   .filter(Q(state__rehearsal__isnull=True) | Q(state__rehearsal=False)).exclude(state__phase='finished').exists(),
