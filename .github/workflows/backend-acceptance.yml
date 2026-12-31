@@ -25,6 +25,9 @@ jobs:
       - name: Install frontend regression dependencies
         working-directory: dawana-platform
         run: npm ci --include=dev
+      - name: Fail on high or critical frontend dependency advisories
+        working-directory: dawana-platform
+        run: npm audit --audit-level=high
       - name: Run complete frontend suite, lint and production build (no services or secrets)
         working-directory: dawana-platform
         env:
