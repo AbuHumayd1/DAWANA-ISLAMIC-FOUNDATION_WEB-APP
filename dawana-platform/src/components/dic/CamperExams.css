@@ -1,0 +1,37 @@
+.cp-exams {
+  --exam-ink: #172420; --exam-muted: #527266; --exam-surface: #f1f3ed;
+  --exam-accent: #103e30; --exam-accent-ink: #fff; --exam-icon: #dce8df;
+  color: var(--exam-ink);
+}
+.cp-experience[data-theme="dark"] .cp-exams {
+  --exam-ink: #edf7ef; --exam-muted: #bdd1c4; --exam-surface: #22372e;
+  --exam-accent: #d7e9db; --exam-accent-ink: #103e30; --exam-icon: #304c3e;
+}
+.cp-exams .cp-exam-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; gap:10px; }
+.cp-exams .cp-exam-heading h2 { margin:0; font-size:1.15rem; font-weight:650; color:var(--exam-ink); }
+.cp-exams .cp-exam-heading span { color:var(--exam-muted); font-size:.72rem; font-weight:650; letter-spacing:.09em; }
+.cp-exams .cp-exam-entry { padding:14px; border:0; margin:0 0 8px; background:var(--exam-surface); border-radius:14px; min-width:0; }
+.cp-exams .cp-exam-entry:last-child { margin-bottom:0; }
+.cp-exams .cp-exam-entry-main { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; min-width:0; }
+.cp-exams .cp-exam-icon { display:grid; place-items:center; color:var(--exam-ink); width:44px; height:44px; border-radius:12px; background:var(--exam-icon); }
+.cp-exams .cp-exam-copy { min-width:0; }
+.cp-exams .cp-exam-copy h3 { margin:0 0 3px; color:var(--exam-ink); font:inherit; line-height:1.35; font-weight:650; overflow-wrap:anywhere; }
+.cp-exams .cp-exam-copy small { color:var(--exam-muted); font-size:.78rem; line-height:1.3; display:block; }
+.cp-exams .cp-exam-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.cp-exams button.cp-exam-primary,.cp-exams button.cp-exam-secondary { min-height:44px; padding:10px 16px; border:0; border-radius:10px; font:inherit; font-weight:600; font-size:.86rem; cursor:pointer; line-height:1.2; text-align:center; }
+.cp-exams button.cp-exam-primary { background:var(--exam-accent);color:var(--exam-accent-ink); }
+.cp-exams button.cp-exam-secondary { background:var(--exam-icon);color:var(--exam-ink); }
+.cp-exams button:disabled { opacity:.7;cursor:wait; }
+.cp-exams button:focus-visible { outline:3px solid #b79b58;outline-offset:2px; }
+.cp-exams .cp-exam-result { margin:12px 0 0; display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px; font-size:.86rem;color:var(--exam-ink); }
+.cp-exams .cp-exam-empty { color:var(--exam-muted);font-size:.88rem;display:flex;gap:10px;align-items:center;margin:0; }
+.cp-exams .cp-exam-error { margin:10px 0 0;color:var(--exam-ink); font-size:.86rem; }
+.cp-exams .cp-exam-skeleton { border-radius:12px; padding:14px;background:var(--exam-surface);display:grid;gap:9px; }
+.cp-exams .cp-exam-skeleton span { width:60%;height:11px;border-radius:6px;background:var(--exam-icon); }
+.cp-exams .cp-exam-skeleton span:last-child { width:34%; }
+@media(max-width:600px) {
+ .cp-exams .cp-exam-entry-main { grid-template-columns:44px minmax(0,1fr); gap:10px; }
+ .cp-exams .cp-exam-actions { grid-column:1/-1; display:grid;grid-template-columns:minmax(0,1fr) auto; }
+ .cp-exams button.cp-exam-primary,.cp-exams button.cp-exam-secondary { width:100%; }
+ .cp-exams .cp-exam-result button {width:auto;}
+}

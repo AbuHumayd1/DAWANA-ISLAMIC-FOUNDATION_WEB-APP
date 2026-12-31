@@ -30,7 +30,7 @@ test('expired sessions notify the protected application and preserve the HTTP er
   globalThis.fetch = async () => Response.json({ detail: 'Authentication credentials were not provided.' }, { status: 403 })
   try {
     await assert.rejects(getOperationsData('/dashboard/'), (error) => error.status === 403)
-    assert.deepEqual(events, ['operations-session-expired'])
+    assert.deepEqual(events, ['operations-private-cleared', 'operations-session-expired'])
   } finally {
     globalThis.fetch = originalFetch
     globalThis.window = originalWindow
@@ -76,7 +76,8 @@ test('permission denial remains visible without expiring a valid session', async
   globalThis.fetch = async () => Response.json({ detail: 'You do not have permission to perform this action.' }, { status: 403 })
   try {
     await assert.rejects(getOperationsData('/payments/'), /permission/)
-    assert.deepEqual(events, [])
+    assert.deepEqual(events, ['operations-private-cleared'])
+    assert.ok(!events.includes('operations-session-expired'))
   } finally {
     globalThis.fetch = originalFetch
     globalThis.window = originalWindow

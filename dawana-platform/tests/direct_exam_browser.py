@@ -2,6 +2,8 @@
 import os
 import json
 import sys
+import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 url = sys.argv[1]
@@ -10,15 +12,17 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None, args=["--no-sandbox"])
     for width in (1366, 390):
         page = browser.new_page(viewport={"width": width, "height": 844})
-        commands, state = [], {"deleted": False, "started": False}
+        commands, state = [], {"deleted": False, "started": False, "hall_open": False, "csrf": 0, "theme": None, "denied": False}
         exam = {"exam": 5, "title": "Upper exam", "class": 9, "open": True}
         def handle(route):
             request = route.request
             path = urlsplit(request.url).path
             params = parse_qs(urlsplit(request.url).query)
             if path == "/take-exam/portal":
+                state["theme"] = params.get("theme", [None])[0]
                 return route.fulfill(body="Isolated hall screen", content_type="text/plain")
             if path.endswith("/auth/csrf/"):
+                state["csrf"] += 1
                 return route.fulfill(json={"csrfToken": "synthetic"})
             if path.endswith("/exams/"):
                 if request.method == "POST":
@@ -29,15 +33,25 @@ with sync_playwright() as p:
                             "availability": {"can_start": True, "can_resume": False}})
                     if body["action"] == "launch":
                         return route.fulfill(json={"url": "https://player.example.test/take-exam/portal#synthetic"})
+                    if body["action"] == "hall_code":
+                        if body["operation"] in ("open", "rotate"):
+                            state["hall_open"] = True
+                        if body["operation"] == "close":
+                            state["hall_open"] = False
+                        return route.fulfill(json={"hall_open": state["hall_open"],
+                            "hall_code": "01234" if state["hall_open"] else None,
+                            "hall_expires_at": (datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat() if state["hall_open"] else None})
                     if body["action"] == "delete":
                         state["deleted"] = True
                         return route.fulfill(json={"deleted": True})
                     raise AssertionError(body)
                 if "/participant/" in path:
-                    return route.fulfill(json={"exams": [{"exam": 5, "title": "Upper exam"}]})
+                    return route.fulfill(json={"exams": [{"exam": 5, "title": "Upper exam", "open": True}]})
                 if "catalogue" in params:
                     return route.fulfill(json={"papers": []})
                 if "exam" in params:
+                    if state["denied"]:
+                        return route.fulfill(status=403, json={"detail": "Permission denied"})
                     return route.fulfill(json={"title": "Upper exam", "rows": [], "can_delete": not state["started"]})
                 return route.fulfill(json={"exams": [] if state["deleted"] else [exam], "classes": [
                     {"id": 9, "name": "Tahdheeb Upper", "year": 2026}]})
@@ -45,13 +59,25 @@ with sync_playwright() as p:
                 return route.abort()
             route.continue_()
         page.route("**/*", handle)
-        page.goto(url+"/tests/direct-exam-browser.html")
-        page.get_by_role("button", name="Upper exam →").click()
-        expect(page.get_by_role("button", name="Start exam")).to_be_visible()
+        theme = "light" if width == 1366 else "dark"
+        page.goto(url+"/tests/direct-exam-browser.html?theme="+theme)
+        enter = page.get_by_role("button", name="Enter exam")
+        expect(enter).to_be_visible()
         expect(page.get_by_role("button", name="Register for exam")).to_have_count(0)
-        page.get_by_role("button", name="Start exam").click()
+        expect(page.get_by_text("01234")).to_have_count(0)
+        assert not commands, commands
+        assert page.locator(".cp-exam-entry-main").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
+        started = time.monotonic()
+        enter.click()
         expect(page.get_by_text("Isolated hall screen")).to_be_visible()
-        assert [c["action"] for c in commands] == ["status", "launch"], commands
+        print(f"One-click entry, mocked network, {width}px: {(time.monotonic()-started)*1000:.1f}ms")
+        assert [c["action"] for c in commands] == ["launch"], commands
+        assert state["theme"] == theme
+        assert state["csrf"] == 1, state
+        page.goto(url+"/tests/direct-exam-browser.html?theme="+theme)
+        page.get_by_role("button", name="Results").click()
+        expect(page.get_by_text("No published result yet.")).to_be_visible()
+        assert commands[-1]["action"] == "status"
         page.goto(url+"/tests/direct-exam-browser.html?page=staff")
         try:
             selector = page.get_by_role("combobox", name="Exam", exact=True)
@@ -61,12 +87,27 @@ with sync_playwright() as p:
             print("Staff page:", page.locator("body").inner_text())
             raise
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
+        page.get_by_role("button", name="Open hall").click()
+        expect(page.get_by_text("01234", exact=True)).to_be_visible()
+        page.get_by_role("button", name="New code").click()
+        expect(page.get_by_text("01234", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Close hall").click()
+        expect(page.get_by_text("01234", exact=True)).to_have_count(0)
+        assert [c["operation"] for c in commands if c["action"] == "hall_code"] == ["status","open","rotate","close"]
+        page.get_by_role("button", name="Open hall").click()
+        expect(page.get_by_text("01234", exact=True)).to_be_visible()
+        state["denied"] = True
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        expect(page.get_by_text("Exam information unavailable. Try refreshing.")).to_be_visible()
+        expect(page.get_by_text("01234", exact=True)).to_have_count(0)
+        state["denied"] = False
+        state["hall_open"] = False
         state["started"] = True
-        page.get_by_role("button", name="Refresh").click()
+        page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_text("No campers have entered yet.")).to_be_visible()
         expect(page.get_by_role("button", name="Delete exam")).to_have_count(0)
         state["started"] = False
-        page.get_by_role("button", name="Refresh").click()
+        page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
         page.once("dialog", lambda dlg: dlg.dismiss())
         page.get_by_role("button", name="Delete exam").click()
@@ -75,6 +116,6 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Delete exam").click()
         expect(page.get_by_text("No exams connected")).to_be_visible()
         assert commands[-1]["action"] == "delete" and commands[-1]["confirmed"] is True
-        print(f"PASS {width}px: visible exam, direct start, safe delete and confirmation")
+        print(f"PASS {width}px: one-click exam entry, theme, results, private hall controls, safe delete and confirmation")
         page.close()
     browser.close()

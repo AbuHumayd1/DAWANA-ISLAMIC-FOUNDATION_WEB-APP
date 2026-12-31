@@ -66,7 +66,7 @@ def exchange(command):
     try:
         response = requests.post(url, data=body, timeout=(3, 48 if command["action"] == "paper" else 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
-        if command["action"] in ("paper", "retire", "enter") and response.status_code == 400:
+        if command["action"] in ("paper", "retire", "enter", "hall_code") and response.status_code == 400:
             error = response.json()
             detail = error.get("detail") if isinstance(error, dict) else None
             raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
@@ -145,7 +145,8 @@ class CamperExams(PortalView):
         except ValueError:
             raise NotFound()
         _, exams = eligible(request, item_id)
-        return Response({"exams": [{"exam": k, "title": row["title"]} for k, row in exams.items()]})
+        return Response({"exams": [{"exam": k, "title": row["title"],
+            "open": row.get("open", True)} for k, row in exams.items()]})
 
     def post(self, request):
         form = ExamCommand(data=request.data)
@@ -166,6 +167,7 @@ class CamperExams(PortalView):
         if command["action"] == "status" and exams[values["exam"]].get("open", True):
             command["action"] = "access"
         if command["action"] == "launch":
+            command["shared_hall"] = True
             # New campers receive their private credential only on entry. A
             # closed sitting may still resume for previously admitted campers.
             if exams[values["exam"]].get("open", True):
@@ -210,6 +212,8 @@ class ExamRoster(OperationsBaseView):
             raise PermissionDenied()
 
     def post(self, request):
+        if isinstance(request.data, dict) and request.data.get("action") == "hall_code":
+            return self.hall_code(request)
         if isinstance(request.data, dict) and request.data.get("action") == "delete":
             return self.delete_paper(request)
         if isinstance(request.data, dict) and request.data.get("action") in ("preview", "publish"):
@@ -226,7 +230,7 @@ class ExamRoster(OperationsBaseView):
             if not paper:
                 raise ValidationError("This paper is unavailable for registration.")
         with transaction.atomic():
-            # Serialize concurrent assignments across editions, outside the network call.
+            # Serialize class binding and shared hall closure across editions.
             list(CampEdition.objects.order_by("pk").select_for_update().values_list("pk", flat=True))
             existing = offerings(include_deleted=True).get(exam)
             if existing and existing.get("deleted"):
@@ -240,6 +244,12 @@ class ExamRoster(OperationsBaseView):
                 row = {"exam": exam, "edition": group.edition_id, "class": group.pk,
                        "title": paper["title"], "open": True}
             elif existing:
+                # Serialize shared hall rotation/opening against closing new entry.
+                # Admitted attempts retain their original deadlines.
+                result = exchange({"action": "hall_code", "exam": exam, "operation": "close",
+                                   "officer": request.user.pk})
+                if result.get("hall_open") is not False:
+                    raise ExamUnavailable()
                 row = {**existing, "open": False}
             else:
                 raise NotFound()
@@ -247,6 +257,35 @@ class ExamRoster(OperationsBaseView):
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
         return Response(row)
+
+    def hall_code(self, request):
+        exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
+        operation = serializers.ChoiceField(choices=("status", "open", "rotate", "close")).run_validation(request.data.get("operation"))
+        binding = offerings().get(exam)
+        if not binding:
+            raise NotFound()
+        with transaction.atomic():
+            CampEdition.objects.select_for_update().get(pk=binding["edition"])
+            binding = offerings().get(exam)
+            if not binding:
+                raise NotFound()
+            if operation in ("open", "rotate") and not binding.get("open", True):
+                raise ValidationError("Reopen exam access before opening the hall.")
+            # The active staff/superuser guard applies before this method.
+            # Never accept officer identity or hall-code values from the browser.
+            result = exchange({"action": "hall_code", "exam": exam, "operation": operation,
+                               "officer": request.user.pk})
+        opened, code, expiry = (result.get(key) for key in ("hall_open", "hall_code", "hall_expires_at"))
+        if type(opened) is not bool or (opened and (not isinstance(code, str)
+                or not re.fullmatch(r"[0-9]{5}", code) or not isinstance(expiry, str))):
+            raise ExamUnavailable()
+        if operation != "status":
+            DICAdminAuditEvent.objects.create(actor=request.user, action="exam.hall_code",
+                target_type="madaar_exam", target_id=str(exam),
+                details={"operation": operation, "hall_open": opened, "expires": expiry if opened else None})
+        return Response({"hall_open": opened, "hall_code": code if opened else None,
+                         "hall_expires_at": expiry if opened else None},
+                        headers={"Cache-Control": "private, no-store"})
 
     def delete_paper(self, request):
         exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
