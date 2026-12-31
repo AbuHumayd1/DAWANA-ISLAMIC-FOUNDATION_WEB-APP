@@ -100,22 +100,36 @@ function StageLeaderboard({ rows, finale=false }) {
   },[pages])
   const shown=rows.slice(current*pageSize,(current+1)*pageSize)
   const rowCount=Math.max(1,Math.ceil(shown.length/columns))
-  const previousPositions=useRef(new Map())
+  const previousLayout=useRef(null)
+  const rankAnimations=useRef([])
   useLayoutEffect(()=>{
-    const positions=new Map()
+    const order=JSON.stringify(shown.map(row=>row.label))
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const container=ref.current?.getBoundingClientRect()
+    const previous=previousLayout.current
+    const sameLayout=previous && previous.page===current && previous.width===size.width &&
+      previous.height===size.height && previous.left===container?.left && previous.top===container?.top
+    const orderChanged=previous && previous.order!==order
+    if (sameLayout && !orderChanged && previous.finale===finale && !reduced) return
+    for (const animation of rankAnimations.current) animation.cancel()
+    rankAnimations.current=[]
+    const positions=new Map()
     for (const row of ref.current?.querySelectorAll('[data-rank-label]')||[]) {
       const position=row.getBoundingClientRect()
       const label=row.dataset.rankLabel
-      const old=previousPositions.current.get(label)
-      if (finale && !reduced && old && old.page===current && row.animate) {
+      const old=previous?.positions.get(label)
+      if (finale && !reduced && sameLayout && orderChanged && old && row.animate) {
         const x=old.left-position.left, y=old.top-position.top
-        if (Math.abs(x)+Math.abs(y)>2) row.animate([{transform:`translate(${x}px, ${y}px)`},{transform:'translate(0,0)'}],{duration:350,easing:'ease-out'})
+        if (Math.abs(x)+Math.abs(y)>2) rankAnimations.current.push(row.animate(
+          [{transform:`translate(${x}px, ${y}px)`},{transform:'translate(0,0)'}],
+          {duration:350,easing:'ease-out'}))
       }
-      positions.set(label,{left:position.left,top:position.top,page:current})
+      positions.set(label,{left:position.left,top:position.top})
     }
-    previousPositions.current=positions
-  },[shown,current,finale])
+    previousLayout.current={positions,order,page:current,width:size.width,height:size.height,
+      left:container?.left,top:container?.top,finale}
+  },[shown,current,finale,size.width,size.height])
+  useEffect(()=>()=>{for (const animation of rankAnimations.current) animation.cancel()},[])
   const fontSize=Math.max(10,Math.min(22,Math.floor((size.width-(columns-1)*6)/columns/15),Math.floor((size.height-(rowCount-1)*4)/rowCount/2)))
   return <div className="cc-fit-leaderboard">
     <div className="cc-fit-leaderboard-title"><h2>Leaderboard</h2><span>{rows.length} players</span></div>
