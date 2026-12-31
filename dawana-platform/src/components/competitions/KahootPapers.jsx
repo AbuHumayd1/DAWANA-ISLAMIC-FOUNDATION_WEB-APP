@@ -46,7 +46,7 @@ export function KahootPapers({topic, bank, canApprove, onSaved}) {
         else throw Error('Choose a Word or spreadsheet file.')
         const parsed=parseCompetitionImport(csv,[bank])
         if(parsed.some(r=>r.errors.includes('Expected 8–10 columns')))throw Error('Use the spreadsheet template with eight to ten columns.')
-        questions=parsed.map(row=>row.question)
+        questions=parsed.map(row=>({...row.question,correct:row.errors.some(error=>error.includes('Correct answer'))?-1:row.question.correct}))
       }
       if(!questions.length||questions.length>200)throw Error('Choose 1–200 questions.')
       setRows(questions.map(q=>({...q,reference:q.reference||file.name.slice(0,300),correct:q.correct??-1,options:Array.from({length:4},(_,i)=>q.options?.[i]||''),subject:topic})))
