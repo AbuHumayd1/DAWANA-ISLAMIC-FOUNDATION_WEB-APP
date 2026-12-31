@@ -189,7 +189,10 @@ class ExamPortalTests(PortalFixtures, TestCase):
             self.assertNotIn("candidates", payload)
             self.assertNotIn("exam", payload)
             self.assertEqual(payload["officer"], self.id_manager.pk)
+        other = AcademicClass.objects.create(edition=self.edition, name="Lower")
+        self.assertEqual(send("publish", reviewed=True, group=other.pk).status_code, 400)
         binding = DICAdminAuditEvent.objects.get(action="exam.registration")
+        self.assertEqual(binding.details["class"], self.assignment.academic_class_id)
         self.assertEqual(binding.details["exam"], 65)
         self.assertNotIn("questions", binding.details)
         self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1],
