@@ -56,31 +56,34 @@ function Exam({ item, exam, name }) {
   if (error) return <p role="alert">Exam unavailable. <button className="cp-text-button" onClick={() => run('status')}>Try again</button></p>
   if (!data) return <p role="status">{waking ? 'Madaar is starting up. Checking again automatically…' : 'Checking exam access…'}</p>
   const { state, result, availability } = data
-  const canEnter = availability.can_resume || availability.can_start
+  const canEnter = availability?.can_resume || availability?.can_start
   const submitted = ['submitted', 'expired'].includes(state)
   return <article aria-busy={busy}>
     <h3>{data.title}</h3>
     <p>{name} · {data.minutes} minutes</p>
     {data.starts && <p>Opens {date(data.starts)}</p>}
     {data.ends && <p>Closes {date(data.ends)}</p>}
-    {state === 'open' ? <button className="button" disabled={busy} onClick={() => run('register')}>Register for exam</button>
-      : state === 'closed' ? <p>Registration closed</p>
+    {state === 'open' ? <>
+        {canEnter ? <><p>Use your camper account. Show your live hall code to the invigilator before starting.</p>
+          <button className="button" disabled={busy} onClick={() => run('launch')}>Start exam</button></>
+          : <p>{availability?.message || 'Exam not yet open.'}</p>}
+      </> : state === 'closed' ? <p>Exam access closed</p>
       : <>
         {result ? <p role="status"><strong>{result.marks} / {result.total} · {result.percentage}% · {result.grade}</strong></p>
-          : <p>{submitted ? 'Submitted · Awaiting result release' : state === 'registered' ? 'Registered' : state.replaceAll('_', ' ')}</p>}
+          : <p>{submitted ? 'Submitted · Awaiting result release' : state === 'registered' ? 'Ready for hall check' : state.replaceAll('_', ' ')}</p>}
         {result && <button type="button" className="button" disabled={busy} onClick={() => run('report')}>Download report sheet (PDF)</button>}
         {canEnter && <p>In the hall, show your ID and the live code on your device to the invigilator.
           Stay on the exam screen once you start. Repeated interruptions can submit your answers automatically.</p>}
         {canEnter ? <button className="button" disabled={busy} onClick={() => run('launch')}>
-          Continue to hall check
-        </button> : !submitted && <p>{availability.message || 'Please check with your supervisor.'}</p>}
+          {availability?.can_resume ? "Resume exam" : "Start exam"}
+        </button> : !submitted && <p>{availability?.message || 'Please check with your supervisor.'}</p>}
       </>}
     <button type="button" className="cp-text-button" disabled={busy} onClick={() => run('status')}>Refresh</button>
   </article>
 }
 
 export default function CamperExams({ item, name }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const [exams, setExams] = useState(null)
   const [selected, select] = useState(null)
   const [retry, setRetry] = useState(0)

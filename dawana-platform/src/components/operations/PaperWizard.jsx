@@ -119,7 +119,7 @@ export default function PaperWizard({ send, groups, onPublished }) {
   }
   if (receipt) return <section className="pw">
     <h2>{receipt.title}</h2>
-    <p role="status">{receipt.count} questions · {groups ? 'Registration open. Campers can register in their portal. Verify each device in the hall.' : 'Published'}</p>
+    <p role="status">{receipt.count} questions · {groups ? 'Published. Eligible campers can enter from their portal. Verify each device in the hall.' : 'Published'}</p>
     {!groups && <>
       <p>Exam code <strong>{receipt.code}</strong> · <a href="/take-exam">{window.location.origin}/take-exam</a></p>
       <p>{receipt.tickets.length ? 'Copy each private ID and PIN now. Send each candidate only their own details.' : 'Already published. Reset lost PINs in Access.'}</p>
@@ -169,7 +169,7 @@ export default function PaperWizard({ send, groups, onPublished }) {
           <label>Closes<input required type="datetime-local" value={ends} onChange={e => { confirm(false); setEnd(e.target.value) }}/></label>
         </div>
         <small>Times use {Intl.DateTimeFormat().resolvedOptions().timeZone}. The closing time limits every attempt.</small>
-        {groups ? <p>Registration opens on publication and closes once the first attempt starts. Hall verification is required.</p> :
+        {groups ? <p>Eligible campers can enter directly from their portal during the exam window. Hall verification is required.</p> :
           <label>Candidates · one per line<textarea required rows={5} value={names} onChange={e => { confirm(false); setNames(e.target.value) }} placeholder={'Aisha Yusuf\n@EXISTING-ID'}/>
           <small>Enter names to create candidates or prefix existing IDs with @. Up to 100. Keep individual PINs private.</small></label>}
         <label className="pw-confirm"><input type="checkbox" checked={reviewed} onChange={e => confirm(e.target.checked)}/>I checked the paper, answer key and exam settings.</label>

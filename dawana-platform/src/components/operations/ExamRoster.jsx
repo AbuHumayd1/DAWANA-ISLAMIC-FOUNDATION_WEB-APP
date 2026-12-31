@@ -62,23 +62,25 @@ export default function ExamRoster() {
   async function change(row, classId, action) {
     if (pending.current) return
     const label = groupName(classes.find(c => c.id === classId))
-    const prompt = action === 'open'
-      ? 'Open registration for ' + row.title + ' in ' + label + '? This fixes the class for this paper. Madaar controls the start time.'
-      : 'Close registration for ' + row.title + '? Registered campers retain exam and result access.'
+    const prompt = action === 'delete'
+      ? 'Delete ' + row.title + '? This removes it from the camper portal and archives the unused exam in Madaar. Exams with started attempts cannot be deleted.'
+      : action === 'open'
+        ? 'Open exam access for ' + row.title + ' in ' + label + '? Madaar controls the start time.'
+        : 'Close entry for ' + row.title + '? Existing campers retain exam and result access.'
     if (!window.confirm(prompt)) return
     const controller = new AbortController()
     pending.current = controller
     setBusy(true)
     setMessage('')
     try {
-      await postOperationsData('/exams/', { action, exam: row.exam, group: classId }, { signal: controller.signal })
+      await postOperationsData('/exams/', { action, exam: row.exam, group: classId, confirmed: true }, { signal: controller.signal })
       if (controller.signal.aborted) return
-      choose(String(row.exam))
+      choose(action === 'delete' ? '' : String(row.exam))
       selectGroup('')
       selectPaper('')
-      setMessage(action === 'open' ? 'Registration opened for ' + label + '.' : 'Registration closed.')
-    } catch {
-      if (!controller.signal.aborted) setMessage('Change unconfirmed. Check the refreshed list before retrying.')
+      setMessage(action === 'delete' ? 'Exam deleted. Upload a corrected paper when ready.' : action === 'open' ? 'Exam access opened for ' + label + '.' : 'New entry closed.')
+    } catch (error) {
+      if (!controller.signal.aborted) setMessage(error.status === 400 ? 'Change refused. An exam with attempts or manual candidates cannot be deleted.' : 'Change unconfirmed. Check the refreshed list before retrying.')
     } finally {
       if (!controller.signal.aborted) {
         pending.current = null
@@ -107,7 +109,7 @@ export default function ExamRoster() {
     <div className="ed-hero ed-screen">
       <PaperArt/>
       <h2>Create a class exam</h2>
-      <p>Combine teachers’ papers, check the answers and open registration here.</p>
+      <p>Combine teachers’ papers, check the answers and publish here.</p>
       <div className="ed-actions">
         <button className="ed-btn ed-create" disabled={!classes.length} onClick={() => { setStarted(true); setUploading(!uploading) }}>
           <Icon name="upload"/>{uploading ? 'Hide upload' : 'Upload papers'}
@@ -124,7 +126,7 @@ export default function ExamRoster() {
           setStarted(false)
           setUploading(false)
           choose(String(row.exam))
-          setMessage(row.title + ' · ' + row.count + ' questions. Registration is open. Verify each camper in the hall.')
+          setMessage(row.title + ' · ' + row.count + ' questions. Eligible campers can enter directly. Verify each camper in the hall.')
           refresh(n => n + 1)
         }}/>}
     </div>
@@ -133,8 +135,8 @@ export default function ExamRoster() {
     {index === false && <p role="alert">Couldn’t load classes. Refresh to retry.</p>}
     {index && <div className="ed-grid ed-screen">
       <section className="ed-card">
-        <h2><Icon name="class"/>Open registration</h2>
-        {!classes.length && <p>No active classes. Check Camp Classes before opening registration.</p>}
+        <h2><Icon name="class"/>Open exam access</h2>
+        {!classes.length && <p>No active classes. Check Camp Classes before opening exam access.</p>}
         {!available.length && years.map(year => <div key={year}>
           <div className="ed-label">{year} classes</div>
           <div className="ed-tags">{classes.filter(c => c.year === year).map(c => <span key={c.id}>{c.name}</span>)}</div>
@@ -155,29 +157,31 @@ export default function ExamRoster() {
             <option value="">Choose a class</option>
             {classes.map(row => <option key={row.id} value={row.id}>{groupName(row)}</option>)}
           </select></label>
-          <button className="ed-btn ed-primary" disabled={busy || !selected || !target} onClick={() => change(selected, target.id, 'open')}>Open registration</button>
+          <button className="ed-btn ed-primary" disabled={busy || !selected || !target} onClick={() => change(selected, target.id, 'open')}>Open exam access</button>
         </>}
       </section>
       <section className="ed-card">
-        <h2><Icon name="chart"/>Registrations and results</h2>
+        <h2><Icon name="chart"/>Exams and results</h2>
         {!exams.length ? <div className="ed-empty">
           <Icon name="paper"/><strong>No exams connected</strong>
-          <p>Open registration for a class to track campers, submissions and published scores here.</p>
+          <p>Publish a class exam to track campers, submissions and published scores here.</p>
         </div> : <>
-          <label>Exam<select disabled={busy} value={linked ? exam : ''} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
+          <label>Exam<select aria-label="Exam" disabled={busy} value={linked ? exam : ''} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
             <option value="">Choose an exam</option>
             {exams.map(row => <option key={row.exam} value={row.exam}>{row.title} · {groupName(classes.find(c => c.id === row.class))} · #{row.exam}</option>)}
           </select></label>
           {linked && <>
             <div className="ed-actions">
               <a className="ed-btn" href={workspace + '/' + linked.exam} target="_blank" rel="noreferrer">Manage in Madaar<Icon name="external"/></a>
-              {linked.open === false ? <><span>Registration closed</span>
-                {papers?.papers?.some(p => p.exam === linked.exam) && <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'open')}>Reopen registration</button>}</>
-                : <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'close')}>Close registration</button>}
+              {linked.open === false ? <><span>New entry closed</span>
+                {papers?.papers?.some(p => p.exam === linked.exam) && <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'open')}>Reopen entry</button>}</>
+                : <button className="ed-btn" disabled={busy} onClick={() => change(linked, linked.class, 'close')}>Close new entry</button>}
+              {data?.can_delete && <button className="ed-btn ed-danger" disabled={busy}
+                onClick={() => change(linked, linked.class, 'delete')}>Delete exam</button>}
             </div>
             {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
             {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
-            {data === null && <p role="status">Checking registrations…</p>}
+            {data === null && <p role="status">Checking exam entries…</p>}
           </>}
         </>}
       </section>
@@ -187,12 +191,12 @@ export default function ExamRoster() {
         <button className="ed-btn ed-screen" onClick={() => window.print()}>Print or save PDF</button>
       </div>
       <div className="ed-counts">
-        <span><strong>{rows.length}</strong>Registered</span>
+        <span><strong>{rows.length}</strong>Entered</span>
         <span><strong>{submitted}</strong>Submitted</span>
         <span><strong>{rows.filter(row => row.result).length}</strong>Released</span>
       </div>
       {rows.some(row => row.entry) && <HallCheck key={exam} exam={linked.exam} rows={rows}/>}
-      {!rows.length ? <p>No campers registered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
+      {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
         <tbody>{rows.map(({ name, state, result, entry }, i) => <tr key={entry || i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
             {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}</td>

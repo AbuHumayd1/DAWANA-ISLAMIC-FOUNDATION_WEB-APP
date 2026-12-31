@@ -88,3 +88,8 @@
 .exam-desk .ed-hall .ed-actions { align-items:end; margin-top:12px; }
 .exam-desk .ed-hall label { flex:1 1 170px; min-width:0; }
 .exam-desk .ed-hall input { box-sizing:border-box; border-radius:10px; width:100%; padding:12px; border:1px solid var(--ed-line); background:var(--ops-ex-surface); color:var(--ed-ink); font-size:16px; letter-spacing:.12em; }
+
+.exam-desk .ed-danger {
+  color: #b42318;
+  border-color: #dcaaa5;
+}
