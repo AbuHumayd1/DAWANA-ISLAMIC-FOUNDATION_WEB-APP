@@ -175,6 +175,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
   const [classId,setClassId]=useState('')
   const [ranked,setRanked] = useState(false)
   const [format,setFormat]=useState('classic')
+  const [presentation,setPresentation]=useState('standard')
   function chooseFormat(choice) {
     setFormat(choice)
     setCount(choice==='sprint'?12:15)
@@ -208,6 +209,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
     e.preventDefault()
     let data={kind,name,scheduled_at:date?date+':00+01:00':null}
     if(kind==='live')data={...data,format,counts_toward_leaderboard:ranked,difficulty:liveDifficulty,allow_question_reuse:allowQuestionReuse,mode,parent:mode==='intermission'?parent:null,class_id:mode==='classroom'?number(classId):null,questions:number(count),seconds:number(seconds),accuracy_points:number(accuracyPoints),speed_points:number(speedPoints)}
+    if(kind==='live')data.presentation=presentation
     if(kind==='quran')data={...data,categories,criteria:Object.fromEntries(criteria.map(c=>[c.name.trim(),number(c.marks)])),portions:Object.fromEntries(cats.map(c=>[c.name.trim(),c.portion])),judge_ids:judgeIds,judges:number(judges),entries}
     create(data)
   }
@@ -239,6 +241,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
         <details className="cc-kahoot-options">
           <summary>Game options</summary>
           <div className="cc-kahoot-option-fields">
+            <label className="cc-ranked-option"><input type="checkbox" checked={presentation==='grand_finale'} onChange={e=>setPresentation(e.target.checked?'grand_finale':'standard')}/><span><strong>Grand Finale</strong><small>Celebratory stage, rankings and podium.</small></span></label>
             <label className="cc-ranked-option"><input type="checkbox" checked={ranked} onChange={e=>setRanked(e.target.checked)}/>
               <span><strong>Count toward camper leaderboard</strong><small>Signed-in campers can earn up to 10 points after the podium reveal.</small></span>
             </label>
