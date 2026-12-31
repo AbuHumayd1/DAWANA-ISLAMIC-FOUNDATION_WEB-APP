@@ -166,7 +166,7 @@ export default function ExamRoster() {
           <Icon name="paper"/><strong>No exams connected</strong>
           <p>Publish a class exam to track campers, submissions and published scores here.</p>
         </div> : <>
-          <label>Exam<select disabled={busy} value={linked ? exam : ''} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
+          <label>Exam<select aria-label="Exam" disabled={busy} value={linked ? exam : ''} onChange={e => { setMessage(''); setData(null); choose(e.target.value) }}>
             <option value="">Choose an exam</option>
             {exams.map(row => <option key={row.exam} value={row.exam}>{row.title} · {groupName(classes.find(c => c.id === row.class))} · #{row.exam}</option>)}
           </select></label>
