@@ -1,4 +1,5 @@
 from .exams import CamperExams, ExamRoster
+from .exam_only import ExamOnlyEntry
 from .exam_results import ExamResults
 from .exam_bulk_marks import ExamBulkMarks
 from .ticket_api import CamperTicketsView, PaymentReturnTicketsView
@@ -82,6 +83,7 @@ from .headcount_api import HeadcountView
 
 urlpatterns = [
     path("participant/exams/", CamperExams.as_view()),
+    path("exam-only-entry/", ExamOnlyEntry.as_view()),
     path("operations/exams/", ExamRoster.as_view()),
     path("operations/exam-results/", ExamResults.as_view()),
     path("operations/exam-results/bulk/", ExamBulkMarks.as_view()),

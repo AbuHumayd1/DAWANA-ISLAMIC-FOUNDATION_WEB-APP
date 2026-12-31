@@ -35,3 +35,30 @@ Use **+ Oral Fiqh**, **+ Oral Hadith**, **+ Oral Qur’an** or **+ Add assessmen
 After first release, **Add later assessment** explicitly starts an additive revision, protects published marks and grade configuration and retains the previous published report until the revised complete result is explicitly released. Previous snapshots are stored in private mark history. Legacy drafts can be upgraded without losing marks; released snapshots are not silently recalculated.
 
 No database migration: the existing programme paper JSON supports a legacy ID list or a versioned object with selected IDs, subject mappings, bands and assessment revision. Deploy the signed Madaar breakdown API first.
+
+
+### Optional exam-only admission (no Camper Portal password)
+
+In Operations → Exams, select the linked exam and enable **Exam-only entry** explicitly.
+This holds individual CBT results in Madaar and Dawana. Copy the dedicated exam link
+and share it with the intended cohort; once IDs have been physically verified, open
+the hall and announce the current five-digit code. The camper enters their exact
+printed DIC ID and code. The ID is the existing random enrollment identifier (not
+a username, payment reference, name or account ID). Do not publish a roster of ID
+numbers. The server applies verified-payment, lifecycle, enrollment, edition and
+active-class checks; Madaar validates the live hall code and retains its existing
+attempt and integrity safeguards. The one-use ticket is bound to the same signed
+camper subject as portal entry, so results feed the existing private gradebook and
+published combined report. It never authenticates the Camper Portal or grants
+access to account information. Individual CBT results remain held.
+
+The public endpoint accepts only JSON POST, has no session authentication, and
+returns only the short-lived one-use ticket. The cross-origin exception is limited
+to the exact production Madaar Pages origin on this one route and does not permit
+credentials. Generic denials and durable IP/global/ID limits mitigate guessing;
+the printed ID and shared hall code can still be forwarded. Invigilators must
+verify actual identity and physical presence; do not treat a shared code as
+proof of physical presence. Close the hall when admission is finished. Closing
+new exam access disables exam-only opt-in too; re-enabling is explicit.
+Already admitted attempts retain their established deadlines. No passwords or
+existing marks are changed.

@@ -70,6 +70,12 @@ def exchange(command):
             error = response.json()
             detail = error.get("detail") if isinstance(error, dict) else None
             raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
+        if command["action"] == "exam_only_enter":
+            from .exam_only import ExamOnlyRateLimited, InvalidExamOnlyEntry
+            if response.status_code == 429:
+                raise ExamOnlyRateLimited()
+            if response.status_code in (400, 403, 404):
+                raise InvalidExamOnlyEntry()
         if command["action"] == "admit" and response.status_code in (400, 403):
             raise ValidationError("Check the camper and current hall code.")
         if response.status_code == 400 and command["action"] == "register":
@@ -258,6 +264,8 @@ class ExamRoster(OperationsBaseView):
                          **{key: grade.get(key) for key in ("marks", "total", "percentage")}}
                 rows.append({"name": row["name"], "result": score, "released": False})
             return combined_report(rows, group.name, group.edition.year, private=True, title=binding["title"])
+        if isinstance(request.data, dict) and request.data.get("action") == "exam_only_access":
+            return self.exam_only_access(request)
         if isinstance(request.data, dict) and request.data.get("action") == "hall_code":
             return self.hall_code(request)
         if isinstance(request.data, dict) and request.data.get("action") == "delete":
@@ -296,6 +304,12 @@ class ExamRoster(OperationsBaseView):
                                    "officer": request.user.pk})
                 if result.get("hall_open") is not False:
                     raise ExamUnavailable()
+                # Closing registration also revokes direct exam-only entry,
+                # so a later reopen requires a fresh explicit opt-in.
+                from .exam_only import enabled
+                if enabled(exam):
+                    DICAdminAuditEvent.objects.create(actor=request.user, action="exam.exam_only_access",
+                        target_type="madaar_exam", target_id=str(exam), details={"enabled": False})
                 row = {**existing, "open": False}
             else:
                 raise NotFound()
@@ -303,6 +317,36 @@ class ExamRoster(OperationsBaseView):
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
         return Response(row)
+
+    def exam_only_access(self, request):
+        from .exam_only import enabled
+        from .exam_results import result_policy
+        exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
+        operation = serializers.ChoiceField(choices=("status", "enable", "disable")).run_validation(request.data.get("operation"))
+        binding = offerings().get(exam)
+        if not binding:
+            raise NotFound()
+        if operation != "status":
+            if request.data.get("confirmed") is not True:
+                raise ValidationError("Confirm the exam-only access change.")
+            with transaction.atomic():
+                CampEdition.objects.select_for_update().get(pk=binding["edition"])
+                binding = offerings().get(exam)
+                if not binding:
+                    raise NotFound()
+                if operation == "enable":
+                    if not binding.get("open", True):
+                        raise ValidationError("Reopen exam entry first.")
+                    # This is a one-way hold of raw CBT results; combined
+                    # camper reports remain separately releasable by staff.
+                    result_policy(request, exam, "hold")
+                if enabled(exam) != (operation == "enable"):
+                    DICAdminAuditEvent.objects.create(actor=request.user, action="exam.exam_only_access",
+                        target_type="madaar_exam", target_id=str(exam), details={"enabled": operation == "enable"})
+        active = enabled(exam) and binding.get("open", True)
+        return Response({"enabled": active, "url": origin("DIC_MADAAR_PLAYER") +
+                         "/take-exam/dic?exam=" + str(exam) if active else None},
+                        headers={"Cache-Control": "private, no-store"})
 
     def hall_code(self, request):
         exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
@@ -431,7 +475,8 @@ class ExamRoster(OperationsBaseView):
         exams = offerings()
         if "exam" not in request.query_params:
             groups = AcademicClass.objects.filter(active=True).select_related("edition").order_by("-edition__year", "name")
-            return Response({"exams": list(exams.values()), "classes": [
+            from .exam_only import enabled
+            return Response({"exams": [{**row, **({"exam_only_enabled": True} if row.get("open", True) and enabled(row["exam"]) else {})} for row in exams.values()], "classes": [
                 {"id": group.pk, "name": group.name, "year": group.edition.year} for group in groups]})
         try:
             exam = int(request.query_params["exam"])
