@@ -197,3 +197,50 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertNotIn("questions", binding.details)
         self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1],
                          {"exam": 65, "title": "Combined"})
+
+    @patch("dic.exams.exchange")
+    def test_direct_enter_authenticates_class_and_does_not_require_registration(self, exchange):
+        exchange.return_value = {"state": "open", "availability": {"can_start": True}}
+        response = self.command(action="status")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["availability"]["can_start"])
+        self.assertEqual(exchange.call_args.args[0]["action"], "access")
+        exchange.return_value = {"ticket": "a"*43}
+        response = self.command(action="launch", name="Forged", subject="forged")
+        self.assertEqual(response.status_code, 200)
+        command = exchange.call_args.args[0]
+        self.assertEqual(command["action"], "enter")
+        self.assertEqual(command["name"], self.item.participant.full_name)
+        self.assertNotEqual(command["subject"], "forged")
+        self.assignment.delete()
+        exchange.reset_mock()
+        self.assertEqual(self.command(action="launch").status_code, 404)
+        exchange.assert_not_called()
+
+    @patch("dic.exams.exchange")
+    def test_delete_hides_only_unused_bound_exam_and_preserves_tombstone(self, exchange):
+        from .models import DICAdminAuditEvent
+        path = "/api/v1/dic/operations/exams/"
+        self.client.force_login(self.id_manager)
+        def delete(**extra):
+            return self.client.post(path, {"action": "delete", "exam": 37, **extra},
+                                    content_type="application/json")
+        self.assertEqual(delete(confirmed=True).status_code, 403)
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertEqual(delete().status_code, 400)
+        self.assertEqual(delete(confirmed=True, exam=999).status_code, 404)
+        exchange.assert_not_called()
+        from rest_framework.exceptions import ValidationError
+        exchange.side_effect = ValidationError("Attempt exists")
+        self.assertEqual(delete(confirmed=True).status_code, 400)
+        self.assertFalse(DICAdminAuditEvent.objects.filter(action="exam.registration").exists())
+        exchange.side_effect = None
+        exchange.return_value = {"deleted": True}
+        self.assertEqual(delete(confirmed=True).status_code, 200)
+        self.assertEqual(exchange.call_args.args[0], {"action": "retire", "exam": 37, "officer": self.id_manager.pk})
+        self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"], [])
+        self.assertEqual(self.client.get(path).json()["exams"], [])
+        self.assertEqual(self.command(action="launch").status_code, 404)
+        self.assertEqual(delete(confirmed=True).status_code, 200)
+        self.assertTrue(DICAdminAuditEvent.objects.get(action="exam.registration").details["deleted"])

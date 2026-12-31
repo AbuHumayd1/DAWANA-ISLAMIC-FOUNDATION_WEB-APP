@@ -26,7 +26,7 @@ class ExamUnavailable(APIException):
     default_detail = "Exams are temporarily unavailable. Please retry."
 
 
-def offerings():
+def offerings(*, include_deleted=False):
     try:
         rows = json.loads(os.environ.get("DIC_MADAAR_EXAMS", "[]"))
         if not isinstance(rows, list):
@@ -43,7 +43,7 @@ def offerings():
             action="exam.registration", target_type="madaar_exam").order_by("pk")
         for decision in decisions.values_list("details", flat=True):
             exams[decision["exam"]] = decision
-        return exams
+        return exams if include_deleted else {k: row for k, row in exams.items() if not row.get("deleted")}
     except (TypeError, KeyError, ValueError):
         raise ExamUnavailable()
 
@@ -66,7 +66,7 @@ def exchange(command):
     try:
         response = requests.post(url, data=body, timeout=(3, 48 if command["action"] == "paper" else 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
-        if command["action"] == "paper" and response.status_code == 400:
+        if command["action"] in ("paper", "retire", "enter") and response.status_code == 400:
             error = response.json()
             detail = error.get("detail") if isinstance(error, dict) else None
             raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
@@ -163,7 +163,13 @@ class CamperExams(PortalView):
             if not exams[values["exam"]].get("open", True):
                 raise ValidationError("Registration is closed.")
             command["name"] = item.participant.full_name
+        if command["action"] == "status" and exams[values["exam"]].get("open", True):
+            command["action"] = "access"
         if command["action"] == "launch":
+            # New campers receive their private credential only on entry. A
+            # closed sitting may still resume for previously admitted campers.
+            if exams[values["exam"]].get("open", True):
+                command.update(action="enter", name=item.participant.full_name)
             player = origin("DIC_MADAAR_PLAYER")
             ticket = exchange(command).get("ticket")
             if not isinstance(ticket, str) or not re.fullmatch("[a-zA-Z0-9_-]{43}", ticket):
@@ -204,6 +210,8 @@ class ExamRoster(OperationsBaseView):
             raise PermissionDenied()
 
     def post(self, request):
+        if isinstance(request.data, dict) and request.data.get("action") == "delete":
+            return self.delete_paper(request)
         if isinstance(request.data, dict) and request.data.get("action") in ("preview", "publish"):
             return self.paper(request)
         if isinstance(request.data, dict) and request.data.get("action") in ("admit", "report"):
@@ -220,7 +228,9 @@ class ExamRoster(OperationsBaseView):
         with transaction.atomic():
             # Serialize concurrent assignments across editions, outside the network call.
             list(CampEdition.objects.order_by("pk").select_for_update().values_list("pk", flat=True))
-            existing = offerings().get(exam)
+            existing = offerings(include_deleted=True).get(exam)
+            if existing and existing.get("deleted"):
+                raise ValidationError("This exam has been deleted.")
             if existing and existing["class"] != data["group"]:
                 raise ValidationError("This exam is already assigned to another class.")
             if opened:
@@ -237,6 +247,28 @@ class ExamRoster(OperationsBaseView):
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
         return Response(row)
+
+    def delete_paper(self, request):
+        exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
+        if request.data.get("confirmed") is not True:
+            raise ValidationError("Confirm deletion of the unused exam.")
+        binding = offerings(include_deleted=True).get(exam)
+        if not binding:
+            raise NotFound()
+        if binding.get("deleted"):
+            return Response({"deleted": True})
+        # Madaar holds the authoritative attempt lock and refuses deletion if
+        # anyone has started. Keep the audit record, then hide the binding.
+        result = exchange({"action": "retire", "exam": exam, "officer": request.user.pk})
+        if result.get("deleted") is not True:
+            raise ExamUnavailable()
+        with transaction.atomic():
+            CampEdition.objects.select_for_update().get(pk=binding["edition"])
+            if offerings().get(exam):
+                DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
+                    target_type="madaar_exam", target_id=str(exam),
+                    details={**binding, "open": False, "deleted": True})
+        return Response({"deleted": True})
 
     def paper(self, request):
         if request.data["action"] == "preview":
@@ -266,7 +298,7 @@ class ExamRoster(OperationsBaseView):
                 raise ValidationError({"detail": "This class changed. Check the exam list before continuing."})
             row = {"exam": exam, "edition": group.edition_id, "class": group.pk,
                    "title": result["title"], "open": True}
-            existing = offerings().get(exam)
+            existing = offerings(include_deleted=True).get(exam)
             if existing and existing != row:
                 raise ValidationError({"detail": "This paper already exists. Review the register."})
             if not existing:
@@ -314,5 +346,5 @@ class ExamRoster(OperationsBaseView):
         data = exchange({"exam": exam, "action": "roster"})
         if not isinstance(data.get("rows"), list):
             raise ExamUnavailable()
-        return Response({"title": data.get("title"), "rows": [
+        return Response({"title": data.get("title"), "can_delete": data.get("can_delete") is True, "rows": [
             {"name": row["name"], **({"entry": row["entry"]} if row.get("entry") else {}), **projection(row)} for row in data["rows"]]})
