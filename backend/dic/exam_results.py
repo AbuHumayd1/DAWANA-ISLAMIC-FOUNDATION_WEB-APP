@@ -198,13 +198,28 @@ def get_workspace(request, group, plan):
             rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
                          "released": True, "oral_marks": record.marks, "protected_manual": protected_components(oral, record)})
             continue
-        components = []
-        for exam in selected:
+        # Later manual assessments never cause a previously published CBT
+        # score to be recalculated. The exact canonical subject scores on a
+        # v2 published snapshot are authoritative for that camper's revision.
+        prior_cbt = [c for c in record.released.get("components", []) if c["kind"] == "CBT"] if previous else []
+        frozen_cbt = bool(previous and record.released.get("report_version") == 2)
+        components = [dict(c) for c in prior_cbt] if frozen_cbt else []
+        for index, exam in enumerate(selected if not frozen_cbt else []):
             score = rosters.get(exam, {}).get(subject(group.edition_id, pk))
             title = papers.get(exam, {}).get("title", f"Paper #{exam}")
             if mapped and exam in question_lists:
-                components.extend(exam_subjects.paper_components(title, question_lists[exam],
-                    configuration["mappings"][str(exam)]["question_subjects"], score))
+                parts = exam_subjects.paper_components(title, question_lists[exam],
+                    configuration["mappings"][str(exam)]["question_subjects"], score)
+                if previous:
+                    # Legacy releases only retained paper totals. A newly
+                    # classified revision may proceed only if the aggregate
+                    # exactly matches that old published evidence.
+                    prior = prior_cbt[index] if index < len(prior_cbt) else {}
+                    if (len(prior_cbt) != len(selected) or any(c["marks"] is None for c in parts)
+                            or Decimal(prior.get("marks") or "-1") != sum(Decimal(c["marks"]) for c in parts)
+                            or Decimal(prior.get("total") or "-1") != sum(Decimal(c["total"]) for c in parts)):
+                        parts = [{**c, "marks": None} for c in parts]
+                components.extend(parts)
             else:
                 components.append({"name": title, "kind": "CBT", **({"subject": "Unverified paper"} if mapped else {}),
                     "marks": fmt(score[0]) if score else None, "total": fmt(score[1]) if score else None})
@@ -223,7 +238,7 @@ def get_workspace(request, group, plan):
         if mapped:
             scale = configuration["grade_scale"]
             score100, grade = exam_subjects.normalized_grade(earned, total, scale) if complete else (None, None)
-            result.update(report_version=2, revision=revision, score=score100, grade=grade, grade_scale=scale,
+            result.update(report_version=2, revision=revision, score=score100, percentage=score100, grade=grade, grade_scale=scale,
                           subjects=exam_subjects.summarize_subjects(components, scale))
         rows.append({"participant": str(pk), "name": name, "result": result, "released": False,
                      "oral_marks": marks, "ready": complete, "previous_released": previous,

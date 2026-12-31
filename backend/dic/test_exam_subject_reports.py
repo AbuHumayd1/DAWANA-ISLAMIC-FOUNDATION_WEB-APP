@@ -2,12 +2,13 @@
 from base64 import b64decode
 from io import BytesIO
 from unittest.mock import patch
+from decimal import Decimal
 
 from pypdf import PdfReader
 
 from .exam_result_models import ExamProgrammeMark
 from .exam_results import subject
-from .exam_subjects import DEFAULT_SCALE
+from .exam_subjects import DEFAULT_SCALE, normalized_grade
 from . import test_exam_results
 
 
@@ -125,6 +126,15 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         self.assertEqual(current["result"], snapshot)
         self.assertTrue(current["revision_pending"])
         self.assertFalse(self.row()["ready"])
+        # A later remote regrade is not a correction to the already
+        # published subject marks. The revision uses the old CBT snapshot.
+        def later_regrade(command):
+            data = self.subject_partner(command)
+            if command["action"] == "assessment_roster":
+                data["rows"][0]["result"] = {"marks": "2", "total": "4", "percentage": "50"}
+                data["rows"][0]["question_marks"][0]["marks"] = "1"
+            return data
+        exchange.side_effect = later_regrade
         self.assertEqual(self.send("save_marks", 4, participant=row["participant"], marks={oral: "5"}).status_code, 400)
         self.assertEqual(self.send("save_marks", 4, participant=row["participant"], marks={new_id: "0"}).status_code, 200)
         updated = self.row()
@@ -138,6 +148,9 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         record = ExamProgrammeMark.objects.get(participant=self.item.participant)
         self.assertEqual([entry["released_snapshot"] for entry in record.history if "released_snapshot" in entry], [snapshot])
         self.assertIn("50 / 100", self.extract(self.camper_send("combined_report")))
+
+    def test_half_up_boundary_matches_madaar(self):
+        self.assertEqual(normalized_grade(Decimal("13999"), Decimal("20000"), DEFAULT_SCALE), ("70", "A"))
 
     def test_legacy_draft_marks_preserved_on_subject_upgrade(self):
         self.promote()

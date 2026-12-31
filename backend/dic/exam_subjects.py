@@ -3,7 +3,7 @@ import hashlib
 import json
 import unicodedata
 from collections import OrderedDict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from rest_framework.exceptions import ValidationError
 
 DEFAULT_SCALE = {"A": "70", "B": "60", "C": "50", "D": "45", "E": "40", "F": "0"}
@@ -141,7 +141,7 @@ def paper_components(title, questions, mapping, marks):
 
 def normalized_grade(earned, total, scale):
     from .exam_results import fmt
-    score = (earned * 100 / total).quantize(Decimal(".01"))
+    score = (earned * 100 / total).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
     grade = next(letter for letter in DEFAULT_SCALE if score >= Decimal(scale[letter]))
     return fmt(score), grade
 

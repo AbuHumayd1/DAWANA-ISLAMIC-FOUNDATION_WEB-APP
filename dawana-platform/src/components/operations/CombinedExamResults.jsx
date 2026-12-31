@@ -14,7 +14,7 @@ function sumScores(scores, scale) {
   if (!possible) return { marks: null, total: null, score: null, grade: null }
   const quotient = BigInt(earned) * 10000n / BigInt(possible)
   const remainder = BigInt(earned) * 10000n % BigInt(possible)
-  const rounded = quotient + (remainder * 2n > BigInt(possible) || remainder * 2n === BigInt(possible) && quotient % 2n ? 1n : 0n)
+  const rounded = quotient + (remainder * 2n >= BigInt(possible) ? 1n : 0n)
   const score = String(Number(rounded) / 100)
   return { marks: String(earned / 100), total: String(possible / 100), score,
     grade: Object.keys(DEFAULT_SCALE).find(letter => Number(score) >= Number(scale[letter])) }
