@@ -55,7 +55,7 @@ def select(pool, count, counts, active, allow_reuse, rng, last=None):
     rng.shuffle(result)
     return result
 
-TOPICS = ('quran', 'fiqh', 'seerah', 'aqeedah', 'hadith', 'akhlaaq', 'adhkaar')
+TOPICS = ('quran', 'fiqh', 'seerah', 'aqeedah', 'hadith', 'akhlaaq', 'adhkaar', 'camp')
 def topic_key(value):
     label = ''.join(ch for ch in value.casefold() if ch.isalpha())
     return {
@@ -65,6 +65,7 @@ def topic_key(value):
         'hadith': 'hadith', 'hadeeth': 'hadith', 'hadīth': 'hadith',
         'akhlaq': 'akhlaaq', 'akhlaaq': 'akhlaaq', 'akhlaqandmanners': 'akhlaaq',
         'adhkar': 'adhkaar', 'adhkaar': 'adhkaar',
+        'camp': 'camp', 'campchallenge': 'camp', 'campgeneralknowledge': 'camp', 'diccamp': 'camp',
     }.get(label, '')
 
 

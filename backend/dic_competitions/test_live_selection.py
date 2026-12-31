@@ -66,10 +66,21 @@ class LiveSelectionTests(TestCase):
     def test_mixed_deck_prioritizes_unused_balances_and_reserves(self):
         from .live_selection import balanced, TOPICS
         pool = [{'id': i * 10 + j, 'subject': topic} for i, topic in enumerate(TOPICS) for j in range(1, 5)]
-        result = balanced(pool, 14, {}, {1}, False, Random(1))
+        result = balanced(pool, len(TOPICS) * 2, {}, {1}, False, Random(1))
         self.assertEqual(Counter(q['subject'] for q in result), dict.fromkeys(TOPICS, 2))
         self.assertNotIn(1, [q['id'] for q in result])
-        self.assertEqual(len(set(q['id'] for q in result)), 14)
+        self.assertEqual(len(set(q['id'] for q in result)), len(TOPICS) * 2)
+
+    def test_camp_questions_are_normalized_and_balanced_in_combined_deck(self):
+        from .live_selection import TOPICS, balanced, topic_key
+        self.assertIn('camp', TOPICS)
+        for label in ('camp', 'Camp Challenge', 'Camp General Knowledge'):
+            self.assertEqual(topic_key(label), 'camp')
+        pool = [{'id': 1, 'subject': 'Camp Challenge'}, {'id': 2, 'subject': 'quran'},
+                {'id': 3, 'subject': 'camp'}, {'id': 4, 'subject': 'fiqh'}]
+        deck = balanced(pool, 3, {}, {3}, False, Random(1))
+        self.assertEqual({q['id'] for q in deck}, {1, 2, 4})
+        self.assertNotIn(3, [q['id'] for q in deck])
 
     def test_word_upload_reads_separate_compact_answer_key(self):
         import io, base64

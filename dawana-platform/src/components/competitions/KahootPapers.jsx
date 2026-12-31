@@ -6,7 +6,7 @@ import './kahootPapers.css'
 export const kahootTiles = [
   ['', 'DIC Kahoot'], ['quran', 'Qur’an Challenge'], ['fiqh', 'Fiqh Challenge'],
   ['seerah', 'Seerah Challenge'], ['aqeedah', 'Aqeedah Challenge'], ['hadith', 'Hadith Challenge'],
-  ['akhlaaq', 'Akhlaaq Challenge'], ['adhkaar', 'Adhkaar Challenge'], ['mixed', 'Combined Challenge'],
+  ['akhlaaq', 'Akhlaaq Challenge'], ['adhkaar', 'Adhkaar Challenge'], ['camp', 'Camp Challenge'], ['mixed', 'Combined Challenge'],
 ]
 
 const gameIcons = {
@@ -18,6 +18,7 @@ const gameIcons = {
   hadith: <><path d="M4 5h16v12H9l-5 4V5Z"/><path d="M8 9h8m-8 4h5"/></>,
   akhlaaq: <path d="M20 8c0 5-8 10-8 10S4 13 4 8a4 4 0 0 1 8-1 4 4 0 0 1 8 1Z"/>,
   adhkaar: <><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></>,
+  camp: <><path d="M3 20 12 4l9 16H3Zm5 0 4-7 4 7M12 4V2m0 0h5l-1.5 2L17 6h-4"/></>,
   mixed: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
 }
 
