@@ -590,6 +590,7 @@ def projection(state, kind, role, now, access=None):
             if state['phase'] in ('steal', 'steal_answer', 'reveal'):
                 result['attempts'] = state.get('attempt', [])
     elif kind == 'live':
+        result['presentation'] = 'grand_finale' if state.get('presentation') == 'grand_finale' else 'standard'
         result.update(index=state['index'], count=len(state['bank']), players=len(state['players']),
                       answered=len(state['answers']))
         if state['question'] and state['phase'] != 'leaderboard':
