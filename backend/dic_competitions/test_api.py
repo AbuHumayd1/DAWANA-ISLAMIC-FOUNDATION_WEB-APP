@@ -138,11 +138,13 @@ class CompetitionAccessTests(TestCase):
         self.assertEqual(stats['live|mixed']['']['approved'], 4)
         def game(topic, format, count):
             return self.client.post(base+'events/'+query, dict(kind='live', name=topic, format=format,
-                questions=count, question_topic=topic), format='json')
+                questions=count, question_topic=topic, presentation='grand_finale'), format='json')
         fiqh = game('fiqh', 'classic', 1)
         self.assertEqual(fiqh.status_code, 201, fiqh.data)
         first = Event.objects.get(pk=fiqh.data['id'])
         self.assertEqual(first.state['bank'][0]['subject'], 'fiqh')
+        self.assertEqual(first.state['presentation'], 'grand_finale')
+        self.assertEqual(first.state['question_topic'], 'fiqh')
         mixed = game('mixed', 'sprint', 2)
         self.assertEqual(mixed.status_code, 201, mixed.data)
         deck = Event.objects.get(pk=mixed.data['id']).state['bank']
