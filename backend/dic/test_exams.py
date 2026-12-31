@@ -33,7 +33,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
     @patch("dic.exams.requests.post")
     def test_registration_and_launch(self, post):
         response = self.browser.get(self.path, {"item": self.item.pk})
-        self.assertEqual(response.json()["exams"], [{"exam": 37, "title": "Upper exam"}])
+        self.assertEqual(response.json()["exams"], [{"exam": 37, "title": "Upper exam", "open": True}])
         post.return_value.status_code = 200
         post.return_value.json.return_value = {"state": "registered", "private": "internal"}
         response = self.command(subject="forged", name="other")
@@ -196,7 +196,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(binding.details["exam"], 65)
         self.assertNotIn("questions", binding.details)
         self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1],
-                         {"exam": 65, "title": "Combined"})
+                         {"exam": 65, "title": "Combined", "open": True})
 
     @patch("dic.exams.exchange")
     def test_direct_enter_authenticates_class_and_does_not_require_registration(self, exchange):
@@ -210,6 +210,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(response.status_code, 200)
         command = exchange.call_args.args[0]
         self.assertEqual(command["action"], "enter")
+        self.assertIs(command["shared_hall"], True)
         self.assertEqual(command["name"], self.item.participant.full_name)
         self.assertNotEqual(command["subject"], "forged")
         self.assignment.delete()
@@ -244,3 +245,41 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(self.command(action="launch").status_code, 404)
         self.assertEqual(delete(confirmed=True).status_code, 200)
         self.assertTrue(DICAdminAuditEvent.objects.get(action="exam.registration").details["deleted"])
+
+    @patch("dic.exams.exchange")
+    def test_shared_hall_code_only_admin_and_never_in_camper_payloads(self, exchange):
+        from .models import DICAdminAuditEvent
+        path = "/api/v1/dic/operations/exams/"
+        def hall(operation="status", **extra):
+            return self.client.post(path, {"action": "hall_code", "exam": 37,
+                "operation": operation, **extra}, content_type="application/json")
+        self.assertEqual(self.command(action="hall_code").status_code, 400)
+        self.client.force_login(self.id_manager)
+        self.assertEqual(hall().status_code, 403)
+        exchange.assert_not_called()
+        self.id_manager.is_superuser = True
+        self.id_manager.save(update_fields=["is_superuser"])
+        self.assertEqual(hall(operation="forged").status_code, 400)
+        self.assertEqual(hall(exam=38).status_code, 404)
+        exchange.assert_not_called()
+        exchange.return_value = {"hall_open": True, "hall_code": "01234",
+                                 "hall_expires_at": "2026-12-31T10:00:00Z", "private": "internal"}
+        response = hall("open", officer=999)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["hall_code"], "01234")
+        self.assertNotIn("private", response.json())
+        self.assertIn("no-store", response["Cache-Control"])
+        exchange.assert_called_once_with({"action": "hall_code", "exam": 37,
+                                         "operation": "open", "officer": self.id_manager.pk})
+        audit = DICAdminAuditEvent.objects.get(action="exam.hall_code")
+        self.assertNotIn("hall_code", audit.details)
+        self.assertNotIn("01234", str(audit.details))
+        self.assertNotIn("01234", str(self.browser.get(self.path, {"item": self.item.pk}).json()))
+        exchange.return_value = {"state": "open", "hall_code": "01234", "hall_open": True,
+                                 "availability": {"can_start": True, "hall_code": "01234"}}
+        self.assertNotIn("01234", str(self.command(action="status").json()))
+        exchange.return_value = {"ticket": "a"*43, "hall_code": "01234"}
+        self.assertNotIn("01234", str(self.command(action="launch").json()))
+        self.assertIs(exchange.call_args.args[0]["shared_hall"], True)
+        exchange.return_value = {"hall_open": False, "hall_code": "01234", "hall_expires_at": None}
+        self.assertEqual(hall("close").json(), {"hall_open": False, "hall_code": None, "hall_expires_at": None})

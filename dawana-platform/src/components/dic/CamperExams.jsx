@@ -1,112 +1,127 @@
-import { downloadExamReport } from '../../services/examReport.js'
-import { examRead } from '../../services/examRead.js'
 import { useEffect, useRef, useState } from 'react'
-import { participantRequest } from '../../services/participantApi'
+import { downloadExamReport } from '../../services/examReport.js'
+import { participantRequest, primeParticipantCsrf } from '../../services/participantApi'
+import { subscribeParticipantSessionClosed, participantSessionClosed } from '../../services/participantSession'
+import { useCamperRead } from './CamperReadContext'
+import './CamperExams.css'
 
 const endpoint = '/exams/'
-const date = value => new Date(value).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })
 
-function Exam({ item, exam, name }) {
+function currentTheme(button) {
+  const theme = button.closest('[data-theme]')?.dataset.theme || document.documentElement.dataset.theme
+  return ['light', 'dark'].includes(theme) ? theme :
+    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function ExamIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>
+  </svg>
+}
+
+function ExamEntry({ item, row, csrf }) {
   const [data, setData] = useState(null)
-  const [waking, setWaking] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [denied, setDenied] = useState(false)
   const pending = useRef(null)
 
-  async function run(action) {
-    if (pending.current) return
+  useEffect(() => {
+    const clear = () => {
+      pending.current?.abort()
+      setData(null)
+      setVisible(false)
+      setDenied(true)
+    }
+    const dispose = subscribeParticipantSessionClosed(clear)
+    window.addEventListener('participant-session-expired', clear)
+    window.addEventListener('participant-private-denied', clear)
+    return () => {
+      pending.current?.abort()
+      dispose()
+      window.removeEventListener('participant-session-expired', clear)
+      window.removeEventListener('participant-private-denied', clear)
+    }
+  }, [])
+
+  async function run(action, theme) {
+    if (pending.current || denied || participantSessionClosed()) return
     const controller = new AbortController()
     pending.current = controller
-    setBusy(true)
-    setWaking(false)
-    setError(false)
+    setBusy(action)
+    setError('')
+    if (action === 'status') setVisible(true)
     try {
-      const send = () => participantRequest(endpoint, { item, exam, action }, { signal: controller.signal })
-      const response = action === 'status'
-        ? await examRead('status', send, controller.signal, () => { setData(null); setWaking(true) })
-        : await send()
-      if (controller.signal.aborted) return
-      if (action === 'report') return downloadExamReport(response, exam)
+      const csrfToken = await csrf.current?.catch(() => null)
+      controller.signal.throwIfAborted()
+      // Only the launch request is needed to enter. Its server guard remains authoritative.
+      const response = await participantRequest(endpoint, { item, exam: row.exam, action },
+        { signal: controller.signal, csrfToken })
+      if (controller.signal.aborted || participantSessionClosed()) return
+      if (action === 'report') return downloadExamReport(response, row.exam)
       if (action === 'launch') {
         const url = new URL(response.url)
         if (url.protocol !== 'https:' || url.pathname !== '/take-exam/portal') throw new Error()
+        url.searchParams.set('theme', theme)
         window.location.assign(url.href)
       } else setData(response)
-    } catch {
-      if (!controller.signal.aborted) { setError(true); setData(null) }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        if ([401,403].includes(failure.status)) { setData(null); setDenied(true) }
+        else setError(failure.status === 400 && failure.message
+          ? failure.message : action === 'launch' ? 'Could not open the exam. Try again.' : 'Could not check results. Try again.')
+      }
     } finally {
-      if (pending.current === controller) { pending.current = null; setBusy(false) }
+      if (pending.current === controller) { pending.current = null; setBusy('') }
     }
   }
-  useEffect(() => {
-    run('status')
-    const refresh = () => { if (!document.hidden) run('status') }
-    window.addEventListener('pageshow', refresh)
-    document.addEventListener('visibilitychange', refresh)
-    const timer = setInterval(refresh, 60000)
-    return () => {
-      pending.current?.abort()
-      pending.current = null
-      window.removeEventListener('pageshow', refresh)
-      document.removeEventListener('visibilitychange', refresh)
-      clearInterval(timer)
-    }
-  }, [exam, item])
 
-  if (error) return <p role="alert">Exam unavailable. <button className="cp-text-button" onClick={() => run('status')}>Try again</button></p>
-  if (!data) return <p role="status">{waking ? 'Madaar is starting up. Checking again automatically…' : 'Checking exam access…'}</p>
-  const { state, result, availability } = data
-  const canEnter = availability?.can_resume || availability?.can_start
-  const submitted = ['submitted', 'expired'].includes(state)
-  return <article aria-busy={busy}>
-    <h3>{data.title}</h3>
-    <p>{name} · {data.minutes} minutes</p>
-    {data.starts && <p>Opens {date(data.starts)}</p>}
-    {data.ends && <p>Closes {date(data.ends)}</p>}
-    {state === 'open' ? <>
-        {canEnter ? <><p>Use your camper account. Show your live hall code to the invigilator before starting.</p>
-          <button className="button" disabled={busy} onClick={() => run('launch')}>Start exam</button></>
-          : <p>{availability?.message || 'Exam not yet open.'}</p>}
-      </> : state === 'closed' ? <p>Exam access closed</p>
-      : <>
-        {result ? <p role="status"><strong>{result.marks} / {result.total} · {result.percentage}% · {result.grade}</strong></p>
-          : <p>{submitted ? 'Submitted · Awaiting result release' : state === 'registered' ? 'Ready for hall check' : state.replaceAll('_', ' ')}</p>}
-        {result && <button type="button" className="button" disabled={busy} onClick={() => run('report')}>Download report sheet (PDF)</button>}
-        {canEnter && <p>In the hall, show your ID and the live code on your device to the invigilator.
-          Stay on the exam screen once you start. Repeated interruptions can submit your answers automatically.</p>}
-        {canEnter ? <button className="button" disabled={busy} onClick={() => run('launch')}>
-          {availability?.can_resume ? "Resume exam" : "Start exam"}
-        </button> : !submitted && <p>{availability?.message || 'Please check with your supervisor.'}</p>}
-      </>}
-    <button type="button" className="cp-text-button" disabled={busy} onClick={() => run('status')}>Refresh</button>
+  if (denied) return null
+  const submitted = ['submitted', 'expired'].includes(data?.state)
+  const canEnter = !submitted
+  const resume = data?.availability?.can_resume || row.open === false
+  return <article className="cp-exam-entry" aria-busy={Boolean(busy)}>
+    <div className="cp-exam-entry-main">
+      <div className="cp-exam-icon"><ExamIcon/></div>
+      <div className="cp-exam-copy"><h3>{row.title}</h3><small>{row.open === false ? 'Entry closed · existing attempts only' : 'Enter with your hall code'}{data?.minutes ? ' · ' + data.minutes + ' min' : ''}</small></div>
+      <div className="cp-exam-actions">
+        {canEnter && <button className="cp-exam-primary" disabled={Boolean(busy)}
+          onClick={event => run('launch', currentTheme(event.currentTarget))}>{busy === 'launch' ? 'Opening…' : resume ? 'Resume exam' : 'Enter exam'}</button>}
+        <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => visible ? setVisible(false) : run('status')} aria-expanded={visible}>{visible ? 'Hide results' : 'Results'}</button>
+      </div>
+    </div>
+    {visible && <div className="cp-exam-result">
+      {data?.result ? <><strong>{data.result.marks} / {data.result.total} · {data.result.percentage}% · {data.result.grade}</strong>
+        <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('report')}>{busy === 'report' ? 'Preparing…' : 'Download report'}</button></>
+        : <><span role="status">{busy === 'status' && !data ? 'Checking results…' : submitted ? 'Submitted · awaiting result release' : data?.availability?.message || (data ? 'No published result yet.' : '')}</span>
+          <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Refresh results</button></>}
+    </div>}
+    {error && <p className="cp-exam-error" role="alert">{error}</p>}
   </article>
 }
 
-export default function CamperExams({ item, name }) {
-  const [open, setOpen] = useState(true)
-  const [exams, setExams] = useState(null)
-  const [selected, select] = useState(null)
-  const [retry, setRetry] = useState(0)
+export default function CamperExams({ item }) {
+  const state = useCamperRead(endpoint + '?item=' + encodeURIComponent(item), { poll: 60000 })
+  const csrf = useRef(null)
   useEffect(() => {
-    if (!open) return
     const controller = new AbortController()
-    participantRequest(endpoint + '?item=' + item, undefined, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setExams(data.exams) })
-      .catch(() => { if (!controller.signal.aborted) setExams(false) })
-    return () => controller.abort()
-  }, [item, retry, open])
-  if (!open) return <section className="cp-card"><div className="cp-card-title">
-    <h2>Exams</h2><button className="cp-text-button" onClick={() => setOpen(true)}>My exams &amp; results →</button>
-  </div></section>
-  return <section className="cp-card" id="exams">
-    <div className="cp-card-title"><h2>Exams</h2><button className="cp-text-button" onClick={() => {
-      setOpen(false); setExams(null); select(null)
-    }}>Close</button></div>
-    {exams === false ? <button className="cp-text-button" onClick={() => setRetry(retry + 1)}>Retry exams</button>
-      : !exams ? <p>Checking your class…</p>
-      : !exams.length ? <p>No exams listed for your class yet.</p>
-      : selected ? <><button className="cp-text-button" onClick={() => select(null)}>All exams</button>
-        <Exam key={selected} item={item} exam={selected} name={name} /></>
-      : exams.map(row => <p key={row.exam}><button className="cp-text-button" onClick={() => select(row.exam)}>{row.title} →</button></p>)}
+    // Warm CSRF in parallel with local exam-list GET. The token is scoped to
+    // this mounted camper, never cached in storage or reused after logout.
+    const warm = () => { csrf.current = primeParticipantCsrf(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])).catch(() => null) }
+    const clear = () => { csrf.current = null; controller.abort() }
+    if (!participantSessionClosed()) warm()
+    const dispose = subscribeParticipantSessionClosed(clear)
+    window.addEventListener('participant-private-denied', clear)
+    window.addEventListener('participant-session-expired', clear)
+    return () => { clear(); dispose(); window.removeEventListener('participant-private-denied', clear); window.removeEventListener('participant-session-expired', clear) }
+  }, [item])
+  const exams = state.data?.exams
+  return <section className="cp-card cp-exams" id="exams" aria-labelledby="cp-exams-heading">
+    <div className="cp-exam-heading"><h2 id="cp-exams-heading">Exams</h2><span>CBT</span></div>
+    {state.error ? <div className="cp-exam-empty"><span role="alert">Exams unavailable.</span><button className="cp-exam-secondary" onClick={state.retry}>Retry</button></div>
+      : !exams ? <div className="cp-exam-skeleton" role="status" aria-label="Preparing exams"><span/><span/></div>
+      : !exams.length ? <p className="cp-exam-empty">No exams for your class yet.</p>
+      : exams.map(row => <ExamEntry key={item + ':' + row.exam} item={item} row={row} csrf={csrf}/>)}
   </section>
 }

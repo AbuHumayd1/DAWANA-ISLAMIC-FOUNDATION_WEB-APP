@@ -18,7 +18,7 @@ function consume(promise, signal) {
   })
 }
 
-export async function participantRequest(path, body, { signal, notifyExpiry = true } = {}) {
+export async function participantRequest(path, body, { signal, notifyExpiry = true, csrfToken } = {}) {
   signal?.throwIfAborted()
   const scope = scopeFor(path)
   const retryAt = cooldowns.get(scope) || 0
@@ -31,7 +31,7 @@ export async function participantRequest(path, body, { signal, notifyExpiry = tr
   // credentials are cached. Consumer cancellation cannot cancel another mount.
   const shared = body === undefined && (path === '/auth/options/' || (['/auth/me/', '/enrollments/'].includes(path) && !notifyExpiry))
   if (shared && inFlight.has(path)) return consume(inFlight.get(path), signal)
-  const promise = sendParticipantRequest(path, body, { signal: shared ? undefined : signal, notifyExpiry }).catch(error => {
+  const promise = sendParticipantRequest(path, body, { signal: shared ? undefined : signal, notifyExpiry, csrfToken }).catch(error => {
     if (error.status === 429) cooldowns.set(scope, Math.max(cooldowns.get(scope) || 0, error.retryAt || Date.now() + 60000))
     throw error
   })
@@ -41,22 +41,21 @@ export async function participantRequest(path, body, { signal, notifyExpiry = tr
   return consume(promise, signal)
 }
 
-async function sendParticipantRequest(path, body, { signal, notifyExpiry }) {
+async function sendParticipantRequest(path, body, { signal, notifyExpiry, csrfToken }) {
   const timeout = AbortSignal.timeout(20000)
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {
-    return await sendBoundedRequest(path, body, { signal: requestSignal, notifyExpiry })
+    return await sendBoundedRequest(path, body, { signal: requestSignal, notifyExpiry, csrfToken })
   } catch (error) {
     if (timeout.aborted && !signal?.aborted) throw new Error('The participant service is taking too long. Please retry.')
     throw error
   }
 }
 
-async function sendBoundedRequest(path, body, { signal, notifyExpiry }) {
+async function sendBoundedRequest(path, body, { signal, notifyExpiry, csrfToken }) {
   const headers = new Headers({ Accept: 'application/json' })
   if (body !== undefined) {
-    const csrf = await fetch(`${base}/auth/csrf/`, { credentials: 'include', cache: 'no-store', signal })
-    const token = await readCsrfToken(csrf)
+    const token = csrfToken || await primeParticipantCsrf(signal)
     signal?.throwIfAborted()
     headers.set('X-CSRFToken', token)
     headers.set('Content-Type', 'application/json')
@@ -75,6 +74,12 @@ async function sendBoundedRequest(path, body, { signal, notifyExpiry }) {
     else if (notifyExpiry && [401,403].includes(error.status) && typeof window !== 'undefined') window.dispatchEvent(new Event('participant-private-denied'))
     throw error
   }
+}
+
+// A caller can warm this token within its own mounted workspace. Never persist it.
+export async function primeParticipantCsrf(signal) {
+  const csrf = await fetch(`${base}/auth/csrf/`, { credentials: 'include', cache: 'no-store', signal })
+  return readCsrfToken(csrf)
 }
 
 export async function participantDeliveryOptions({ signal, refresh = false } = {}) {

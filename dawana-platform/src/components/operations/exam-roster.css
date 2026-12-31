@@ -93,3 +93,10 @@
   color: #b42318;
   border-color: #dcaaa5;
 }
+
+.ed-shared-hall { margin:16px 0 0; }
+.ed-shared-hall h3 { margin:0; }
+.ed-shared-hall .ed-hall-private { font-size:.73rem; font-weight:650; opacity:.85; }
+.ed-shared-hall .ed-hall-code { font-size:2rem; font-weight:700; letter-spacing:.16em; font-variant-numeric:tabular-nums; color:inherit; margin:10px 0; line-height:1.2; }
+.ed-shared-hall p { font-size:.85rem; margin:8px 0 12px; }
+@media print { .ed-shared-hall { display:none!important; } }

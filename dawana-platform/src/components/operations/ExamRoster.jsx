@@ -126,7 +126,7 @@ export default function ExamRoster() {
           setStarted(false)
           setUploading(false)
           choose(String(row.exam))
-          setMessage(row.title + ' · ' + row.count + ' questions. Eligible campers can enter directly. Verify each camper in the hall.')
+          setMessage(row.title + ' · ' + row.count + ' questions. Eligible campers can enter directly. Open the hall code when campers are seated.')
           refresh(n => n + 1)
         }}/>}
     </div>
@@ -179,6 +179,7 @@ export default function ExamRoster() {
               {data?.can_delete && <button className="ed-btn ed-danger" disabled={busy}
                 onClick={() => change(linked, linked.class, 'delete')}>Delete exam</button>}
             </div>
+            <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />
             {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
             {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
             {data === null && <p role="status">Checking exam entries…</p>}
@@ -195,7 +196,6 @@ export default function ExamRoster() {
         <span><strong>{submitted}</strong>Submitted</span>
         <span><strong>{rows.filter(row => row.result).length}</strong>Released</span>
       </div>
-      {rows.some(row => row.entry) && <HallCheck key={exam} exam={linked.exam} rows={rows}/>}
       {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Published score</th></tr></thead>
         <tbody>{rows.map(({ name, state, result, entry }, i) => <tr key={entry || i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
@@ -243,49 +243,60 @@ function PaperArt() {
   </svg>
 }
 
-function HallCheck({ exam, rows }) {
-  const [entry, select] = useState('')
-  const [code, type] = useState('')
-  const [busy, wait] = useState(false)
-  const [message, show] = useState('')
-  const camper = rows.find(row => String(row.entry) === entry)
-  async function admit(e) {
-    e.preventDefault()
-    if (busy || !camper || !/^[0-9]{8}$/.test(code)) return
-    wait(true)
-    show('')
+function SharedHall({ exam, accessOpen }) {
+  const [hall, setHall] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [message, setMessage] = useState('')
+  const pending = useRef(null)
+
+  async function run(operation) {
+    if (pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(operation)
+    setMessage('')
+    // Hide a code immediately on rotate/close until Madaar confirms the change.
+    if (operation === 'rotate' || operation === 'close') setHall(null)
     try {
-      const { until } = await postOperationsData('/exams/', {
-        action: 'admit', exam, entry: camper.entry, confirmed: true, code
-      })
-      const deadline = new Date(until).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos' })
-      show(camper.name + ' approved. Tap “Check approval” on this device and enter by ' + deadline + ' WAT.')
-      select('')
-    } catch {
-      show('Approval unconfirmed. Check approval on the device, then verify the name and current code before retrying.')
+      const result = await postOperationsData('/exams/', { action: 'hall_code', exam, operation },
+        { signal: controller.signal, reuseCsrf: true })
+      if (!controller.signal.aborted) setHall(result)
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setHall(null)
+        setMessage(error.status === 400 && error.message ? error.message : 'Could not verify the hall code. Refresh code to check.')
+      }
     } finally {
-      type('')
-      wait(false)
+      if (pending.current === controller) { pending.current = null; setBusy('') }
     }
   }
-  return <form className="ed-hall ed-screen" onSubmit={admit}>
-    <h3>Exam hall check</h3>
-    <p>Check the camper’s ID in person. Read the code directly from the device they will use. Decline screenshots and forwarded codes.</p>
+  useEffect(() => {
+    run('status')
+    const clear = () => { pending.current?.abort(); setHall(null); setMessage('') }
+    window.addEventListener('operations-session-expired', clear)
+    return () => { pending.current?.abort(); pending.current = null; window.removeEventListener('operations-session-expired', clear) }
+  }, [exam])
+  useEffect(() => {
+    if (!hall?.hall_open) return
+    const remaining = Date.parse(hall.hall_expires_at) - Date.now()
+    if (!Number.isFinite(remaining) || remaining <= 0) { setHall(null); return }
+    const timer = setTimeout(() => { setHall(null); setMessage('Hall code expired. Open a new code if needed.') }, remaining)
+    return () => clearTimeout(timer)
+  }, [hall])
+  const opened = hall?.hall_open === true && Date.parse(hall.hall_expires_at) > Date.now()
+  return <section className="ed-hall ed-shared-hall ed-screen" aria-label="Shared hall code">
+    <div className="ed-bar"><h3>Hall code</h3><span className="ed-hall-private">Admin only</span></div>
+    {opened ? <><div className="ed-hall-code" aria-label="Current five-digit hall code">{hall.hall_code}</div>
+      <p>Announce only to campers physically present. Expires {new Date(hall.hall_expires_at).toLocaleTimeString('en-NG', {hour:'2-digit',minute:'2-digit',timeZone:'Africa/Lagos'})} WAT.</p></>
+      : <p>Check campers in the hall before announcing the code.</p>}
     <div className="ed-actions">
-      <label>Camper<select required disabled={busy} value={entry} onChange={e => {
-        select(e.target.value); type(''); show('')
-      }}>
-        <option value="">Select camper</option>
-        {rows.filter(r => r.entry).map(r => <option key={r.entry} value={r.entry}>{r.name} · #{r.entry}</option>)}
-      </select></label>
-      <label>Live code<input required inputMode="numeric" autoComplete="off" pattern="[0-9]{8}" maxLength={8}
-        disabled={!entry || busy} placeholder="8 digits" value={code} onChange={e => type(e.target.value.replace(/[^0-9]/g, ''))}/></label>
-      <button className="ed-btn ed-primary" disabled={busy || !camper || code.length !== 8}>
-        {busy ? 'Checking…' : 'Confirm ID and admit'}
-      </button>
+      {!opened && accessOpen && <button className="ed-btn ed-primary" disabled={Boolean(busy)} onClick={() => run('open')}>{busy === 'open' ? 'Opening…' : 'Open hall'}</button>}
+      {opened && accessOpen && <button className="ed-btn" disabled={Boolean(busy)} onClick={() => run('rotate')}>New code</button>}
+      {opened && <button className="ed-btn ed-danger" disabled={Boolean(busy)} onClick={() => run('close')}>Close hall</button>}
+      <button className="ed-btn" disabled={Boolean(busy)} onClick={() => run('status')}>{busy === 'status' ? 'Checking…' : 'Refresh code'}</button>
     </div>
-    {message && <p role="status">{message}</p>}
-  </form>
+    {message && <p role="alert">{message}</p>}
+  </section>
 }
 
 function ReportButton({ exam, entry }) {
