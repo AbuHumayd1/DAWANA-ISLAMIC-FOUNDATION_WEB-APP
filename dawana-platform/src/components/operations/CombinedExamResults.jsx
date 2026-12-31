@@ -1,3 +1,4 @@
+import BulkExamMarks from "./BulkExamMarks.jsx"
 import { useEffect, useRef, useState } from 'react'
 import { getOperationsData, postOperationsData } from '../../services/operationsApi'
 import { downloadExamReport } from '../../services/examReport'
@@ -302,6 +303,7 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
         <button className="ed-btn ed-primary" disabled={!valid || Boolean(busy)} onClick={saveConfig}>{revising ? 'Start revised report' : 'Save assessments'}</button>
       </section>}
       {data.version > 0 && <>
+        <BulkExamMarks group={Number(group)} version={data.version} components={data.oral_components} disabled={Boolean(busy) || hasDrafts || configuration} onSaved={refresh}/>
         <label>Find camper<input type="search" placeholder="Camper name" value={search} onChange={e => setSearch(e.target.value)}/></label>
         <div className="ed-grade-rows">{data.rows.filter(row => row.name.toLowerCase().includes(search.trim().toLowerCase())).map(row =>
           <GradeRow key={group + ':' + row.participant + ':' + (row.released ? 'released' : 'draft')} row={row} components={data.oral_components} busy={Boolean(busy)} save={save} pdf={pdf}

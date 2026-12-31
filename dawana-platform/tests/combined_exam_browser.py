@@ -188,3 +188,8 @@ with sync_playwright() as p:
         print(f"PASS {width}px: subject mapping, weighted /100, oral zero, explicit revision, private staff PDF and released camper PDF")
         page.close()
     browser.close()
+
+# Also validate the independent bulk marks operation on the same browser gate.
+import runpy
+from pathlib import Path
+runpy.run_path(str(Path(__file__).with_name("bulk_exam_browser.py")), run_name="__main__")

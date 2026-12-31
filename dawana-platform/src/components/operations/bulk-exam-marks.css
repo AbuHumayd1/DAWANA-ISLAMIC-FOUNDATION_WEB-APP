@@ -1,0 +1,15 @@
+.exam-desk .ed-bulk-marks {display:grid;gap:12px;padding:14px 0;border-bottom:1px solid var(--ed-line)}
+.exam-desk .ed-bulk-body {display:grid;gap:12px}
+.exam-desk .ed-bulk-select {border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;font-size:14px}
+.exam-desk .ed-bulk-select legend {font-weight:650;margin-bottom:8px}
+.exam-desk .ed-bulk-select label {display:inline-flex;gap:6px;align-items:center;font-weight:500}
+.exam-desk .ed-bulk-select input {width:17px;height:17px;accent-color:var(--ed-green)}
+.exam-desk .ed-bulk-body .ed-actions label {max-width:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.exam-desk .ed-bulk-body input[type=file] {max-width:100%;font-size:13px}
+.exam-desk .ed-bulk-preview {overflow:auto;max-height:340px;border-radius:10px;background:var(--ops-ex-canvas)}
+.exam-desk .ed-bulk-preview table {width:100%;table-layout:auto}
+.exam-desk .ed-bulk-preview th {position:sticky;top:0;background:var(--ops-ex-surface)}
+.exam-desk .ed-bulk-preview :is(th,td) {padding:10px;border-bottom:1px solid var(--ed-line)}
+.exam-desk .ed-bulk-preview td {vertical-align:top}
+.exam-desk .ed-bulk-preview td div {margin:0 0 4px}
+@media print {.ed-bulk-marks {display:none!important}}
