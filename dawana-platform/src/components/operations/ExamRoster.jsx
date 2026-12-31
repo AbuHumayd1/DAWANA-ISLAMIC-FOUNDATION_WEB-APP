@@ -232,6 +232,7 @@ export default function ExamRoster() {
               <button className="ed-btn" onClick={() => setCombined(true)}>Combine CBT &amp; oral marks</button>
             </div>}
             {data?.rows && linked && <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />}
+            {data?.rows && linked.open !== false && <ExamOnlyAccess key={exam} row={linked} />}
             {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
             {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
             {data === null && <p role="status">Checking exam entries…</p>}
@@ -351,6 +352,55 @@ function SharedHall({ exam, accessOpen }) {
       <button className="ed-btn" disabled={Boolean(busy)} onClick={() => run('status')}>{busy === 'status' ? 'Checking…' : 'Refresh code'}</button>
     </div>
     {message && <p role="alert">{message}</p>}
+  </section>
+}
+
+function ExamOnlyAccess({ row }) {
+  const [active, setActive] = useState(Boolean(row.exam_only_enabled))
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const pending = useRef(null)
+  const input = useRef(null)
+  const url = 'https://madaar.pages.dev/take-exam/dic?exam=' + row.exam
+  useEffect(() => {
+    setActive(Boolean(row.exam_only_enabled))
+  }, [row.exam_only_enabled])
+  useEffect(() => {
+    const clear = () => { pending.current?.abort(); pending.current = null; setActive(false); setBusy(false); setNotice('') }
+    window.addEventListener('operations-private-cleared', clear)
+    window.addEventListener('operations-session-expired', clear)
+    window.addEventListener('pagehide', clear)
+    return () => { pending.current?.abort(); window.removeEventListener('operations-private-cleared', clear); window.removeEventListener('operations-session-expired', clear); window.removeEventListener('pagehide', clear) }
+  }, [row.exam])
+  async function change() {
+    if (pending.current) return
+    if (!window.confirm(active ? 'Disable camper-ID exam entry?' : 'Enable camper-ID and hall-code entry? Verify camper IDs in person before announcing the code. Individual CBT results will be held.')) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true); setNotice('')
+    try {
+      const result = await postOperationsData('/exams/', { action: 'exam_only_access', exam: row.exam, operation: active ? 'disable' : 'enable', confirmed: true }, { signal: controller.signal, reuseCsrf: true })
+      if (!controller.signal.aborted) setActive(result.enabled === true)
+    } catch {
+      if (!controller.signal.aborted) setNotice('Could not confirm the change. Refresh before trying again.')
+    } finally {
+      if (pending.current === controller) { pending.current = null; setBusy(false) }
+    }
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setNotice('Exam link copied.') }
+    catch { input.current?.select(); setNotice('Select and copy the exam link.') }
+  }
+  return <section className="ed-hall ed-screen" aria-label="Exam-only entry">
+    <h3>Exam-only entry</h3>
+    <p>Camper ID + hall code. No portal password.</p>
+    <button className={'ed-btn ' + (active ? '' : 'ed-primary')} disabled={busy} onClick={change}>{active ? 'Disable exam-only entry' : 'Enable exam-only entry'}</button>
+    {active && <>
+      <label>Exam link<input ref={input} value={url} readOnly onFocus={event => event.target.select()}/></label>
+      <div className="ed-actions"><button className="ed-btn ed-primary" onClick={copy}>Copy exam-only link</button><a className="ed-btn" href={url} target="_blank" rel="noreferrer">Open link</a></div>
+      <p>Open the hall above and verify IDs in person.</p>
+    </>}
+    {notice && <p role="status">{notice}</p>}
   </section>
 }
 

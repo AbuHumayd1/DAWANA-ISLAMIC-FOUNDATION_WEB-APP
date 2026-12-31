@@ -41,6 +41,9 @@ with sync_playwright() as p:
                         return route.fulfill(json={"hall_open": state["hall_open"],
                             "hall_code": "01234" if state["hall_open"] else None,
                             "hall_expires_at": (datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat() if state["hall_open"] else None})
+                    if body["action"] == "exam_only_access":
+                        state["exam_only"] = body["operation"] == "enable"
+                        return route.fulfill(json={"enabled": state["exam_only"], "url": "https://madaar.pages.dev/take-exam/dic?exam=5" if state["exam_only"] else None})
                     if body["action"] == "delete":
                         state["deleted"] = True
                         return route.fulfill(json={"deleted": True})
@@ -87,6 +90,15 @@ with sync_playwright() as p:
             print("Staff page:", page.locator("body").inner_text())
             raise
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
+        expect(page.get_by_role("button", name="Enable exam-only entry")).to_be_visible()
+        page.once("dialog", lambda dlg: dlg.accept())
+        page.get_by_role("button", name="Enable exam-only entry").click()
+        expect(page.get_by_label("Exam link")).to_have_value("https://madaar.pages.dev/take-exam/dic?exam=5")
+        expect(page.get_by_role("button", name="Copy exam-only link")).to_be_visible()
+        page.once("dialog", lambda dlg: dlg.accept())
+        page.get_by_role("button", name="Disable exam-only entry").click()
+        expect(page.get_by_role("button", name="Copy exam-only link")).to_have_count(0)
+        assert [c["operation"] for c in commands if c["action"] == "exam_only_access"] == ["enable", "disable"]
         page.get_by_role("button", name="Open hall").click()
         expect(page.get_by_text("01234", exact=True)).to_be_visible()
         page.get_by_role("button", name="New code").click()
