@@ -221,8 +221,9 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
     const validSettings = name.trim() && Number.isInteger(Number(count)) && count>=1 && count<=50 && seconds>=5 && seconds<=3600 &&
       accuracyPoints>=1 && accuracyPoints<=1000 && speedPoints!=='' && speedPoints>=0 && speedPoints<=1000
     const needsTarget = (mode==='classroom'&&!classId) || (mode==='intermission'&&!parent)
-    if(gameTopic===null)return <Card title="Choose a game" className="cc-kahoot-setup"><KahootTiles choose={(topic,title)=>{setGameTopic(topic);setName(title)}}/></Card>
-    return <><Card title={name||'New game'} className="cc-kahoot-setup">
+    if(gameTopic===null)return <section className="cc-kahoot-picker" aria-labelledby="cc-kahoot-picker-title"><h2 id="cc-kahoot-picker-title">Choose a game</h2><KahootTiles choose={(topic,title)=>{setGameTopic(topic);setName(title)}}/></section>
+    const withUpload=Boolean(canUpload&&bankBase&&gameTopic&&gameTopic!=='mixed')
+    return <div className={'cc-kahoot-create-workspace'+(withUpload?' cc-kahoot-create-with-upload':'')}><Card title={name||'New game'} className="cc-kahoot-setup">
       <Btn onClick={()=>{setGameTopic(null);setLiveDifficulty('')}}>Choose another game</Btn>
       <form onSubmit={submit}>
         <fieldset className="cc-mode-set">
@@ -274,7 +275,7 @@ function CreateEvent({ initialParent, kind, roster, events, create, editingGame,
         </details>
         <Btn type="submit" primary disabled={busy||shortOnQuestions||needsTarget||!validSettings}>{busy?'Opening lobby…':'Open lobby'}</Btn>
       </form>
-    </Card>{canUpload&&<KahootPapers key={bankBase+'|'+gameTopic} topic={gameTopic} bank={bankBase} canApprove={canApprove} onSaved={onUploaded}/>}</>
+    </Card>{canUpload&&<KahootPapers key={bankBase+'|'+gameTopic} topic={gameTopic} bank={bankBase} canApprove={canApprove} onSaved={onUploaded}/>}</div>
   }
   return <Card title="Edit competition setup">
     <form onSubmit={submit}>
