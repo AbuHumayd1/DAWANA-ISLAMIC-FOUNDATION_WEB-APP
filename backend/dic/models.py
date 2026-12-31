@@ -1599,3 +1599,5 @@ class AdditionalCampAttendee(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=('edition','name_key'), condition=Q(voided_at__isnull=True), name='dic_additional_attendee_active_name_unique')]
+
+from .exam_result_models import ExamProgramme, ExamProgrammeMark  # noqa: E402,F401

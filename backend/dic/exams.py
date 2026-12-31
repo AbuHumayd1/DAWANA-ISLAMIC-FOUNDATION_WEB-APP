@@ -66,7 +66,7 @@ def exchange(command):
     try:
         response = requests.post(url, data=body, timeout=(3, 48 if command["action"] == "paper" else 8), allow_redirects=False, headers={
             "X-Portal": "dic", "X-Time": stamp, "X-Signature": signature, "Content-Type": "application/json"})
-        if command["action"] in ("paper", "retire", "enter", "hall_code") and response.status_code == 400:
+        if command["action"] in ("paper", "retire", "enter", "hall_code", "result_policy", "assessment_roster") and response.status_code == 400:
             error = response.json()
             detail = error.get("detail") if isinstance(error, dict) else None
             raise ValidationError({"detail": detail if isinstance(detail, str) else "Check the paper and settings."})
@@ -84,7 +84,7 @@ def exchange(command):
         raise ExamUnavailable()
 
 
-def eligible(request, item_id):
+def exam_identity(request, item_id):
     grant = authorized_grant(request)
     item = RegistrationOrderItem.objects.select_related("participant", "order__edition").filter(
         pk=item_id, order_id__in=[order.pk for order in grant.authorized_orders]
@@ -96,17 +96,22 @@ def eligible(request, item_id):
     if enrollment is None:
         enrollment = CampEnrollment(participant=item.participant, edition=edition, source_item=item)
     if enrollment.source_item_id != item.pk or not operational_eligibility(enrollment)["eligible"]:
-        return item, {}
+        return item, None
     class_id = AcademicAssignment.objects.filter(edition=edition, participant=item.participant,
         academic_class__edition=edition, academic_class__active=True).values_list("academic_class_id", flat=True).first()
+    return item, class_id
+
+
+def eligible(request, item_id):
+    item, class_id = exam_identity(request, item_id)
     return item, {k: row for k, row in offerings().items()
-                  if row["class"] == class_id and row["edition"] == edition.pk}
+                  if row["class"] == class_id and row["edition"] == item.order.edition_id}
 
 
 class ExamCommand(serializers.Serializer):
     item = serializers.IntegerField(min_value=1, max_value=2**63-1)
-    exam = serializers.IntegerField(min_value=1, max_value=2**63-1)
-    action = serializers.ChoiceField(choices=("status", "register", "launch", "report"))
+    exam = serializers.IntegerField(min_value=1, max_value=2**63-1, required=False)
+    action = serializers.ChoiceField(choices=("status", "register", "launch", "report", "combined_report"))
 
 
 def projection(data):
@@ -144,20 +149,40 @@ class CamperExams(PortalView):
                 raise ValueError()
         except ValueError:
             raise NotFound()
-        _, exams = eligible(request, item_id)
-        return Response({"exams": [{"exam": k, "title": row["title"],
-            "open": row.get("open", True)} for k, row in exams.items()]})
+        from .exam_results import camper_combined, paper_hidden
+        item, class_id = exam_identity(request, item_id)
+        exams = {k: row for k, row in offerings().items()
+                 if row["class"] == class_id and row["edition"] == item.order.edition_id}
+        payload = {"exams": [{"exam": k, "title": row["title"], "open": row.get("open", True),
+            **({"results_held": True} if paper_hidden(k, class_id) else {})} for k, row in exams.items()]}
+        combined = camper_combined(item, class_id)
+        if combined is not None:
+            payload["combined"] = combined
+        return Response(payload)
 
     def post(self, request):
         form = ExamCommand(data=request.data)
         form.is_valid(raise_exception=True)
         values = form.validated_data
-        item, exams = eligible(request, values["item"])
-        if values["exam"] not in exams:
+        from .exam_results import camper_combined, paper_hidden, subject
+        item, class_id = exam_identity(request, values["item"])
+        if values["action"] == "combined_report":
+            from .exam_report import combined_report
+            combined = camper_combined(item, class_id)
+            if not combined or combined["state"] != "released":
+                raise NotFound()
+            result = combined["result"]
+            return combined_report([{"name": result["name"], "result": result, "released": True}],
+                                   result["class"], result["year"], individual=True)
+        exams = {k: row for k, row in offerings().items()
+                 if row["class"] == class_id and row["edition"] == item.order.edition_id}
+        if values.get("exam") not in exams:
             raise NotFound()
-        subject = hashlib.sha256(f"dic-v1:{item.order.edition_id}:{item.participant_id}".encode()).hexdigest()
-        command = {"subject": subject, "exam": values["exam"], "action": values["action"]}
+        held = paper_hidden(values["exam"], class_id)
+        command = {"subject": subject(item.order.edition_id, item.participant_id), "exam": values["exam"], "action": values["action"]}
         if command["action"] == "report":
+            if held:
+                raise NotFound()
             row = exchange({**command, "action": "status"})
             return report_response(exams[values["exam"]], item.participant.full_name, row)
         if command["action"] == "register":
@@ -178,6 +203,8 @@ class CamperExams(PortalView):
                 raise ExamUnavailable()
             return Response({"url": player + "/take-exam/portal#" + ticket})
         data = exchange(command)
+        if held:
+            data["result"] = None
         if data.get("state") == "open" and not exams[values["exam"]].get("open", True):
             data["state"] = "closed"
         availability = data.get("availability") or {}
@@ -212,6 +239,25 @@ class ExamRoster(OperationsBaseView):
             raise PermissionDenied()
 
     def post(self, request):
+        if isinstance(request.data, dict) and request.data.get("action") in ("result_policy", "print_scores"):
+            exam = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data.get("exam"))
+            binding = offerings().get(exam)
+            if not binding:
+                raise NotFound()
+            from .exam_results import result_policy, raw_roster
+            if request.data["action"] == "result_policy":
+                operation = serializers.ChoiceField(choices=("status", "hold")).run_validation(request.data.get("operation"))
+                return Response({"held": result_policy(request, exam, operation)})
+            from .exam_report import combined_report
+            group = AcademicClass.objects.select_related("edition").get(pk=binding["class"], edition_id=binding["edition"])
+            roster = raw_roster(request, exam)
+            rows = []
+            for row in roster["rows"]:
+                grade = row.get("result") or {}
+                score = {"components": [{"name": binding["title"], "kind": "CBT", "marks": grade.get("marks"), "total": grade.get("total")}],
+                         **{key: grade.get(key) for key in ("marks", "total", "percentage")}}
+                rows.append({"name": row["name"], "result": score, "released": False})
+            return combined_report(rows, group.name, group.edition.year, private=True, title=binding["title"])
         if isinstance(request.data, dict) and request.data.get("action") == "hall_code":
             return self.hall_code(request)
         if isinstance(request.data, dict) and request.data.get("action") == "delete":
@@ -296,6 +342,9 @@ class ExamRoster(OperationsBaseView):
             raise NotFound()
         if binding.get("deleted"):
             return Response({"deleted": True})
+        from .exam_result_models import ExamProgramme
+        if any(exam in papers for papers in ExamProgramme.objects.filter(group_id=binding["class"]).values_list("papers", flat=True)):
+            raise ValidationError("Remove this unused paper from the combined result configuration first.")
         # Madaar holds the authoritative attempt lock and refuses deletion if
         # anyone has started. Keep the audit record, then hide the binding.
         result = exchange({"action": "retire", "exam": exam, "officer": request.user.pk})
@@ -324,7 +373,7 @@ class ExamRoster(OperationsBaseView):
         paper = {key: request.data.get(key) for key in (
             "action", "title", "questions", "minutes", "starts", "ends", "release", "request_id", "reviewed")}
         # Include the binding and officer in Madaar's retry fingerprint, never accept client identity.
-        paper.update(group=group.pk, edition=group.edition_id, officer=request.user.pk)
+        paper.update(group=group.pk, edition=group.edition_id, officer=request.user.pk, release="manual")
         result = exchange({"action": "paper", "paper": paper})
         exam = result.get("exam")
         if (type(exam) is not int or exam <= 0 or not isinstance(result.get("title"), str)
@@ -343,6 +392,12 @@ class ExamRoster(OperationsBaseView):
             if not existing:
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
+            # DIC paper publication explicitly uses the partner's manual/held
+            # policy; retain a local fail-closed audit even before configuration.
+            from .exam_results import paper_held
+            if not paper_held(exam):
+                DICAdminAuditEvent.objects.create(actor=request.user, action="exam.hold_result",
+                    target_type="madaar_exam", target_id=str(exam), details={"held": True})
         return Response({**row, "count": result["count"]})
 
     def entry_command(self, request):
@@ -354,11 +409,12 @@ class ExamRoster(OperationsBaseView):
         if not binding:
             raise NotFound()
         if data["action"] == "report":
-            roster = exchange({"exam": exam, "action": "roster"})
+            from .exam_results import raw_roster
+            roster = raw_roster(request, exam)
             row = next((r for r in roster.get("rows", []) if r.get("entry") == entry), None)
             if not row:
                 raise NotFound()
-            return report_response(binding, row["name"], row)
+            return report_response(binding, row["name"], row, private=True)
         if request.data.get("confirmed") is not True or not data.get("code"):
             raise ValidationError("Verify the camper ID and device in person.")
         until = exchange({**data, "officer": request.user.pk}).get("until")
@@ -382,8 +438,7 @@ class ExamRoster(OperationsBaseView):
             raise NotFound()
         if exam not in exams:
             raise NotFound()
-        data = exchange({"exam": exam, "action": "roster"})
-        if not isinstance(data.get("rows"), list):
-            raise ExamUnavailable()
-        return Response({"title": data.get("title"), "can_delete": data.get("can_delete") is True, "rows": [
+        from .exam_results import raw_roster
+        data = raw_roster(request, exam)
+        return Response({"title": data.get("title"), "held": data.get("held"), "can_delete": data.get("can_delete") is True, "rows": [
             {"name": row["name"], **({"entry": row["entry"]} if row.get("entry") else {}), **projection(row)} for row in data["rows"]]})

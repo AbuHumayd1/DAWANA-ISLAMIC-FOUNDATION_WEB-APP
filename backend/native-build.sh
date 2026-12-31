@@ -5,6 +5,14 @@ cd "$(dirname "$0")/.."
 cd backend
 # Deliberately failed, owner-gated one-time schema application. This NEVER
 # promotes the candidate; it preserves the currently live web service.
+if [[ "${DAWANA_EXAM_PROGRAMME_APPROVAL:-}" == 'APPROVE-DAWANA-DIC2026-EXAM-PROGRAMME' ]]; then
+  if ! python -B -m config.dic2026_exam_programme; then
+    echo '[dic-exam-programme] STOP: migration unverified; old runtime retained.' >&2
+    exit 1
+  fi
+  echo '[dic-exam-programme] APPLICATION VERIFIED: deliberately failing build; old runtime retained.' >&2
+  exit 1
+fi
 if [[ "${DAWANA_FINANCE_LEDGER_APPROVAL:-}" == 'APPROVE-DAWANA-DIC-FINANCE-0002' ]]; then
   if ! python -B -m config.dic_finance_0002_migration; then
     echo '[dic-finance-0002] STOP: migration unverified; old runtime retained.' >&2

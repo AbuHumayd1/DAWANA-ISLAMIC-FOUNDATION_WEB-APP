@@ -303,7 +303,7 @@ class PopulatedRecovery(TransactionTestCase):
         pending = [((m.app_label,m.name),reverse) for m,reverse in
                    executor.migration_plan(executor.loader.graph.leaf_nodes())]
         from config.dic_camp_libraries_migrations import BLOBS
-        expected = [(('dic','0052_camper_recovery_permission'),False)] + [(key,False) for key in BLOBS]
+        expected = [(('dic','0052_camper_recovery_permission'),False), (('dic','0053_exam_programme'),False)] + [(key,False) for key in BLOBS]
         self.assertEqual(pending,expected)
         before = set(executor.loader.applied_migrations)
         for mode in ('inspect','apply','verify'):
@@ -326,7 +326,7 @@ class PopulatedRecovery(TransactionTestCase):
         executor.migrate([('dic','0052_camper_recovery_permission'),('dic_competitions','0001_initial')])
         executor=self.factory(self.connection)
         plan=[((m.app_label,m.name),reverse) for m,reverse in executor.migration_plan(executor.loader.graph.leaf_nodes())]
-        self.assertEqual(plan,[(key,False) for key in BLOBS])
+        self.assertEqual(plan,[(('dic','0053_exam_programme'),False)] + [(key,False) for key in BLOBS])
         before=set(executor.loader.applied_migrations)
         for mode in ('inspect','apply','verify'):
             with self.subTest(mode=mode),self.assertRaisesRegex(recovery.Stop,'UNRELATED_OR_MISSING_PENDING_PLAN'):

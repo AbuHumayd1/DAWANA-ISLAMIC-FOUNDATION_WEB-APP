@@ -107,7 +107,7 @@ export default function PaperWizard({ send, groups, onPublished }) {
     wait('Publishing…'); warn('')
     try {
       const response = await send({ action: 'publish', request_id: requestId, title, minutes: Number(minutes),
-        starts: new Date(starts).toISOString(), ends: new Date(ends).toISOString(), release, candidates,
+        starts: new Date(starts).toISOString(), ends: new Date(ends).toISOString(), release: groups ? "manual" : release, candidates,
         reviewed, questions: rows.map(({text, options, answers}) => ({text, options, answers})),
         ...(groups ? { group: Number(group) } : {}) }, controller.signal)
       if (!controller.signal.aborted) {
@@ -161,10 +161,10 @@ export default function PaperWizard({ send, groups, onPublished }) {
         <label>Exam title<input required maxLength={190} value={title} onChange={e => { confirm(false); setTitle(e.target.value) }}/></label>
         <div className="pw-grid">
           <label>Duration in minutes<input required type="number" min="1" max="1440" value={minutes} onChange={e => { confirm(false); duration(e.target.value) }}/></label>
-          <label>Release results<select value={release} onChange={e => { confirm(false); setRelease(e.target.value) }}>
+          {groups ? <label>Results<small>Hold until final combined release</small></label> : <label>Release results<select value={release} onChange={e => { confirm(false); setRelease(e.target.value) }}>
             <option value="manual">After approval in Madaar</option>
             <option value="immediate">After automatic marking</option>
-          </select></label>
+          </select></label>}
           <label>Opens<input required type="datetime-local" value={starts} onChange={e => { confirm(false); setStart(e.target.value) }}/></label>
           <label>Closes<input required type="datetime-local" value={ends} onChange={e => { confirm(false); setEnd(e.target.value) }}/></label>
         </div>
