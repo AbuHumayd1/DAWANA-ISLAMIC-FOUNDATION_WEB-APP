@@ -129,3 +129,23 @@
   .ed-oral-field { grid-template-columns:1fr 1fr; }
   .ed-oral-field > button { grid-column:1 / -1; }
 }
+
+.ed-subject-map { display:grid; gap:12px; background:var(--ops-ex-surface); padding:12px; border-radius:10px; }
+.ed-subject-range { display:grid; grid-template-columns:2fr 1fr 1fr auto; gap:8px; align-items:end; }
+.ed-manual-assessment { grid-template-columns:1fr .8fr 1.4fr .8fr auto; }
+.ed-question-preview summary,.ed-grade-scale summary { background:var(--ed-tint); padding:10px!important; border-radius:8px; color:var(--ed-ink)!important; }
+.ops-app.ops-executive .exam-desk :is(.ed-question-preview,.ed-grade-scale) summary { color:var(--ed-ink)!important; }
+.ed-question-preview ol { max-height:260px; overflow:auto; padding:8px 22px; color:var(--ed-ink); }
+.ed-question-preview li { font-size:13px; overflow-wrap:anywhere; }
+.ed-grade-scale > div { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; margin-block:10px; }
+.ed-gradebook .ed-mapping-confirm { display:flex; align-items:center; gap:10px; }
+.ed-overall-score { font-size:1.06rem; color:var(--ed-green); white-space:nowrap; }
+.ed-mini-subjects { display:grid; text-align:right; gap:2px; }
+.ed-grade-total > small { opacity:.7; }
+@container (max-width:720px) {
+  .ed-subject-range { grid-template-columns:1fr 1fr; }
+  .ed-subject-range > label:first-child,.ed-subject-range > button { grid-column:1 / -1; }
+  .ed-manual-assessment { grid-template-columns:1fr 1fr; }
+  .ed-grade-scale > div { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .ed-mini-subjects { text-align:left; grid-column:1 / -1; grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

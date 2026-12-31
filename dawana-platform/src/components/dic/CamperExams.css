@@ -42,3 +42,9 @@
 .cp-result-breakdown > div { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .cp-result-breakdown strong { flex-shrink:0; }
 .cp-final-result .cp-exam-primary { justify-self:start; }
+
+.cp-final-summary { display:flex; align-items:stretch; gap:14px; padding:14px; border-radius:12px; background:var(--cp-soft,rgba(16,62,48,.08)); }
+.cp-final-summary > div { display:grid; flex:1; gap:4px; }
+.cp-final-summary > div.cp-final-grade { flex:none; min-width:64px; text-align:center; }
+.cp-final-grade strong { font-size:1.6rem; }
+.cp-result-breakdown span small { display:block; opacity:.75; font-size:.72rem; line-height:1.6; }

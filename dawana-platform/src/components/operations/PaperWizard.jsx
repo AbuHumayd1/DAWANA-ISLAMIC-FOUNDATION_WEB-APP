@@ -27,7 +27,7 @@ function Question({ item, change, remove, index }) {
     change({ options: item.options.filter((_, j) => j !== i), answers: item.answers.filter(j => j !== i).map(j => j > i ? j-1 : j) })
   }
   return <div className="pw-item">
-    <strong>{index + 1} · {item.file} · Q{item.number}</strong>
+    <strong>{index + 1} · {item.file} · Q{item.number}{item.section ? " · " + item.section : ""}</strong>
     {!!item.notes.length && <small>Import notes · {item.notes.join(' · ')}</small>}
     <textarea aria-label={'Question ' + (index + 1)} dir="auto" value={item.text} onChange={e => change({ text: e.target.value })}/>
     {item.options.map((o, i) => <div className="pw-option" key={i}>
@@ -108,7 +108,7 @@ export default function PaperWizard({ send, groups, onPublished }) {
     try {
       const response = await send({ action: 'publish', request_id: requestId, title, minutes: Number(minutes),
         starts: new Date(starts).toISOString(), ends: new Date(ends).toISOString(), release: groups ? "manual" : release, candidates,
-        reviewed, questions: rows.map(({text, options, answers}) => ({text, options, answers})),
+        reviewed, questions: rows.map(({text, options, answers, section}) => ({text, options, answers, ...(section ? {section} : {})})),
         ...(groups ? { group: Number(group) } : {}) }, controller.signal)
       if (!controller.signal.aborted) {
         done(response); onPublished?.(response); setRows([]); setNames('')
