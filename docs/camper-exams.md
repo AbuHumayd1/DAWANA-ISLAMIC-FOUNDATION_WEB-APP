@@ -100,3 +100,45 @@ review; if another administrator changes the programme version, refresh manually
 to review it. Class performance shows averages of graded subjects and complete
 reports only. Suggested name matches require a deliberate selection and a second
 server-validated preview; they are never imported on similarity alone.
+
+### Compiled result sheets and assessment weights
+
+In Academic Report Centre, select the class, configure assessment subjects/types
+(including Practical), then choose **Assessment percentages (total 100%)** to
+allocate exact weights to each paper and manual assessment. A paper is weighted
+once even if its reliable canonical question classifications provide multiple
+subject grades. The **Use combined CBT only** option is explicit, server-validated
+and does not infer subject scores. The one-paper DIC 2026 setup button offers
+90/70/50 CBT maxima and the requested class weights for review before saving.
+Existing published configurations remain locked.
+
+Use **Import assessment results** → **Compiled class result sheet** to upload
+the class-named worksheet from a multi-tab consolidated XLSX or class-separated
+ranked text PDF. Select recalculation (default) or preservation of imported final
+score/grade/position/remark. Cached spreadsheet formula results are reference
+values only; raw mark/identity formulas are rejected, no formulas are executed.
+The server shows conflicts against the signed Madaar roster and projected grade
+and position; imported CBT marks cannot overwrite Madaar. Pending marks stay
+pending, and an imported final cannot make an incomplete underlying assessment
+ready for release. Imported final values stop applying if their evidence or
+grading configuration changes. Confirm the signed, short-lived preview to save
+private data, then use the existing explicit report release action.
+
+Exact identity/confirmed aliases are resolved in the selected class; spelling,
+reversed names, and Arabic/Latin phonetic suggestions are not automatically
+assigned. The correction selector can associate an original alias with a
+verified roster ID; its confirmed alias is retained in the mark history within
+that class. Use pasted tabular names/marks or manual entry for uncertain scans.
+JPEG, PNG and WebP OCR is local and requires the `tesseract` executable and
+English training data on the backend host. The parser accepts clearly separated
+header/columns only, with size and timeout limits, and always presents a review.
+If unavailable or ambiguous, paste a transcribed table; scanned PDFs need
+transcription or conversion to images. Legacy binary .doc/.xls are not supported.
+No external OCR services are used.
+
+Class rankings use competition ranking (1, 1, 3); incomplete records have no
+rank. The class PDF includes each assessment, subject summaries, grade, position
+and remark; Excel includes assessment raw/max columns and a separate Pending
+sheet. Existing released snapshots are immutable, so earlier issued positions
+are not silently changed when later results arrive. The same branded individual
+PDF and Camper Portal download are used for all releases.

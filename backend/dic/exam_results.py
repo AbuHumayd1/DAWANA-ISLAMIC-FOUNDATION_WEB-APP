@@ -164,13 +164,16 @@ def get_workspace(request, group, plan):
             unavailable.append(str(exam))
             continue
         try:
-            data = raw_roster(request, exam, breakdown=mapped)
-            if mapped:
+            mapping = configuration["mappings"].get(str(exam), {})
+            breakdown = mapped and not mapping.get("combined")
+            data = raw_roster(request, exam, breakdown=breakdown)
+            if breakdown:
                 questions, digest = exam_subjects.question_metadata(data)
                 mapping = configuration["mappings"].get(str(exam), {})
                 if digest != mapping.get("digest") or set(mapping.get("question_subjects", {})) != {str(q["id"]) for q in questions}:
                     raise ExamUnavailable()
-                question_lists[exam] = questions
+                if questions is not None:
+                    question_lists[exam] = questions
         except ExamUnavailable:
             # An unavailable partner must never be mistaken for a zero grade.
             unavailable.append(papers[exam]["title"])
@@ -199,7 +202,7 @@ def get_workspace(request, group, plan):
             except ValidationError:
                 continue
             score = (mark, total)
-            results[key] = exam_subjects.question_marks(row, questions, score) if mapped else score
+            results[key] = exam_subjects.question_marks(row, questions, score) if breakdown else score
         rosters[exam] = {key: score for key, score in results.items() if key not in duplicates}
 
     rows = []
@@ -235,15 +238,16 @@ def get_workspace(request, group, plan):
                             or Decimal(prior.get("marks") or "-1") != sum(Decimal(c["marks"]) for c in parts)
                             or Decimal(prior.get("total") or "-1") != sum(Decimal(c["total"]) for c in parts)):
                         parts = [{**c, "marks": None} for c in parts]
-                components.extend(parts)
+                components.extend([{**part, "weight_key": "paper:" + str(exam)} for part in parts])
             else:
-                components.append({"name": title, "kind": "CBT", **({"subject": "Unverified paper"} if mapped else {}),
+                components.append({"name": title, "kind": "CBT", **({"subject": configuration["mappings"].get(str(exam), {}).get("label", "Combined CBT")} if mapped else {}),
+                    "weight_key": "paper:" + str(exam),
                     "marks": fmt(score[0]) if score else None, "total": fmt(score[1]) if score else None})
         marks = record.marks if record else {}
         for component in oral:
             components.append({"name": component["name"], "kind": component.get("kind", "Oral"),
                 **({"subject": component.get("subject", component["name"])} if mapped else {}),
-                "marks": marks.get(component["id"]), "total": component["total"]})
+                "marks": marks.get(component["id"]), "total": component["total"], "weight_key": "manual:" + component["name"]})
         complete = bool(components) and all(c["marks"] is not None and c["total"] is not None for c in components)
         earned = sum((Decimal(c["marks"]) for c in components if c["marks"] is not None), Decimal(0))
         total = sum((Decimal(c["total"]) for c in components if c["total"] is not None), Decimal(0))
@@ -257,10 +261,38 @@ def get_workspace(request, group, plan):
             subjects = exam_subjects.summarize_subjects(components, scale, configuration.get("assessment_weights"))
             if configuration.get("grading_mode") == "subjects":
                 score100, grade = exam_subjects.overall_subject_grade(subjects, scale, configuration.get("subject_weights"))
+            if configuration.get("grading_mode") == "weighted":
+                # Canonical paper maxima must agree with the reviewed configuration.
+                for paper_id, maximum in configuration.get("paper_maxima", {}).items():
+                    parts = [c for c in components if c.get("weight_key") == "paper:" + paper_id]
+                    if not parts or any(c["total"] is None for c in parts) or sum(Decimal(c["total"]) for c in parts) != Decimal(maximum):
+                        for c in parts:
+                            c["marks"] = None
+                        complete = False
+                score100, grade = exam_subjects.weighted_grade(components, configuration["component_weights"], scale)
+                complete = complete and score100 is not None
+                subjects = exam_subjects.summarize_subjects(components, scale, configuration.get("assessment_weights"))
+                if not complete:
+                    result.update(marks=None, total=None)
+            for c in components:
+                if c["marks"] is not None and c["total"] is not None:
+                    c["percentage"], c["grade"] = exam_subjects.normalized_grade(Decimal(c["marks"]), Decimal(c["total"]), scale)
             result.update(report_version=2, revision=revision, score=score100, percentage=score100, grade=grade,
                           grade_scale=scale, subjects=subjects, grading_mode=configuration.get("grading_mode", "raw"),
                           remarks=exam_subjects.REMARKS.get(grade))
             if record:
+                imported = next((h["compiled"] for h in reversed(record.history) if "compiled" in h), None)
+                if imported:
+                    evidence = [[c.get("weight_key"), c["marks"], c["total"]] for c in components if c["kind"] == "CBT"]
+                    valid_import = imported.get("marks_snapshot") == record.marks and imported.get("cbt_evidence") == evidence and imported.get("configuration") == plan.papers
+                    result["import_review"] = {"strategy": imported["strategy"], "warnings": imported.get("warnings", []),
+                        "claimed_score": imported.get("score"), "claimed_grade": imported.get("grade"), "claimed_position": imported.get("position")}
+                    if not valid_import:
+                        result["import_review"]["warnings"] = [*result["import_review"]["warnings"], "Assessment evidence changed; imported final is no longer applied."]
+                    elif complete and imported["strategy"] == "preserve" and imported.get("score") is not None:
+                        result.update(score=imported["score"], percentage=imported["score"], grade=imported["grade"],
+                                      remarks=imported.get("remark") or exam_subjects.REMARKS.get(imported["grade"]),
+                                      grading_mode="imported", imported_position=imported.get("position"))
                 override = next((h["remarks"] for h in reversed(record.history) if "remarks" in h), None)
                 if override:
                     result["remarks"] = override
@@ -274,13 +306,15 @@ def get_workspace(request, group, plan):
         if pk not in people and record.released is not None:
             rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
                          "released": True, "oral_marks": record.marks, "historical": True})
+    rows = exam_subjects.rank_rows(rows, group.pk, publication_hash)
     return {"group": group.pk, "class": group.name, "year": group.edition.year, "version": plan.version if plan else 0,
             "papers": [{"exam": exam, "title": row["title"]} for exam, row in papers.items()],
             "selected": selected, "oral_components": oral, "rows": rows, "unavailable": unavailable,
             "subject_mode": mapped, "grade_scale": configuration["grade_scale"],
             "grading_mode": configuration.get("grading_mode", "raw") if plan else "subjects",
             "subject_weights": configuration.get("subject_weights", {}), "assessment_weights": configuration.get("assessment_weights", {}),
-            "paper_mappings": {key: {"digest": value["digest"], "ranges": value["ranges"]}
+            "component_weights": configuration.get("component_weights", {}), "paper_maxima": configuration.get("paper_maxima", {}),
+            "paper_mappings": {key: {"combined": True, "label": value["label"]} if value.get("combined") else {"digest": value["digest"], "ranges": value["ranges"]}
                                for key, value in configuration["mappings"].items()},
             "locked": any(r.released is not None and released_revision(r.released) == revision for r in saved.values()),
             "has_published": any(r.released is not None for r in saved.values()), "revision": revision,
@@ -362,6 +396,8 @@ class ExamResults(OperationsBaseView):
                     rows = [row for row in rows if row["participant"] in ids]
                     if len(rows) != len(ids):
                         raise NotFound()
+                if selection is None:
+                    rows = [row for row in rows if not row.get("historical")]
                 return (report_bundle if action == "pdf_bundle" else class_workbook)(rows, group.name, group.edition.year)
             person = request.data.get("participant")
             if person is not None:
@@ -370,7 +406,7 @@ class ExamResults(OperationsBaseView):
                 if not row:
                     raise NotFound()
                 return combined_report([row], group.name, group.edition.year, private=True, individual=True)
-            return combined_report(workspace["rows"], group.name, group.edition.year, private=True)
+            return combined_report([row for row in workspace["rows"] if not row.get("historical")], group.name, group.edition.year, private=True)
         with transaction.atomic():
             # Consistent order with class bindings. Serialize all draft and
             # release mutations, including concurrent first creation.
@@ -433,7 +469,7 @@ class ExamResults(OperationsBaseView):
                          "total": fmt(numeric(row.get("total"), positive=True))}
             if mapped:
                 component["subject"] = exam_subjects.subject_name(row.get("subject"))
-                component["kind"] = serializers.ChoiceField(choices=("Oral", "Written", "Manual")).run_validation(row.get("kind"))
+                component["kind"] = serializers.ChoiceField(choices=("Oral", "Written", "Practical", "Manual")).run_validation(row.get("kind"))
                 component["added_revision"] = existing[key].get("added_revision", old_revision) if key else revision
             components.append(component)
         if (len({c["id"] for c in components}) != len(components)
@@ -467,20 +503,32 @@ class ExamResults(OperationsBaseView):
                 raise ValidationError("Assign subjects to each selected CBT paper.")
             mappings = {}
             for exam in papers:
-                mappings[str(exam)] = exam_subjects.verified_mapping(raw_roster(request, exam, breakdown=True), supplied[str(exam)])
+                mapping = supplied[str(exam)]
+                if isinstance(mapping, dict) and mapping.get("combined") is True:
+                    mappings[str(exam)] = {"combined": True, "label": exam_subjects.subject_name(mapping.get("label", "Combined CBT"))}
+                else:
+                    mappings[str(exam)] = exam_subjects.verified_mapping(raw_roster(request, exam, breakdown=True), mapping)
             if published and existing_config["version"] == 2:
                 if scale != existing_config["grade_scale"] or mappings != existing_config["mappings"]:
                     raise ValidationError("Grade bands and CBT subject mappings are locked after first release.")
-            grading_mode = serializers.ChoiceField(choices=("subjects", "raw")).run_validation(
+            grading_mode = serializers.ChoiceField(choices=("subjects", "raw", "weighted")).run_validation(
                 request.data.get("grading_mode", existing_config.get("grading_mode", "raw") if published else "subjects"))
             subject_weights = exam_subjects.validate_weights(request.data.get("subject_weights", existing_config.get("subject_weights", {})))
             assessment_weights = exam_subjects.validate_weights(request.data.get("assessment_weights", existing_config.get("assessment_weights", {})), assessment=True)
+            component_weights = exam_subjects.component_weights(request.data.get("component_weights", {}), papers, components) if grading_mode == "weighted" else {}
+            supplied_maxima = request.data.get("paper_maxima", {})
+            if grading_mode == "weighted" and (not isinstance(supplied_maxima, dict) or set(supplied_maxima) != {str(p) for p in papers}):
+                raise ValidationError("Enter the maximum marks for every selected CBT paper.")
+            paper_maxima = {key: fmt(numeric(value, positive=True)) for key, value in supplied_maxima.items()} if grading_mode == "weighted" else {}
+            if published and (component_weights != existing_config.get("component_weights", {}) or paper_maxima != existing_config.get("paper_maxima", {})):
+                raise ValidationError("Assessment weights are locked after publication.")
             if published and (grading_mode != existing_config.get("grading_mode", "raw")
                     or subject_weights != existing_config.get("subject_weights", {})
                     or assessment_weights != existing_config.get("assessment_weights", {})):
                 raise ValidationError("Grading rules are locked after publication; withdraw affected reports first.")
             paper_config = {"version": 2, "revision": revision, "selected": papers, "mappings": mappings, "grade_scale": scale,
-                            "grading_mode": grading_mode, "subject_weights": subject_weights, "assessment_weights": assessment_weights}
+                            "grading_mode": grading_mode, "subject_weights": subject_weights, "assessment_weights": assessment_weights,
+                            "component_weights": component_weights, "paper_maxima": paper_maxima}
         # No local activation until every selected remote paper is verified held.
         for exam in papers:
             result_policy(request, exam, "hold")
@@ -491,7 +539,7 @@ class ExamResults(OperationsBaseView):
             plan.version += 1
             plan.save()
         audit(request, "configure_results", plan, papers=papers, oral_components=components,
-              **({"question_subjects": {key: value["ranges"] for key, value in mappings.items()}, "grade_scale": scale} if mapped else {}))
+              **({"question_subjects": {key: value.get("ranges", []) for key, value in mappings.items()}, "grade_scale": scale} if mapped else {}))
         return Response({"version": plan.version, "selected": papers, "oral_components": components})
 
     def save_marks(self, request, group, plan):
@@ -577,7 +625,8 @@ class ExamResults(OperationsBaseView):
         now = timezone.now()
         for pk in previews:
             record, _ = ExamProgrammeMark.objects.get_or_create(programme=plan, participant_id=participant_uuid(pk))
-            result = ready[pk]["result"]
+            result = dict(ready[pk]["result"])
+            result.pop("import_review", None)
             result["released_at"] = now.isoformat()
             result["report_reference"] = "DIC-{}-{}".format(group.edition.year, uuid4().hex[:16].upper())
             if record.released is not None:
