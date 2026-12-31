@@ -3,7 +3,7 @@ import hashlib
 import json
 import secrets
 from decimal import Decimal, InvalidOperation
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.db import transaction
 from django.utils import timezone
@@ -23,6 +23,19 @@ MAX_MARK = Decimal("10000")
 
 def subject(edition_id, participant_id):
     return hashlib.sha256(f"dic-v1:{edition_id}:{participant_id}".encode()).hexdigest()
+
+
+def participant_uuid(value):
+    """The participant primary key is a UUID, not an incremental integer."""
+    if not isinstance(value, str):
+        raise ValidationError("Choose a valid camper.")
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        raise ValidationError("Choose a valid camper.")
+    if str(parsed) != value:
+        raise ValidationError("Choose a valid camper.")
+    return parsed
 
 
 def numeric(value, maximum=MAX_MARK, positive=False):
@@ -107,7 +120,7 @@ def raw_roster(request, exam):
 
 
 def publication_hash(group_id, participant_id, result):
-    return hashlib.sha256(json.dumps([group_id, participant_id, result], sort_keys=True,
+    return hashlib.sha256(json.dumps([group_id, str(participant_id), result], sort_keys=True,
         ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -158,7 +171,7 @@ def get_workspace(request, group, plan):
     for pk, name in people.items():
         record = saved.get(pk)
         if record and record.released is not None:
-            rows.append({"participant": pk, "name": record.released["name"], "result": record.released,
+            rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
                          "released": True, "oral_marks": record.marks})
             continue
         components = []
@@ -177,14 +190,14 @@ def get_workspace(request, group, plan):
                   "components": components, "marks": fmt(earned) if complete else None,
                   "total": fmt(total) if complete else None,
                   "percentage": fmt((earned * 100 / total).quantize(Decimal(".01"))) if complete else None}
-        rows.append({"participant": pk, "name": name, "result": result, "released": False,
+        rows.append({"participant": str(pk), "name": name, "result": result, "released": False,
                      "oral_marks": marks, "ready": complete,
                      "preview": publication_hash(group.pk, pk, result) if complete else None})
     # Retain released history for staff even after a class change. Camper access
     # remains checked against the camper's current authorized identity/source.
     for pk, record in saved.items():
         if pk not in people and record.released is not None:
-            rows.append({"participant": pk, "name": record.released["name"], "result": record.released,
+            rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
                          "released": True, "oral_marks": record.marks, "historical": True})
     return {"group": group.pk, "class": group.name, "year": group.edition.year, "version": plan.version if plan else 0,
             "papers": [{"exam": exam, "title": row["title"]} for exam, row in papers.items()],
@@ -219,7 +232,7 @@ class ExamResults(OperationsBaseView):
             workspace = get_workspace(request, group, plan)
             person = request.data.get("participant")
             if person is not None:
-                person = serializers.IntegerField(min_value=1).run_validation(person)
+                person = str(participant_uuid(person))
                 row = next((r for r in workspace["rows"] if r["participant"] == person), None)
                 if not row:
                     raise NotFound()
@@ -289,7 +302,7 @@ class ExamResults(OperationsBaseView):
         return Response({"version": plan.version, "selected": papers, "oral_components": components})
 
     def save_marks(self, request, group, plan):
-        pk = serializers.IntegerField(min_value=1).run_validation(request.data.get("participant"))
+        pk = participant_uuid(request.data.get("participant"))
         if pk not in eligible_people(group):
             raise NotFound()
         incoming = request.data.get("marks")
@@ -328,7 +341,7 @@ class ExamResults(OperationsBaseView):
             raise ValidationError("The scores changed or are incomplete. Refresh the preview and try again.")
         now = timezone.now()
         for pk in previews:
-            record, _ = ExamProgrammeMark.objects.get_or_create(programme=plan, participant_id=int(pk))
+            record, _ = ExamProgrammeMark.objects.get_or_create(programme=plan, participant_id=participant_uuid(pk))
             result = ready[pk]["result"]
             result["released_at"] = now.isoformat()
             record.released, record.released_at, record.released_by = result, now, request.user

@@ -14,6 +14,7 @@ with sync_playwright() as p:
         page = browser.new_page(viewport={"width": width, "height": 844}, accept_downloads=True)
         state = {"held": False, "version": 0, "selected": [], "oral": [], "marks": {}, "released": False}
         commands = []
+        person = "12345678-1234-4234-8234-123456789abc"
         paper = {"exam": 5, "title": "Upper CBT", "class": 9, "open": True}
         group = {"id": 9, "name": "Upper", "year": 2026}
         pdf = {"pdf": base64.b64encode(b"%PDF-1.4\nsynthetic download test\n%%EOF").decode()}
@@ -28,7 +29,7 @@ with sync_playwright() as p:
             return {"group": 9, "class": "Upper", "year": 2026, "version": state["version"],
                     "papers": [{"exam": 5, "title": "Upper CBT"}], "selected": state["selected"],
                     "oral_components": state["oral"], "unavailable": [], "locked": state["released"],
-                    "rows": [{"participant": 4, "name": "Camper One", "result": result, "oral_marks": state["marks"],
+                    "rows": [{"participant": person, "name": "Camper One", "result": result, "oral_marks": state["marks"],
                               "released": state["released"], "ready": ready, "preview": "synthetic-preview" if ready else None}]}
         def handle(route):
             request = route.request
@@ -48,16 +49,17 @@ with sync_playwright() as p:
                     state["version"] += 1
                     state["held"] = True
                 elif action == "save_marks":
-                    assert body["marks"] == {"oral1": "0"}, body
+                    assert body["participant"] == person and body["marks"] == {"oral1": "0"}, body
                     state["marks"] = body["marks"]
                     state["version"] += 1
                     return route.fulfill(json={"version": state["version"], "oral_marks": state["marks"]})
                 elif action == "release":
-                    assert body["confirmed"] is True and body["previews"] == {"4": "synthetic-preview"}
+                    assert body["confirmed"] is True and body["previews"] == {person: "synthetic-preview"}
                     state["released"] = True
                     state["version"] += 1
                     return route.fulfill(json={"released": 1, "version": state["version"]})
                 elif action == "pdf":
+                    assert body.get("participant") in (None, person), body
                     return route.fulfill(json=pdf)
                 else:
                     raise AssertionError(body)
@@ -114,6 +116,10 @@ with sync_playwright() as p:
         with page.expect_download() as info:
             page.get_by_role("button", name="Download class PDF").click()
         assert info.value.path().read_bytes().startswith(b"%PDF")
+        with page.expect_download() as info:
+            page.get_by_role("button", name="PDF", exact=True).click()
+        assert info.value.path().read_bytes().startswith(b"%PDF")
+        assert commands[-1]["participant"] == person
         page.once("dialog", lambda d: d.dismiss())
         page.get_by_role("button", name="Review & release results").click()
         expect(page.get_by_text("Release cancelled.")).to_be_visible()

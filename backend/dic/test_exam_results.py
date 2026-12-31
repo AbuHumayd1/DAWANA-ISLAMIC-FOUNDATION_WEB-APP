@@ -77,8 +77,8 @@ class CombinedExamTests(PortalFixtures, TestCase):
         comp = data["oral_components"][0]["id"]
         self.assertEqual(self.get().status_code, 200)
         workspace = self.get().json()
-        self.assertEqual({row["participant"] for row in workspace["rows"]}, {i.participant_id for i in self.items})
-        row = next(r for r in workspace["rows"] if r["participant"] == self.item.participant_id)
+        self.assertEqual({row["participant"] for row in workspace["rows"]}, {str(i.participant_id) for i in self.items})
+        row = next(r for r in workspace["rows"] if r["participant"] == str(self.item.participant_id))
         self.assertEqual(row["result"]["components"][0]["marks"], "40")
         self.assertNotIn("Forged", row["name"])
         self.assertFalse(row["ready"])
@@ -87,14 +87,18 @@ class CombinedExamTests(PortalFixtures, TestCase):
         self.assertIsNone(self.camper_send("status", exam=37).json()["result"])
         self.assertEqual(self.camper_send("report", exam=37).status_code, 404)
         self.assertEqual(self.camper_send("combined_report").status_code, 404)
-        self.assertEqual(self.send("save_marks", 1, participant=self.unpaid.participant_id, marks={comp: "1"}).status_code, 404)
-        self.assertEqual(self.send("save_marks", 1, participant=self.item.participant_id, marks={comp: "21"}).status_code, 400)
-        saved = self.send("save_marks", 1, participant=self.item.participant_id, marks={comp: "0"})
+        self.assertEqual(self.send("save_marks", 1, participant=str(self.unpaid.participant_id), marks={comp: "1"}).status_code, 404)
+        self.assertEqual(self.send("save_marks", 1, participant=4, marks={comp: "1"}).status_code, 400)
+        self.assertEqual(self.send("save_marks", 1, participant="invalid-uuid", marks={comp: "1"}).status_code, 400)
+        self.assertEqual(self.send("pdf", 1, participant=str(self.unpaid.participant_id)).status_code, 404)
+        self.assertEqual(self.send("pdf", 1, participant=4).status_code, 400)
+        self.assertEqual(self.send("save_marks", 1, participant=str(self.item.participant_id), marks={comp: "21"}).status_code, 400)
+        saved = self.send("save_marks", 1, participant=str(self.item.participant_id), marks={comp: "0"})
         self.assertEqual(saved.status_code, 200, saved.content)
         self.assertEqual(saved.json()["oral_marks"][comp], "0")
-        self.assertEqual(self.send("save_marks", 1, participant=self.item.participant_id, marks={comp: "2"}).status_code, 400)
+        self.assertEqual(self.send("save_marks", 1, participant=str(self.item.participant_id), marks={comp: "2"}).status_code, 400)
         workspace = self.get().json()
-        row = next(r for r in workspace["rows"] if r["participant"] == self.item.participant_id)
+        row = next(r for r in workspace["rows"] if r["participant"] == str(self.item.participant_id))
         self.assertEqual((row["result"]["marks"], row["result"]["total"], row["result"]["percentage"]), ("40", "80", "50"))
         self.assertTrue(row["ready"])
         pdf = self.send("pdf", 2)
@@ -103,8 +107,16 @@ class CombinedExamTests(PortalFixtures, TestCase):
         self.assertIn("40 / 80", text)
         self.assertIn("Pending", text)
         self.assertIn("Oral fiqh", text)
+        individual = self.send("pdf", 2, participant=row["participant"])
+        self.assertEqual(individual.status_code, 200, individual.content)
+        individual_text = " ".join(page.extract_text() for page in PdfReader(BytesIO(b64decode(individual.json()["pdf"]))).pages)
+        self.assertIn(self.item.participant.full_name, individual_text)
+        self.assertNotIn(next(i.participant.full_name for i in self.items if i.pk != self.item.pk), individual_text)
+        self.assertIn("Overall percentage: 50%", individual_text)
         self.assertEqual(self.send("release", 2, previews={str(row["participant"]): row["preview"]}).status_code, 400)
         self.assertEqual(self.send("release", 2, confirmed=True, previews={str(row["participant"]): "stale"}).status_code, 400)
+        self.assertEqual(self.send("release", 2, confirmed=True, previews={"4": row["preview"]}).status_code, 400)
+        self.assertEqual(self.send("release", 2, confirmed=True, previews={str(self.unpaid.participant_id): row["preview"]}).status_code, 400)
         published = self.send("release", 2, confirmed=True, previews={str(row["participant"]): row["preview"]})
         self.assertEqual(published.status_code, 200, published.content)
         self.assertEqual(published.json()["released"], 1)
@@ -118,13 +130,13 @@ class CombinedExamTests(PortalFixtures, TestCase):
         self.assertIn("Overall percentage: 50%", text)
         self.assertIn("Oral fiqh", text)
         self.assertIn("no-store", report["Cache-Control"])
-        self.assertEqual(self.send("save_marks", 3, participant=self.item.participant_id, marks={comp: "3"}).status_code, 400)
+        self.assertEqual(self.send("save_marks", 3, participant=str(self.item.participant_id), marks={comp: "3"}).status_code, 400)
         self.assertEqual(self.send("configure", 3, papers=[], oral=[{"name": "New", "total": "10"}]).status_code, 400)
         self.assertEqual(ExamProgrammeMark.objects.get(participant=self.item.participant).released["marks"], "40")
         # A later partner correction never silently changes a released report.
         exchange.side_effect = None
         exchange.return_value = {"title": "Upper exam", "held": True, "rows": []}
-        self.assertEqual(next(r for r in self.get().json()["rows"] if r["participant"] == self.item.participant_id)["result"]["marks"], "40")
+        self.assertEqual(next(r for r in self.get().json()["rows"] if r["participant"] == str(self.item.participant_id))["result"]["marks"], "40")
         self.assertEqual(self.camper().json()["combined"]["result"]["marks"], "40")
         # A class correction doesn't hide a released report even if the new
         # class has its own pending assessment programme.
@@ -164,6 +176,18 @@ class CombinedExamTests(PortalFixtures, TestCase):
 
 
 class GradebookMigrationTests(SimpleTestCase):
+    def test_uuid_candidate_identity_and_publication_hash(self):
+        from uuid import uuid4
+        from rest_framework.exceptions import ValidationError
+        from .exam_results import publication_hash, participant_uuid
+        person = uuid4()
+        self.assertEqual(participant_uuid(str(person)), person)
+        self.assertEqual(publication_hash(1, person, {"marks": "0"}), publication_hash(1, str(person), {"marks": "0"}))
+        self.assertNotEqual(publication_hash(1, person, {"marks": "0"}), publication_hash(1, uuid4(), {"marks": "0"}))
+        for invalid in (1, None, {}, "4", "bad-uuid"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                participant_uuid(invalid)
+
     def test_exact_nonpromoting_guard_and_unchanged_migration(self):
         from django.db.migrations.loader import MigrationLoader
         from config.dic2026_exam_programme import TARGET, verify_plan, validate_approval
