@@ -9,8 +9,11 @@ export const kahootTiles = [
 ]
 
 export function KahootTiles({choose}) {
-  return <div className="cc-fields">{kahootTiles.map(([key,title])=>
-    <button type="button" className="cc-button" key={key} onClick={()=>choose(key,title)}>{title} →</button>
+  const icons={'':'✦',quran:'◫',fiqh:'◇',seerah:'✧',aqeedah:'◈',hadith:'▤',akhlaaq:'❖',adhkaar:'☼',mixed:'✦'}
+  return <div className="cc-kahoot-topic-grid" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 190px), 1fr))',gap:12}}>{kahootTiles.map(([key,title])=>
+    <button type="button" className="cc-button" key={key} onClick={()=>choose(key,title)} style={{display:'grid',gridTemplateColumns:'auto 1fr auto',alignItems:'center',textAlign:'start',gap:12,minHeight:80,padding:'16px'}}>
+      <span aria-hidden="true" style={{fontSize:24}}>{icons[key]}</span><strong>{title}</strong><span aria-hidden="true">→</span>
+    </button>
   )}</div>
 }
 
