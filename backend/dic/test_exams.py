@@ -113,7 +113,9 @@ class ExamPortalTests(PortalFixtures, TestCase):
         other = AcademicClass.objects.create(edition=self.edition, name="Lower")
         self.assertEqual(save(group=other.pk).status_code, 400)
         self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1]["exam"], 42)
+        exchange.return_value = {"hall_open": False, "hall_code": None, "hall_expires_at": None}
         self.assertEqual(save(action="close").status_code, 200)
+        self.assertEqual(exchange.call_args.args[0]["operation"], "close")
         exchange.reset_mock()
         self.assertEqual(self.command(exam=42).status_code, 400)
         exchange.assert_not_called()

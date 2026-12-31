@@ -12,7 +12,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None, args=["--no-sandbox"])
     for width in (1366, 390):
         page = browser.new_page(viewport={"width": width, "height": 844})
-        commands, state = [], {"deleted": False, "started": False, "hall_open": False, "csrf": 0, "theme": None}
+        commands, state = [], {"deleted": False, "started": False, "hall_open": False, "csrf": 0, "theme": None, "denied": False}
         exam = {"exam": 5, "title": "Upper exam", "class": 9, "open": True}
         def handle(route):
             request = route.request
@@ -50,6 +50,8 @@ with sync_playwright() as p:
                 if "catalogue" in params:
                     return route.fulfill(json={"papers": []})
                 if "exam" in params:
+                    if state["denied"]:
+                        return route.fulfill(status=403, json={"detail": "Permission denied"})
                     return route.fulfill(json={"title": "Upper exam", "rows": [], "can_delete": not state["started"]})
                 return route.fulfill(json={"exams": [] if state["deleted"] else [exam], "classes": [
                     {"id": 9, "name": "Tahdheeb Upper", "year": 2026}]})
@@ -92,12 +94,20 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Close hall").click()
         expect(page.get_by_text("01234", exact=True)).to_have_count(0)
         assert [c["operation"] for c in commands if c["action"] == "hall_code"] == ["status","open","rotate","close"]
+        page.get_by_role("button", name="Open hall").click()
+        expect(page.get_by_text("01234", exact=True)).to_be_visible()
+        state["denied"] = True
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        expect(page.get_by_text("Exam information unavailable. Try refreshing.")).to_be_visible()
+        expect(page.get_by_text("01234", exact=True)).to_have_count(0)
+        state["denied"] = False
+        state["hall_open"] = False
         state["started"] = True
-        page.get_by_role("button", name="Refresh").click()
+        page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_text("No campers have entered yet.")).to_be_visible()
         expect(page.get_by_role("button", name="Delete exam")).to_have_count(0)
         state["started"] = False
-        page.get_by_role("button", name="Refresh").click()
+        page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_role("button", name="Delete exam")).to_be_visible()
         page.once("dialog", lambda dlg: dlg.dismiss())
         page.get_by_role("button", name="Delete exam").click()

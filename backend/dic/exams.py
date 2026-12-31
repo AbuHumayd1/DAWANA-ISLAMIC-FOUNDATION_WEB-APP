@@ -230,7 +230,7 @@ class ExamRoster(OperationsBaseView):
             if not paper:
                 raise ValidationError("This paper is unavailable for registration.")
         with transaction.atomic():
-            # Serialize concurrent assignments across editions, outside the network call.
+            # Serialize class binding and shared hall closure across editions.
             list(CampEdition.objects.order_by("pk").select_for_update().values_list("pk", flat=True))
             existing = offerings(include_deleted=True).get(exam)
             if existing and existing.get("deleted"):
@@ -244,6 +244,12 @@ class ExamRoster(OperationsBaseView):
                 row = {"exam": exam, "edition": group.edition_id, "class": group.pk,
                        "title": paper["title"], "open": True}
             elif existing:
+                # Serialize shared hall rotation/opening against closing new entry.
+                # Admitted attempts retain their original deadlines.
+                result = exchange({"action": "hall_code", "exam": exam, "operation": "close",
+                                   "officer": request.user.pk})
+                if result.get("hall_open") is not False:
+                    raise ExamUnavailable()
                 row = {**existing, "open": False}
             else:
                 raise NotFound()
@@ -258,12 +264,17 @@ class ExamRoster(OperationsBaseView):
         binding = offerings().get(exam)
         if not binding:
             raise NotFound()
-        if operation in ("open", "rotate") and not binding.get("open", True):
-            raise ValidationError("Reopen exam access before opening the hall.")
-        # This method is reachable only through the active staff/superuser guard.
-        # Never accept officer identity or hall-code values supplied by the browser.
-        result = exchange({"action": "hall_code", "exam": exam, "operation": operation,
-                           "officer": request.user.pk})
+        with transaction.atomic():
+            CampEdition.objects.select_for_update().get(pk=binding["edition"])
+            binding = offerings().get(exam)
+            if not binding:
+                raise NotFound()
+            if operation in ("open", "rotate") and not binding.get("open", True):
+                raise ValidationError("Reopen exam access before opening the hall.")
+            # The active staff/superuser guard applies before this method.
+            # Never accept officer identity or hall-code values from the browser.
+            result = exchange({"action": "hall_code", "exam": exam, "operation": operation,
+                               "officer": request.user.pk})
         opened, code, expiry = (result.get(key) for key in ("hall_open", "hall_code", "hall_expires_at"))
         if type(opened) is not bool or (opened and (not isinstance(code, str)
                 or not re.fullmatch(r"[0-9]{5}", code) or not isinstance(expiry, str))):

@@ -84,7 +84,10 @@ async function request(path, options = {}) {
     credentials: 'include',
   })
   if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method) || response.status === 401 || response.status === 403) forgetPages()
-  if (response.status === 401 || response.status === 403) clearCsrfToken()
+  if (response.status === 401 || response.status === 403) {
+    clearCsrfToken()
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('operations-private-cleared'))
+  }
   options.signal?.throwIfAborted()
   if (!response.ok) {
     let error
@@ -164,6 +167,7 @@ export async function getOperationsUser({ checkIn, signal } = {}) {
 }
 
 export async function signIn(username, password) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('operations-private-cleared'))
   await getCsrfToken()
   const response = await request('/auth/login/', {
     notifySessionExpiry: false,
@@ -175,6 +179,7 @@ export async function signIn(username, password) {
 }
 
 export async function signOut() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('operations-private-cleared'))
   await request('/auth/logout/', { method: 'POST' })
   clearCsrfToken()
 }

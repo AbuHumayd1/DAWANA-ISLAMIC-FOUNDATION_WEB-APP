@@ -179,7 +179,7 @@ export default function ExamRoster() {
               {data?.can_delete && <button className="ed-btn ed-danger" disabled={busy}
                 onClick={() => change(linked, linked.class, 'delete')}>Delete exam</button>}
             </div>
-            <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />
+            {data?.rows && linked && <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />}
             {data === 'waking' && <p role="status">Reconnecting to the exam register…</p>}
             {data === false && <p role="alert">Exam information unavailable. Try refreshing.</p>}
             {data === null && <p role="status">Checking exam entries…</p>}
@@ -272,9 +272,11 @@ function SharedHall({ exam, accessOpen }) {
   }
   useEffect(() => {
     run('status')
-    const clear = () => { pending.current?.abort(); setHall(null); setMessage('') }
+    const clear = () => { pending.current?.abort(); pending.current = null; setBusy(''); setHall(null); setMessage('') }
     window.addEventListener('operations-session-expired', clear)
-    return () => { pending.current?.abort(); pending.current = null; window.removeEventListener('operations-session-expired', clear) }
+    window.addEventListener('operations-private-cleared', clear)
+    window.addEventListener('pagehide', clear)
+    return () => { pending.current?.abort(); pending.current = null; window.removeEventListener('operations-session-expired', clear); window.removeEventListener('operations-private-cleared', clear); window.removeEventListener('pagehide', clear) }
   }, [exam])
   useEffect(() => {
     if (!hall?.hall_open) return
