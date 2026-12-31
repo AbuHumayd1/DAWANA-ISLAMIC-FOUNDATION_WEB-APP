@@ -125,7 +125,7 @@ with sync_playwright() as p:
         expect(page.get_by_role("spinbutton", name="Camper One — Oral Fiqh")).to_be_disabled()
         page.goto(url+"/tests/direct-exam-browser.html?theme=light")
         expect(page.get_by_text("40 / 80 · 50%", exact=True)).to_be_visible()
-        page.get_by_role("button", name="Results", exact=True).click()
+        page.get_by_role("button", name="Check status", exact=True).click()
         expect(page.get_by_text("40 / 60 · 67%", exact=False)).to_have_count(0)
         with page.expect_download() as info:
             page.get_by_role("button", name="Download final report").click()

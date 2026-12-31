@@ -135,7 +135,9 @@ def get_workspace(request, group, plan):
             continue
         results, duplicates = {}, set()
         for row in data["rows"]:
-            key = row.get("subject")
+            if not isinstance(row, dict) or not isinstance(row.get("subject"), str):
+                continue
+            key = row["subject"]
             score = row.get("result")
             if key in results:
                 duplicates.add(key)
@@ -345,9 +347,10 @@ def camper_combined(item, class_id):
     current = ExamProgramme.objects.filter(group_id=class_id).first()
     if current:
         row = current.marks.filter(participant_id=item.participant_id, released__isnull=False).first()
-        return {"state": "released", "result": row.released} if row else {"state": "pending", "result": None}
+        if row:
+            return {"state": "released", "result": row.released}
     historical = ExamProgrammeMark.objects.filter(participant_id=item.participant_id,
         programme__group__edition_id=item.order.edition_id, released__isnull=False).order_by("-released_at").first()
     if historical:
-        return {"state": "released", "result": historical.released}
-    return None
+        return {"state": "released", "result": historical.released, **({"current_pending": True} if current else {})}
+    return {"state": "pending", "result": None} if current else None

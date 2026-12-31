@@ -198,7 +198,7 @@ class ExamPortalTests(PortalFixtures, TestCase):
         self.assertEqual(binding.details["exam"], 65)
         self.assertNotIn("questions", binding.details)
         self.assertEqual(self.browser.get(self.path, {"item": self.item.pk}).json()["exams"][-1],
-                         {"exam": 65, "title": "Combined", "open": True})
+                         {"exam": 65, "title": "Combined", "open": True, "results_held": True})
 
     @patch("dic.exams.exchange")
     def test_direct_enter_authenticates_class_and_does_not_require_registration(self, exchange):

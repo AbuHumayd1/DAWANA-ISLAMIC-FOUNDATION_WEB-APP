@@ -392,6 +392,12 @@ class ExamRoster(OperationsBaseView):
             if not existing:
                 DICAdminAuditEvent.objects.create(actor=request.user, action="exam.registration",
                     target_type="madaar_exam", target_id=str(exam), details=row)
+            # DIC paper publication explicitly uses the partner's manual/held
+            # policy; retain a local fail-closed audit even before configuration.
+            from .exam_results import paper_held
+            if not paper_held(exam):
+                DICAdminAuditEvent.objects.create(actor=request.user, action="exam.hold_result",
+                    target_type="madaar_exam", target_id=str(exam), details={"held": True})
         return Response({**row, "count": result["count"]})
 
     def entry_command(self, request):

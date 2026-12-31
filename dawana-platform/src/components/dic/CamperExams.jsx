@@ -88,7 +88,7 @@ function ExamEntry({ item, row, csrf }) {
       <div className="cp-exam-actions">
         {canEnter && <button className="cp-exam-primary" disabled={Boolean(busy)}
           onClick={event => run('launch', currentTheme(event.currentTarget))}>{busy === 'launch' ? 'Opening…' : resume ? 'Resume exam' : 'Enter exam'}</button>}
-        <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => visible ? setVisible(false) : run('status')} aria-expanded={visible}>{visible ? 'Hide results' : 'Results'}</button>
+        <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => visible ? setVisible(false) : run('status')} aria-expanded={visible}>{visible ? 'Hide status' : row.results_held ? 'Check status' : 'Results'}</button>
       </div>
     </div>
     {visible && <div className="cp-exam-result">
@@ -122,7 +122,7 @@ export default function CamperExams({ item }) {
   const [reportError, setReportError] = useState('')
   const reportPending = useRef(null)
   useEffect(() => {
-    const clear = () => { reportPending.current?.abort(); setReportError(''); setReportBusy(false) }
+    const clear = () => { reportPending.current?.abort(); reportPending.current = null; setReportError(''); setReportBusy(false) }
     const dispose = subscribeParticipantSessionClosed(clear)
     window.addEventListener('participant-private-denied', clear)
     window.addEventListener('participant-session-expired', clear)
@@ -149,6 +149,8 @@ export default function CamperExams({ item }) {
     {combined && <article className="cp-exam-entry cp-final-result">
       <h3>Final assessment result</h3>
       {combined.state === 'released' && combined.result ? <>
+        <small>{combined.result.year} · {combined.result.class}</small>
+        {combined.current_pending && <p>Your new class result is still awaiting release.</p>}
         <strong className="cp-final-score">{combined.result.marks} / {combined.result.total} · {combined.result.percentage}%</strong>
         <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
           <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>

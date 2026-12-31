@@ -82,7 +82,7 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
       setDeniedUI(true)
       pending.current?.abort()
       pending.current = null
-      setData(null); setSelected([]); setOral([]); wait(''); warn(''); setNotice('')
+      setData(null); setSelected([]); setOral([]); setDrafts({}); setSearch(''); wait(''); warn(''); setNotice('')
     }
     window.addEventListener('operations-private-cleared', clear)
     window.addEventListener('operations-session-expired', clear)

@@ -126,6 +126,16 @@ class CombinedExamTests(PortalFixtures, TestCase):
         exchange.return_value = {"title": "Upper exam", "held": True, "rows": []}
         self.assertEqual(next(r for r in self.get().json()["rows"] if r["participant"] == self.item.participant_id)["result"]["marks"], "40")
         self.assertEqual(self.camper().json()["combined"]["result"]["marks"], "40")
+        # A class correction doesn't hide a released report even if the new
+        # class has its own pending assessment programme.
+        ExamProgramme.objects.create(group=self.other_group, papers=[38])
+        assignment = AcademicAssignment.objects.get(edition=self.edition, participant=self.item.participant)
+        assignment.academic_class = self.other_group
+        assignment.save()
+        historical = self.camper().json()["combined"]
+        self.assertEqual(historical["result"]["marks"], "40")
+        self.assertTrue(historical["current_pending"])
+        self.assertEqual(self.camper_send("combined_report").status_code, 200)
 
     @patch("dic.exams.exchange")
     def test_remote_unheld_never_activates_or_publishes(self, exchange):
