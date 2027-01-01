@@ -136,7 +136,7 @@ def rate_limit(request, identifier, operation):
                 # Only a server-created event for this immutable account counts.
                 verified_at = DICAdminAuditEvent.objects.filter(
                     target_type='PortalAccount', target_id=str(account.pk),
-                    action__in=('camper_assisted_password_reset', 'portal_account_password_reset'),
+                    action__in=('camper_assisted_password_reset', 'portal_account_password_reset', 'portal_account_password_changed'),
                 ).order_by('-created_at').values_list('created_at', flat=True).first()
                 if verified_at is None:
                     raise
@@ -295,6 +295,47 @@ def account_session(grant):
             or (mapping.method == 'google' and not PortalGoogleLink.objects.filter(account=mapping.account, revoked_at__isnull=True).exists())):
         raise AuthenticationFailed('Your participant session has expired. Please verify again.')
     return mapping
+
+
+@sensitive_variables()
+@transaction.atomic
+def change_password(request, account_id, current_password, new_password):
+    """Rotate an authenticated account's own password and session, never its scope."""
+    from .participant_api import authorized_grant
+    # Follow the same account-first lock order as issue_session/reset_password.
+    account = PortalAccount.objects.select_for_update().select_related('user').get(pk=account_id)
+    grant = authorized_grant(request)
+    mapping = account_session(grant)
+    if not mapping or mapping.account_id != account.pk or not usable(account):
+        raise PermissionDenied('Sign in with your camper account to change your password.')
+    if not account.user.check_password(current_password):
+        raise ValidationError({'current_password': 'Current password is incorrect.'})
+    password_policy(new_password, account.user)
+    orders = grant.authorized_orders
+    now = timezone.now()
+    remaining = int((grant.expires_at - now).total_seconds())
+    if remaining <= 0:
+        raise AuthenticationFailed('Your participant session has expired. Please verify again.')
+    account.user.set_password(new_password)
+    account.user.save(update_fields=['password'])
+    account.credential_version += 1
+    account.save(update_fields=['credential_version'])
+    ParticipantPortalGrant.objects.filter(
+        portalaccountsession__account=account, revoked_at__isnull=True,
+    ).update(revoked_at=now)
+    token = ACCOUNT_TOKEN_PREFIX + secrets.token_urlsafe(32)
+    replacement = ParticipantPortalGrant.objects.create(
+        credential_digest=digest_value(token), channel=grant.channel,
+        contact_digest=grant.contact_digest, expires_at=grant.expires_at,
+    )
+    ParticipantPortalScope.objects.bulk_create([
+        ParticipantPortalScope(grant=replacement, order=order) for order in orders
+    ])
+    PortalAccountSession.objects.create(
+        account=account, grant=replacement, credential_version=account.credential_version, method='password',
+    )
+    audit(account, 'password_changed', method='self_service')
+    return replacement, token, remaining
 
 
 @sensitive_variables()

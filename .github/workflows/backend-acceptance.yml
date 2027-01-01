@@ -51,6 +51,7 @@ jobs:
           python tests/paper_wizard_browser.py http://127.0.0.1:5173 camp
           python tests/direct_exam_browser.py http://127.0.0.1:5173
           python tests/combined_exam_browser.py http://127.0.0.1:5173
+          python tests/camper_password_browser.py http://127.0.0.1:5173
 
   policy:
     runs-on: ubuntu-24.04

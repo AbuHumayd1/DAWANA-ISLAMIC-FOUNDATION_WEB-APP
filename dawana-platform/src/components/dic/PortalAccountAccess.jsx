@@ -44,6 +44,45 @@ export function PortalCredentialRecovery({ busy, onSubmit }) {
   </details>
 }
 
+export function PortalPasswordChange({ run, busy }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [message, setMessage] = useState('')
+  const [failure, setFailure] = useState('')
+  function submit(event) {
+    event.preventDefault()
+    if (busy) return
+    setMessage(''); setFailure('')
+    if (next !== confirm) { setFailure('New passwords do not match.'); return }
+    const credentials = { current_password: current, new_password: next, confirm_password: confirm }
+    setCurrent(''); setNext(''); setConfirm('')
+    return run(async read => {
+      try {
+        await read('/auth/password/change/', credentials)
+        setMessage('Password changed. Your other devices have been signed out.')
+      } catch (error) {
+        if (error.name !== 'AbortError') setFailure(error.message)
+        if (error.status === 429 || error.status === 403 || error.status === 401) throw error
+      }
+    })
+  }
+  return <div className="cp-password-change">
+    <h3>Change password</h3>
+    <form onSubmit={submit}>
+      <fieldset disabled={busy}>
+        <PasswordField name="current_password" label="Current password" value={current} onChange={setCurrent} />
+        <PasswordField name="new_password" label="New password" autoComplete="new-password" value={next} onChange={setNext} />
+        <PasswordField name="confirm_password" label="Confirm new password" autoComplete="new-password" value={confirm} onChange={setConfirm} />
+        <small>Choose any nonempty password. A longer, unique password is safer.</small>
+        <button className="button" type="submit">{busy ? 'Saving…' : 'Change password'}</button>
+      </fieldset>
+    </form>
+    {failure && <p className="participant-error" role="alert">{failure}</p>}
+    {message && <p className="participant-notice" role="status">{message}</p>}
+  </div>
+}
+
 export function PortalAccountSettings({ capabilities, run, onVerify, busy }) {
   const [status, setStatus] = useState(null), [version, setVersion] = useState(0), [failure, setFailure] = useState(''), [message, setMessage] = useState('')
   const [username, setUsername] = useState(''), [email, setEmail] = useState(''), [password, setPassword] = useState(''), [identifier, setIdentifier] = useState(''), [linkPassword, setLinkPassword] = useState('')
@@ -58,7 +97,7 @@ export function PortalAccountSettings({ capabilities, run, onVerify, busy }) {
   const submit = (path, body) => { setPassword(''); setPasswordConfirmation(''); setLinkPassword(''); setMessage(''); return run(async read => { await read(path, body); setMessage('Account Settings saved. Sign in again to see linked bookings.'); setVersion(current => current + 1) }) }
   return <section className="cp-card cp-account-settings" aria-label="Account Settings"><h2>Account Settings</h2>
     {failure && <p role="alert">{failure}</p>}{message && <p role="status">{message}</p>}{!status && !failure && <p role="status">Loading sign-in settings…</p>}
-    {status && !status.fresh_otp && <><p>Verify your booking contact to update account access.</p><button type="button" className="button" onClick={onVerify}>Verify booking contact</button></>}
+    {status && !status.fresh_otp && (status.account?.has_password ? <PortalPasswordChange busy={busy} run={run} /> : <><p>Verify your booking contact to update account access.</p><button type="button" className="button" onClick={onVerify}>Verify booking contact</button></>)}
     {status?.fresh_otp && <>
       {!status.account ? <><form onSubmit={event => { event.preventDefault(); submit('/auth/account/activate/', { username, email, password, password_confirmation: passwordConfirmation }) }}><fieldset disabled={busy}>
         <label>Choose a username<input required maxLength={40} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)} /></label>
