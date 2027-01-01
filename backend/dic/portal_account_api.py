@@ -101,6 +101,35 @@ class AccountActivateView(PortalView):
         return Response({'updated': True, 'username': account.user.username})
 
 
+class PasswordChange(serializers.Serializer):
+    current_password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
+    new_password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
+    confirm_password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
+
+    def validate(self, data):
+        if data['new_password'] != data['confirm_password']:
+            raise serializers.ValidationError({'confirm_password': 'New passwords do not match.'})
+        return data
+
+
+@method_decorator(sensitive_post_parameters('current_password', 'new_password', 'confirm_password'), name='dispatch')
+class PasswordChangeView(PortalView):
+    def post(self, request):
+        accounts.require_accounts()
+        data = values(PasswordChange, request)
+        grant = authorized_grant(request)
+        mapping = accounts.account_session(grant)
+        if not mapping:
+            raise PermissionDenied('Sign in with your camper account to change your password.')
+        # Rate-limit before the transaction and credential check. The account key
+        # is immutable and cannot be changed by the caller or by session rotation.
+        accounts.rate_limit(request, mapping.account_id, 'password-change')
+        result = accounts.change_password(
+            request, mapping.account_id, data['current_password'], data['new_password'],
+        )
+        return session_response(result)
+
+
 @method_decorator(sensitive_post_parameters('password'), name='dispatch')
 class PasswordResetView(PortalView):
     def post(self, request):

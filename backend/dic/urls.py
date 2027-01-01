@@ -287,7 +287,7 @@ urlpatterns = [
 
 
 from .portal_account_api import (AccountStatusView, AccountActivateView, PasswordLoginView,
-    PasswordResetView, AccountLinkBookingView, GoogleStartView, GoogleCallbackView, GoogleUnlinkView, EmailVerifyView, EmailResendView, CredentialTransitionView, IssueCredentialTransitionView)
+    PasswordResetView, PasswordChangeView, AccountLinkBookingView, GoogleStartView, GoogleCallbackView, GoogleUnlinkView, EmailVerifyView, EmailResendView, CredentialTransitionView, IssueCredentialTransitionView)
 from .phase_a_api import AccountOrderRecoveryView, PaymentResolutionView, FreshRegistrationCheckView
 urlpatterns += [
     path('orders/<uuid:public_id>/restart-check/', FreshRegistrationCheckView.as_view(), name='registration-restart-check'),
@@ -302,6 +302,7 @@ urlpatterns += [
     path('participant/auth/account/link-booking/', AccountLinkBookingView.as_view(), name='portal-account-link-booking'),
     path('participant/auth/password/login/', PasswordLoginView.as_view(), name='portal-password-login'),
     path('participant/auth/password/reset/', PasswordResetView.as_view(), name='portal-password-reset'),
+    path('participant/auth/password/change/', PasswordChangeView.as_view(), name='portal-password-change'),
     path('participant/auth/google/start/', GoogleStartView.as_view(), name='portal-google-start'),
     path('participant/auth/google/callback/', GoogleCallbackView.as_view(), name='portal-google-callback'),
     path('participant/auth/google/unlink/', GoogleUnlinkView.as_view(), name='portal-google-unlink'),
