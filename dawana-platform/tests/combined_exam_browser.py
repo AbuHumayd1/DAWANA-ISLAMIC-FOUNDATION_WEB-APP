@@ -130,9 +130,9 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Hold results").click()
         expect(page.get_by_text("Individual results held", exact=True)).to_be_visible()
         with page.expect_download() as info:
-            page.get_by_role("button", name="Download score PDF").click()
+            page.get_by_role("button", name="Download CBT scores (staff)", exact=True).click()
         assert info.value.path().read_bytes().startswith(b"%PDF")
-        page.get_by_role("button", name="Combine CBT & oral marks").click()
+        page.get_by_role("button", name="Full academic report sheets", exact=True).click()
         page.get_by_role("checkbox", name="Upper CBT").check()
         page.get_by_role("textbox", name="Upper CBT subject 1").fill("Fiqh")
         page.get_by_text("View 2 questions").click()
@@ -151,7 +151,7 @@ with sync_playwright() as p:
             page.get_by_role("button", name="Download class PDF").click()
         assert info.value.path().read_bytes().startswith(b"%PDF")
         with page.expect_download() as info:
-            page.get_by_role("button", name="PDF", exact=True).click()
+            page.get_by_role("button", name="Preview academic report", exact=True).click()
         assert info.value.path().read_bytes().startswith(b"%PDF")
         assert commands[-1]["participant"] == person
         page.once("dialog", lambda d: d.dismiss())
@@ -183,7 +183,7 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Check status", exact=True).click()
         expect(page.get_by_text("40 / 60 · 67%", exact=False)).to_have_count(0)
         with page.expect_download() as info:
-            page.get_by_role("button", name="Download final report").click()
+            page.get_by_role("button", name="Download academic report sheet", exact=True).click()
         assert info.value.path().read_bytes().startswith(b"%PDF")
         print(f"PASS {width}px: subject mapping, weighted /100, oral zero, explicit revision, private staff PDF and released camper PDF")
         page.close()
