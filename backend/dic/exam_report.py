@@ -366,13 +366,18 @@ def _academic_sheet(row, class_name, year, private, logo):
     signature_art = _programme_signature(year, released)
     signature_rows = []
     if signature_art is not None:
-        image = ReportImage(signature_art, width=76, height=40, kind="proportional", mask="auto", hAlign="LEFT")
-        signature_rows.append([image, Spacer(1, 40)])
-    signature_rows.append([p("_______________________________"), p("_______________________________")])
+        image = ReportImage(signature_art, width=82, height=50, kind="proportional", mask="auto", hAlign="CENTER")
+        signature_rows.append([image, Spacer(1, 50)])
+    signature_name = ParagraphStyle("signature_name", parent=bold, alignment=TA_CENTER)
+    signature_role = ParagraphStyle("signature_role", parent=small, alignment=TA_CENTER)
+    signature_rows.append([p("_______________________________", centre), p("_______________________________", centre)])
     if str(year) == "2026":
-        signature_rows.append([p("Akanbi Abdulbasit", bold), p("Abdullah Salman", bold)])
-    signature_rows.append([p("Programmes Director", small), p("Camp Director", small)])
+        signature_rows.append([p("Akanbi Abdulbasit", signature_name), p("Abdullah Salman", signature_name)])
+    signature_rows.append([p("Programmes Director", signature_role), p("Camp Director", signature_role)])
     signature = table(signature_rows, (.5,.5), compact=True)
+    if signature_art is not None:
+        signature.setStyle(TableStyle([("ALIGN", (0, 0), (0, 0), "CENTER"),
+                                       ("BOTTOMPADDING", (0, 0), (-1, 0), 0)]))
     content += [KeepTogether([Spacer(1, 11), p("Report reference: " + reference, label), Spacer(1, 9), signature])]
     if private and not released:
         content += [Spacer(1, 5), p("Pending marks are not zero. This draft does not publish results.", small)]
