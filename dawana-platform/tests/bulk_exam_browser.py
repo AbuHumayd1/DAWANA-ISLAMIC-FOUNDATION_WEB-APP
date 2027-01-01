@@ -65,7 +65,7 @@ with sync_playwright() as p:
         page.route("**/*",handle)
         page.goto(url+"/tests/direct-exam-browser.html?page=staff")
         page.get_by_role("combobox",name="Exam",exact=True).select_option("5")
-        page.get_by_role("button",name="Combine CBT & oral marks").click()
+        page.get_by_role("button",name="Full academic report sheets", exact=True).click()
         page.get_by_role("button",name="Upload marks",exact=True).click()
         with page.expect_download() as download:
             page.get_by_role("button",name="Download class template").click()
