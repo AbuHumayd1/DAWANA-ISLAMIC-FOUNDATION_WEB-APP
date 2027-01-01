@@ -56,7 +56,7 @@ def report_response(binding, name, row, *, private=False):
     label(160, 778, "DAWANA ISLAMIC FOUNDATION", 19, green, True, 390)
     label(160, 748, f"DAARUL ISLAM CAMP   /   {group.edition.year}", 12, ink)
     box(48, 701, 499, 2, gold)
-    label(48, 672, "Examination report", 28, ink, True)
+    label(48, 672, "CBT examination score", 28, ink, True)
     label(48, 609, "CAMPER", 10, green, True)
     label(48, 590, name, 18, ink, True, 498, 48)
     label(48, 530, "CLASS", 10, green, True)
@@ -73,7 +73,7 @@ def report_response(binding, name, row, *, private=False):
         label(x, 340, heading, 10, "#ffffff", True, 120)
         label(x, 290, value, 17, green, True, 130 if x == 410 else 152)
     label(48, 207, "Graded result · staff copy" if private else "Released result", 13, green, True)
-    label(48, 182, "Confidential staff copy. This does not publish the score." if private else
+    label(48, 182, "CBT only. For the full academic report, use the Academic Report Centre." if private else
           "This report shows the result released by the examination team. For corrections, please contact the camp secretariat with your camper ID and this report.", 11, ink)
     box(48, 98, 499, 1, gold)
     issued = timezone.localtime(timezone.now(), ZoneInfo("Africa/Lagos"))
@@ -95,6 +95,8 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     if not logo:
         raise PDFUnavailable()
     green, ink, gold = colors.HexColor("#103E30"), colors.HexColor("#172420"), colors.HexColor("#B79B58")
+    if individual and rows[0]["result"].get("report_version") == 2:
+        return _academic_sheet(rows[0], class_name, year, private, logo)
     page_size = A4 if individual else landscape(A4)
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=page_size, topMargin=110, bottomMargin=44,
@@ -121,7 +123,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         canvas.drawRightString(width-32, 25, f"Page {document.page}")
     heading = ParagraphStyle("heading", parent=bold, fontSize=20, leading=24, textColor=green)
     score_style = ParagraphStyle("score", parent=bold, fontSize=27, leading=32, textColor=green)
-    content = [p(("Academic Performance Report" if rows[0]["result"].get("grading_mode") == "subjects" else "Academic report sheet") if individual and rows[0]["result"].get("report_version") == 2 else title, heading), Spacer(1, 12)]
+    content = [p(title, heading), Spacer(1, 12)]
     def shown(value):
         return value if value is not None else "—"
     def overall(result):
@@ -153,22 +155,11 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
                 ("LINEBELOW", (0, -1), (-1, -1), 1, gold), ("LEFTPADDING", (0, 0), (-1, -1), 12),
                 ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
             content.extend([summary, Spacer(1, 15)])
-        if result.get("report_version") == 2:
-            content.extend([p("Subject results", name_style), Spacer(1, 5)])
-            table = [[p("Subject", header), p("Earned", header), p("Possible", header), p("Score /100", header), p("Grade", header)]]
-            for subject in result.get("subjects", []):
-                table.append([p(subject["name"]), p(shown(subject["marks"])), p(shown(subject["total"])),
-                              p(shown(subject["score"]), bold), p(shown(subject["grade"]), bold)])
-            table.append([p("Overall", bold), p(shown(result.get("marks")), bold),
-                          p(shown(result.get("total")), bold), p(shown(result.get("score")), bold),
-                          p(shown(result.get("grade")), bold)])
-            widths = [doc.width*.40, doc.width*.14, doc.width*.15, doc.width*.18, doc.width*.13]
-        else:
-            table = [[p("Assessment", header), p("Type", header), p("Marks", header), p("Possible", header)]]
-            for comp in result.get("components", []):
-                table.append([p(comp["name"]), p(comp["kind"]), p(shown(comp["marks"])), p(shown(comp["total"]))])
-            table.append([p("Total", bold), p(""), p(shown(result.get("marks")), bold), p(shown(result.get("total")), bold)])
-            widths = [doc.width*.52, doc.width*.18, doc.width*.15, doc.width*.15]
+        table = [[p("Assessment", header), p("Type", header), p("Marks", header), p("Possible", header)]]
+        for comp in result.get("components", []):
+            table.append([p(comp["name"]), p(comp["kind"]), p(shown(comp["marks"])), p(shown(comp["total"]))])
+        table.append([p("Total", bold), p(""), p(shown(result.get("marks")), bold), p(shown(result.get("total")), bold)])
+        widths = [doc.width*.52, doc.width*.18, doc.width*.15, doc.width*.15]
     else:
         table = [[p("Position", header), p("Camper", header), p("Assessment results", header), p("Score /100", header),
                   p("Grade", header), p("Remark / status", header)]]
@@ -197,25 +188,8 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8), ("TOPPADDING", (0, 0), (-1, -1), 4 if individual and len(table)>9 else 8),
     ]))
     content.append(report)
-    if individual and result.get("report_version") == 2:
-        content.extend([Spacer(1, 12), p("Assessment components", bold), Spacer(1, 4)])
-        detail = [[p(label, header) for label in ("Assessment / subject", "Type", "Marks", "%", "Grade", "Weighted /100")]]
-        for c in result.get("components", []):
-            label = c.get("subject") or c["name"]
-            if c["name"] != label:
-                label += " · " + c["name"]
-            detail.append([p(label, small), p(c["kind"], small), p(f'{shown(c.get("marks"))} / {shown(c.get("total"))}', small),
-                           p(shown(c.get("percentage")), small), p(shown(c.get("grade")), small), p(shown(c.get("contribution")), small)])
-        detail_table = Table(detail, colWidths=[doc.width*x for x in (.37,.15,.15,.10,.09,.14)], repeatRows=1)
-        detail_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),green),("VALIGN",(0,0),(-1,-1),"TOP"),
-            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#F7F8F5"),colors.white])]))
-        content.append(detail_table)
     if individual and result.get("percentage") is not None:
-        if result.get("report_version") == 2:
-            scale = result["grade_scale"]
-            content.extend([Spacer(1, 14), p("Grade bands: " + "  ·  ".join(f"{letter} ≥ {scale[letter]}" for letter in ("A", "B", "C", "D", "E")) + f"  ·  F < {scale['E']}", small)])
-        else:
-            content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
+        content.extend([Spacer(1, 13), p(f'Overall percentage: {result["percentage"]}%', bold)])
     if individual and result.get("camper_id"):
         content.extend([Spacer(1, 12), p("Academic remarks: " + (result.get("remarks") or "Pending"), bold),
                         p("Class position: " + str(shown(result.get("position"))), bold),
@@ -229,6 +203,151 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         content.extend([Spacer(1, 12), p("Pending marks are not zero. This staff copy does not publish results.", small)])
     doc.build(content, onFirstPage=page, onLaterPages=page)
     return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")}, headers={"Cache-Control": "private, no-store"})
+
+
+def _academic_sheet(row, class_name, year, private, logo):
+    """Present the exact existing snapshot; never recalculate or mutate a release."""
+    from datetime import datetime
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from .premium_badge_concepts import register_fonts
+    from .exam_subjects import DEFAULT_SCALE, subject_key
+
+    register_fonts()
+    result = row["result"]
+    green, gold, ink, muted, pale = map(colors.HexColor, ("#103E30", "#B79B58", "#172420", "#53665C", "#F0F4EF"))
+    output = BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=40, rightMargin=40,
+                            topMargin=118, bottomMargin=47, title="Dawana | Academic Performance Report")
+    body = ParagraphStyle("academic", fontName="PremiumSans", fontSize=9, leading=12, textColor=ink)
+    small = ParagraphStyle("small", parent=body, fontSize=8, leading=10, textColor=muted)
+    bold = ParagraphStyle("bold", parent=body, fontName="PremiumBold")
+    section = ParagraphStyle("section", parent=bold, fontSize=11, leading=14, textColor=green, keepWithNext=True)
+    heading = ParagraphStyle("title", parent=bold, fontName="PremiumSerif", fontSize=23, leading=29, textColor=green)
+    score_style = ParagraphStyle("score", parent=bold, fontSize=23, leading=27, textColor=green)
+    table_header = ParagraphStyle("header", parent=small, fontName="PremiumBold", textColor=colors.white)
+    centre = ParagraphStyle("centre", parent=body, alignment=TA_CENTER)
+    label = ParagraphStyle("label", parent=small, fontName="PremiumBold")
+    def p(value, style=body):
+        return Paragraph(escape(str(value if value is not None and value != "" else "—")), style)
+    def table(rows, fractions, header=False, compact=False):
+        t = Table(rows, colWidths=[doc.width*x for x in fractions], repeatRows=1 if header else 0,
+                  splitInRow=1, hAlign="LEFT")
+        styles = [("VALIGN", (0,0), (-1,-1), "TOP"), ("LEFTPADDING", (0,0), (-1,-1), 8),
+                  ("RIGHTPADDING", (0,0), (-1,-1), 8), ("TOPPADDING", (0,0), (-1,-1), 4 if compact else 6),
+                  ("BOTTOMPADDING", (0,0), (-1,-1), 4 if compact else 6)]
+        if header:
+            styles += [("BACKGROUND", (0,0), (-1,0), green), ("LINEBELOW", (0,0), (-1,0), 1, gold),
+                       ("ROWBACKGROUNDS", (0,1), (-1,-1), [pale, colors.white]),
+                       ("LINEBELOW", (0,-1), (-1,-1), .6, gold)]
+        t.setStyle(TableStyle(styles))
+        return t
+    theme = result.get("theme") or ("The Outliers: Thriving in the Drift, Leading as the Best Nation" if str(year) == "2026" else "")
+    released = row.get("released") is True and bool(result.get("report_reference")) and bool(result.get("released_at"))
+    state = ("RELEASED • CONFIDENTIAL STAFF COPY" if private else "RELEASED • PRIVATE CAMPER COPY") if released else "DRAFT • NOT FOR PUBLICATION"
+    def page(canvas, document):
+        w, h = A4
+        canvas.setFillColor(green)
+        canvas.rect(0, h-10, w, 10, stroke=0, fill=1)
+        canvas.drawImage(image_data(logo), 40, h-79, 64, 57, preserveAspectRatio=True, mask="auto")
+        canvas.setFont("PremiumBold", 15)
+        canvas.drawString(116, h-40, "DAWANA ISLAMIC FOUNDATION")
+        canvas.setFont("PremiumSans", 10)
+        canvas.drawString(116, h-57, f"DAARUL ISLAM CAMP  /  {year}")
+        if theme:
+            theme_line = p(theme, small)
+            _, ht = theme_line.wrap(w-156, 24)
+            theme_line.drawOn(canvas, 116, h-64-ht)
+        canvas.setStrokeColor(gold)
+        canvas.setLineWidth(1)
+        canvas.line(40, h-95, w-40, h-95)
+        canvas.line(40, 34, w-40, 34)
+        canvas.setFillColor(muted)
+        canvas.setFont("PremiumSans", 8)
+        canvas.drawString(40, 20, state)
+        canvas.drawRightString(w-40, 20, f"Page {document.page}")
+
+    content = [p("Academic Performance Report", heading), p("Official academic report sheet" if released else "Academic report sheet · staff preview", label), Spacer(1, 10)]
+    issued = result.get("released_at")
+    try:
+        date_label = datetime.fromisoformat(issued).astimezone(ZoneInfo("Africa/Lagos")).strftime("%d %B %Y") if issued else "Not issued"
+    except (TypeError, ValueError):
+        date_label = issued[:10] if isinstance(issued, str) else "Not issued"
+    # Date row is part of the same identity panel.
+    identity = table([[p("CAMPER", label), p("CAMPER ID", label)],
+                      [p(row["name"], bold), p(result.get("camper_id"))],
+                      [p("CLASS", label), p("HOUSE", label)],
+                      [p(class_name, bold), p(result.get("house", "Unassigned"))],
+                      [p("ACADEMIC SESSION", label), p("ISSUANCE DATE", label)],
+                      [p(year), p(date_label)]], (.55,.45), compact=True)
+    identity.setStyle(TableStyle([("BOX",(0,0),(-1,-1),.6,gold),("LINEBELOW",(0,1),(-1,1),.35,colors.HexColor("#DDE5DD")),
+                                  ("LINEBELOW",(0,3),(-1,3),.35,colors.HexColor("#DDE5DD"))]))
+    score = result.get("score", result.get("percentage"))
+    summary=table([[p("OVERALL SCORE", label), p("OVERALL GRADE", label), p("CLASS POSITION", label)],
+                   [p(f"{score} / 100" if score is not None else "Pending", score_style),
+                    p(result.get("grade"), score_style), p(result.get("position"), score_style)]], (.46,.27,.27))
+    summary.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),pale),("LINEBELOW",(0,-1),(-1,-1),1,gold)]))
+    content += [identity, Spacer(1, 10), summary, Spacer(1, 12)]
+    # Subject grades appear once in the component table for straightforward
+    # one-component subjects; grouped/weighted subjects get a separate summary.
+    components = result.get("components", [])
+    subjects = result.get("subjects", [])
+    by_subject = {}
+    for component in components:
+        by_subject.setdefault(subject_key(component.get("subject") or component["name"]), []).append(component)
+    grouped = [s for s in subjects if len(by_subject.get(subject_key(s["name"]), [])) != 1]
+    for s in subjects:
+        parts = by_subject.get(subject_key(s["name"]), [])
+        if len(parts) == 1 and (s.get("score"), s.get("grade")) != (parts[0].get("percentage"), parts[0].get("grade")):
+            grouped.append(s)
+    if grouped:
+        content += [p("Subject results", section), Spacer(1, 3)]
+        subject_rows = [[p(c, table_header) for c in ("Subject", "Marks obtained", "Maximum", "Score / 100", "Grade")]]
+        for s in grouped:
+            subject_rows.append([p(s["name"], bold), p(s.get("marks"), centre), p(s.get("total"), centre),
+                                 p(s.get("score"), centre), p(s.get("grade"), centre)])
+        content += [table(subject_rows, (.40,.16,.15,.17,.12), header=True, compact=True), Spacer(1, 8)]
+    content += [p("Assessment and subject performance", section), Spacer(1, 3)]
+    weighted = result.get("grading_mode") == "weighted" or any(c.get("contribution") is not None for c in components)
+    cols = ["Subject / assessment", "Type", "Marks", "Max", "Score / 100", "Grade"]
+    if weighted:
+        cols += ["Weight %", "Weighted pts"]
+    rows = [[p(c, table_header) for c in cols]]
+    for c in components:
+        name = c.get("subject") or c["name"]
+        if subject_key(name) != subject_key(c["name"]) and not c["name"].casefold().startswith(name.casefold()):
+            name += " / " + c["name"]
+        else:
+            name = c["name"]
+        cells = [p(name, bold), p(c["kind"]), p(c.get("marks"), centre), p(c.get("total"), centre),
+                 p(c.get("percentage"), centre), p(c.get("grade"), centre)]
+        if weighted:
+            cells += [p(c.get("weight"), centre), p(c.get("contribution"), centre)]
+        rows.append(cells)
+    fractions = (.28,.10,.10,.09,.12,.08,.10,.13) if weighted else (.37,.14,.12,.11,.16,.10)
+    content += [table(rows, fractions, header=True, compact=True), Spacer(1, 8)]
+    mode = {"weighted":"Weighted assessment total", "subjects":"Weighted subject average",
+            "imported":"Reviewed imported final result"}.get(result.get("grading_mode"),"Total raw marks converted to 100")
+    content += [p(mode + (f" | Raw marks: {result['marks']} / {result['total']}" if result.get("marks") is not None and result.get("total") is not None else ""), small),
+                Spacer(1, 9), p("Academic remarks", section), p(result.get("remarks") or ("Pending" if score is None else "—"))]
+    scale = result.get("grade_scale") or DEFAULT_SCALE
+    bands = []
+    for i, letter in enumerate("ABCDEF"):
+        band = f"Below {scale['E']}" if letter == "F" else f"{scale[letter]}–100" if letter == "A" else f"{scale[letter]}–< {scale['ABCDEF'[i-1]]}"
+        bands.append(p(f"{letter}  {band}", small))
+    content += [Spacer(1, 9), p("Grading scale", section), table([bands], (1/6,)*6, compact=True)]
+    reference = result.get("report_reference") or "Not issued"
+    signature = table([[p("_______________________________"), p("_______________________________")],
+                       [p("Programmes Director", small), p("Camp Director", small)]], (.5,.5), compact=True)
+    content += [KeepTogether([Spacer(1, 11), p("Report reference: " + reference, label), Spacer(1, 9), signature])]
+    if private and not released:
+        content += [Spacer(1, 5), p("Pending marks are not zero. This draft does not publish results.", small)]
+    doc.build(content, onFirstPage=page, onLaterPages=page)
+    return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")},
+                    headers={"Cache-Control": "private, no-store"})
 
 
 def report_bundle(rows, class_name, year):
