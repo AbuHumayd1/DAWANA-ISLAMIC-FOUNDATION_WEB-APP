@@ -94,7 +94,7 @@ function ExamEntry({ item, row, csrf }) {
     {visible && <div className="cp-exam-result">
       {data?.result && !row.results_held ? <><strong>{data.result.marks} / {data.result.total} · {data.result.percentage}% · {data.result.grade}</strong>
         <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('report')}>{busy === 'report' ? 'Preparing…' : 'Download report'}</button></>
-        : <><span role="status">{busy === 'status' && !data ? 'Checking results…' : submitted ? (row.results_held ? 'Submitted · final results will appear here after release' : 'Submitted · awaiting result release') : data?.availability?.message || (data ? 'No published result yet.' : '')}</span>
+        : <><span role="status">{busy === 'status' && !data ? 'Checking results…' : submitted ? (row.results_held ? 'Submitted · see Final assessment result above after release' : 'Submitted · awaiting result release') : data?.availability?.message || (data ? 'No published result yet.' : '')}</span>
           <button className="cp-exam-secondary" disabled={Boolean(busy)} onClick={() => run('status')}>Refresh results</button></>}
     </div>}
     {error && <p className="cp-exam-error" role="alert">{error}</p>}
@@ -137,7 +137,7 @@ export default function CamperExams({ item }) {
       const csrfToken = await csrf.current?.catch(() => null)
       controller.signal.throwIfAborted()
       const response = await participantRequest(endpoint, { item, action: 'combined_report' }, { signal: controller.signal, csrfToken })
-      if (!controller.signal.aborted && !participantSessionClosed()) downloadExamReport(response, 'final')
+      if (!controller.signal.aborted && !participantSessionClosed()) downloadExamReport(response, 'academic-report')
     } catch {
       if (!controller.signal.aborted) setReportError('Unable to download the report. Try again.')
     } finally {
@@ -154,14 +154,14 @@ export default function CamperExams({ item }) {
         {combined.revision_pending && <p>A revised report is awaiting release. Your last published result is shown below.</p>}
         <div className="cp-final-summary"><div><small>Overall score</small><strong className="cp-final-score">{combined.result.score ?? combined.result.percentage} / 100</strong></div>
           {combined.result.grade && <div className="cp-final-grade"><small>Grade</small><strong>{combined.result.grade}</strong></div>}</div>
-        <small>Raw marks: {combined.result.marks} / {combined.result.total}</small>
+        <small>{combined.result.position != null && <>Class position: {combined.result.position} · </>}Raw marks: {combined.result.marks} / {combined.result.total}</small>
         {combined.result.subjects ? <div className="cp-result-breakdown">
           {combined.result.subjects.map((subject,i) => <div key={i}><span>{subject.name}<small>{subject.marks} / {subject.total} raw</small></span>
             <strong>{subject.score} / 100 · {subject.grade}</strong></div>)}</div>
           : <div className="cp-result-breakdown">{combined.result.components.map((component,i) =>
             <div key={i}><span>{component.name}</span><strong>{component.marks} / {component.total}</strong></div>)}</div>}
         {combined.result.remarks && <p>{combined.result.remarks}</p>}
-        <button className="cp-exam-primary" disabled={reportBusy} onClick={combinedPDF}>{reportBusy ? 'Preparing…' : 'Download final report'}</button>
+        <button className="cp-exam-primary" disabled={reportBusy} onClick={combinedPDF}>{reportBusy ? 'Preparing…' : 'Download academic report sheet'}</button>
       </> : <p>Results will appear after they are released.</p>}
       {reportError && <p role="alert">{reportError}</p>}
     </article>}
