@@ -134,3 +134,73 @@ class CompiledResultTests(test_exam_results.CombinedExamTests):
         self.assertEqual(preview["errors"],[])
         self.assertEqual(post(1,"save",confirmed,confirmed=True,token=preview["token"]).status_code,200)
         self.assertTrue(post(2,"preview",[uncertain[0],["Alternate Name","13"]]).json()["token"])
+
+
+class PremiumAcademicSheetTests(SimpleTestCase):
+    def test_weighted_report_from_snapshot_is_comprehensive_and_single_page(self):
+        from base64 import b64decode
+        from copy import deepcopy
+        from pypdf import PdfReader
+        from .exam_report import combined_report
+
+        parts = [
+            {"name": "Combined CBT", "subject": "Combined CBT", "kind": "CBT", "marks": "81", "total": "90",
+             "percentage": "90", "grade": "A", "weight": "50", "contribution": "45"},
+            {"name": "Qur’an Oral", "subject": "Qur’an", "kind": "Oral", "marks": "86", "total": "100",
+             "percentage": "86", "grade": "A", "weight": "30", "contribution": "25.8"},
+            {"name": "Fiqh Oral", "subject": "Fiqh", "kind": "Oral", "marks": "50", "total": "50",
+             "percentage": "100", "grade": "A", "weight": "20", "contribution": "20"},
+        ]
+        snapshot = {"report_version": 2, "grading_mode": "weighted", "score": "90.8", "percentage": "90.8",
+                    "marks": "217", "total": "240", "grade": "A", "position": 1, "remarks": "Excellent",
+                    "camper_id": "DIC-SYNTHETIC", "house": "ʿAbdullāh ibn Umm Maktūm",
+                    "released_at": "2026-12-31T23:30:00+00:00", "report_reference": "DIC-2026-SYNTHETIC",
+                    "components": parts, "grade_scale": DEFAULT_SCALE,
+                    "subjects": [{"name": c["subject"], "marks": c["marks"], "total": c["total"],
+                                  "score": c["percentage"], "grade": c["grade"]} for c in parts]}
+        row = {"name": "Synthetic Camper", "released": True, "result": snapshot}
+        original = deepcopy(row)
+        for private in (False, True):
+            response = combined_report([row], "Da’wah", 2026, private=private, individual=True)
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+            raw = b64decode(response.data["pdf"])
+            self.assertIn(b"/Image", raw)
+            reader = PdfReader(BytesIO(raw))
+            self.assertEqual(len(reader.pages), 1)
+            text = reader.pages[0].extract_text()
+            for value in ("Academic Performance Report", "The Outliers", "Synthetic Camper",
+                          "DIC-SYNTHETIC", "Class", "CLASS POSITION", "90.8 / 100",
+                          "Combined CBT", "Qur’an Oral", "Fiqh Oral", "25.8", "Excellent",
+                          "Grading scale", "DIC-2026-SYNTHETIC", "01 January 2027",
+                          "Akanbi Abdulbasit", "Abdullah Salman", "Programmes Director", "Camp Director", "RELEASED"):
+                self.assertIn(value.casefold(), text.casefold())
+            self.assertNotIn("DRAFT", text)
+        self.assertEqual(row, original)
+        # An official report must not be implied by a preview with pending marks.
+        draft = deepcopy(row)
+        draft["released"] = False
+        draft["result"].update(score=None, percentage=None, grade=None, position=None, marks=None,
+                               total=None, report_reference=None, released_at=None, remarks=None)
+        draft["result"]["components"][1].update(marks=None, percentage=None, grade=None, contribution=None)
+        text = PdfReader(BytesIO(b64decode(combined_report([draft], "Da’wah", 2026, private=True,
+                                                           individual=True).data["pdf"]))).pages[0].extract_text()
+        self.assertIn("DRAFT", text)
+        self.assertIn("Pending", text)
+        self.assertIn("Not issued", text)
+        self.assertNotIn("OFFICIAL ACADEMIC REPORT SHEET", text.upper())
+
+    def test_signature_configuration_is_private_edition_scoped_and_release_only(self):
+        import os
+        from PIL import Image
+        from .exam_report import _programme_signature
+        synthetic = BytesIO()
+        Image.new("RGBA", (16, 12), (20, 30, 80, 128)).save(synthetic, "PNG")
+        value = b64encode(synthetic.getvalue()).decode("ascii")
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": value}):
+            self.assertEqual(_programme_signature(2026, True).read(), synthetic.getvalue())
+            self.assertIsNone(_programme_signature(2026, False))
+            self.assertIsNone(_programme_signature(2027, True))
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": "invalid!!"}):
+            self.assertIsNone(_programme_signature(2026, True))
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": ""}):
+            self.assertIsNone(_programme_signature(2026, True))

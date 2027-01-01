@@ -69,7 +69,7 @@ function GradeRow({ row, components, busy, save, pdf, marks, change, release, wi
       <div className="ed-actions">
         {!!components.length && !row.released && <button className="ed-btn ed-primary" disabled={busy || !dirty || !valid}
           onClick={() => save(row.participant, Object.fromEntries(components.map(c => [c.id, marks[c.id] === '' || marks[c.id] == null ? null : marks[c.id]])))}>Save marks</button>}
-        <button className="ed-btn" disabled={busy || dirty} onClick={() => pdf(row.participant)}>PDF</button>
+        <button className="ed-btn" disabled={busy || dirty} onClick={() => pdf(row.participant)}>{row.released ? "Academic report PDF" : "Preview academic report"}</button>
         {row.ready && !row.released && <button className="ed-btn" disabled={busy || dirty} onClick={() => release(row.participant)}>Release</button>}
         {row.released && <button className="ed-btn" disabled={busy || dirty} onClick={() => withdraw(row.participant)}>Withdraw</button>}
         {(row.released || row.has_history || row.previous_released) && <button className="ed-btn" disabled={busy || dirty} onClick={()=>history(row)}>Publication history</button>}
@@ -79,7 +79,7 @@ function GradeRow({ row, components, busy, save, pdf, marks, change, release, wi
   </article>
 }
 
-export default function CombinedExamResults({ classes, initialClass, onClose }) {
+export default function CombinedExamResults({ classes, initialClass, initialSearch = '', onClose }) {
   const [group, chooseGroup] = useState(initialClass ? String(initialClass) : '')
   const [data, setData] = useState(null)
   const [selected, setSelected] = useState([])
@@ -93,7 +93,7 @@ export default function CombinedExamResults({ classes, initialClass, onClose }) 
   const [busy, wait] = useState('')
   const [error, warn] = useState('')
   const [notice, setNotice] = useState('')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialSearch)
   const [checked,setChecked] = useState([])
   const [bulkOpen,setBulkOpen] = useState(false)
   const [statusFilter,setStatusFilter] = useState('all')

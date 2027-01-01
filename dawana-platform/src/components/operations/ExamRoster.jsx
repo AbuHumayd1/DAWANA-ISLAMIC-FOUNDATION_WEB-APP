@@ -14,6 +14,8 @@ export default function ExamRoster() {
   const [uploading, setUploading] = useState(false)
   const [started, setStarted] = useState(false)
   const [combined, setCombined] = useState(false)
+  const [reportSearch, setReportSearch] = useState('')
+  const openReports = (name = '') => { setReportSearch(name); setCombined(true) }
   const [reportBusy, setReportBusy] = useState(false)
   const [index, setIndex] = useState(null)
   const [papers, setPapers] = useState(null)
@@ -29,7 +31,7 @@ export default function ExamRoster() {
   const pending = useRef(null)
   const sessionDenied = useRef(false)
   useEffect(() => {
-    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setReinstating(null); setReason(''); setMessage('Exam information unavailable. Try refreshing.') }
+    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setReportSearch(''); setReinstating(null); setReason(''); setMessage('Exam information unavailable. Try refreshing.') }
     window.addEventListener('operations-private-cleared', clear)
     window.addEventListener('operations-session-expired', clear)
     return () => {
@@ -170,7 +172,7 @@ export default function ExamRoster() {
     <div className="ed-bar ed-screen">
       <h1>Exams</h1>
       <div className="ed-actions">
-        {!!classes.length && !combined && <button className="ed-btn ed-primary" onClick={() => setCombined(true)}>Combined results</button>}
+        {!!classes.length && !combined && <button className="ed-btn ed-primary" onClick={() => openReports()}>Academic Report Centre</button>}
         <span className="ed-status" role="status" data-state={connecting ? 'waiting' : papers ? 'ready' : 'error'}>
           {connecting ? 'Connecting to Madaar' : papers ? 'Madaar connected' : 'Madaar unavailable'}
         </span>
@@ -180,7 +182,7 @@ export default function ExamRoster() {
         </button>
       </div>
     </div>
-    {combined ? <CombinedExamResults classes={classes} initialClass={linked?.class} onClose={() => setCombined(false)}/> : <>
+    {combined ? <CombinedExamResults classes={classes} initialClass={linked?.class} initialSearch={reportSearch} onClose={() => { setCombined(false); setReportSearch('') }}/> : <>
     <div className="ed-hero ed-screen">
       <PaperArt/>
       <h2>Create a class exam</h2>
@@ -257,7 +259,7 @@ export default function ExamRoster() {
             {data?.rows && typeof data.held === 'boolean' && <div className="ed-result-policy">
               <strong>{data.held ? 'Individual results held' : 'Individual result release enabled'}</strong>
               {!data.held && <button className="ed-btn ed-primary" disabled={busy} onClick={holdResults}>Hold results</button>}
-              <button className="ed-btn" onClick={() => setCombined(true)}>Combine CBT &amp; oral marks</button>
+              <button className="ed-btn" onClick={() => openReports()}>Open academic report sheets</button>
             </div>}
             {data?.rows && linked && <SharedHall key={exam} exam={linked.exam} accessOpen={linked.open !== false} />}
             {data?.rows && linked.open !== false && <ExamOnlyAccess key={exam} row={linked} />}
@@ -269,8 +271,9 @@ export default function ExamRoster() {
       </section>
     </div>}
     {linked && data?.rows && <section className="ed-card ed-register">
-      <div className="ed-bar"><div><h2>{data.title}</h2><p>{groupName(classes.find(c => c.id === linked.class))}</p></div>
-        <button className="ed-btn ed-screen" disabled={reportBusy} onClick={printScores}>{reportBusy ? "Preparing PDF…" : "Download score PDF"}</button>
+      <div className="ed-bar"><div><h2>{data.title}</h2><p>{groupName(classes.find(c => c.id === linked.class))} · CBT register only</p></div>
+        <button className="ed-btn ed-primary ed-screen" onClick={() => openReports()}>Full academic report sheets</button>
+        <button className="ed-btn ed-screen" disabled={reportBusy} onClick={printScores}>{reportBusy ? "Preparing PDF…" : "Download CBT scores (staff)"}</button>
       </div>
       <div className="ed-counts">
         <span><strong>{rows.length}</strong>Entered</span>
@@ -286,6 +289,7 @@ export default function ExamRoster() {
       {!rows.length ? <p>No campers have entered yet.</p> : <table><thead><tr><th>Camper</th><th>Status</th><th>Score (staff)</th></tr></thead>
         <tbody>{rows.map(({ name, state, result, entry, reinstatement }, i) => <tr key={entry || i}>
           <td>{name}</td><td>{state.replaceAll('_', ' ')}</td><td>{result ? result.marks + ' / ' + result.total + ' · ' + result.percentage + '%' : '—'}
+            <button className="ed-btn ed-primary ed-screen" onClick={() => openReports(name)}>Find academic report</button>
             {result && entry && <ReportButton exam={linked.exam} entry={entry}/>}
             {data.held && entry && reinstatement && <button type="button" className="ed-btn ed-screen" disabled={busy} onClick={() => chooseReinstatement({ name, entry, reinstatement })}>Reinstate exam</button>}</td>
         </tr>)}</tbody></table>}
@@ -459,8 +463,8 @@ function ReportButton({ exam, entry }) {
   }
   return <div className="ed-screen">
     <button className="ed-btn" disabled={state === 'busy'} onClick={download}>
-      {state === 'busy' ? 'Preparing…' : 'Report PDF'}
+      {state === 'busy' ? 'Preparing…' : 'CBT score PDF'}
     </button>
-    {state === 'error' && <p role="alert">Report unavailable. Refresh the register.</p>}
+    {state === 'error' && <p role="alert">CBT score PDF unavailable. Refresh the register.</p>}
   </div>
 }
