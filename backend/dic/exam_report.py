@@ -205,6 +205,27 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")}, headers={"Cache-Control": "private, no-store"})
 
 
+def _programme_signature(year, released):
+    """Only a released DIC 2026 report may embed the privately configured artwork."""
+    if str(year) != "2026" or not released:
+        return None
+    import os
+    from binascii import Error
+    from PIL import Image, UnidentifiedImageError
+    encoded = os.environ.get("DIC2026_PROGRAMMES_SIGNATURE_B64", "")
+    if not encoded or len(encoded) > 350_000:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        with Image.open(BytesIO(raw)) as artwork:
+            if artwork.format != "PNG" or not (1 <= artwork.width <= 1600 and 1 <= artwork.height <= 1600):
+                return None
+            artwork.verify()
+        return BytesIO(raw)
+    except (Error, ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError):
+        return None
+
+
 def _academic_sheet(row, class_name, year, private, logo):
     """Present the exact existing snapshot; never recalculate or mutate a release."""
     from datetime import datetime
@@ -212,7 +233,7 @@ def _academic_sheet(row, class_name, year, private, logo):
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Image as ReportImage, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     from .premium_badge_concepts import register_fonts
     from .exam_subjects import DEFAULT_SCALE, subject_key
 
@@ -340,8 +361,18 @@ def _academic_sheet(row, class_name, year, private, logo):
         bands.append(p(f"{letter}  {band}", small))
     content += [Spacer(1, 9), p("Grading scale", section), table([bands], (1/6,)*6, compact=True)]
     reference = result.get("report_reference") or "Not issued"
-    signature = table([[p("_______________________________"), p("_______________________________")],
-                       [p("Programmes Director", small), p("Camp Director", small)]], (.5,.5), compact=True)
+    # Names identify the actual DIC 2026 officeholders. Do not simulate or
+    # typeset the Camp Director's name as an autograph. Drafts stay unsigned.
+    signature_art = _programme_signature(year, released)
+    signature_rows = []
+    if signature_art is not None:
+        image = ReportImage(signature_art, width=76, height=40, kind="proportional", mask="auto", hAlign="LEFT")
+        signature_rows.append([image, Spacer(1, 40)])
+    signature_rows.append([p("_______________________________"), p("_______________________________")])
+    if str(year) == "2026":
+        signature_rows.append([p("Akanbi Abdulbasit", bold), p("Abdullah Salman", bold)])
+    signature_rows.append([p("Programmes Director", small), p("Camp Director", small)])
+    signature = table(signature_rows, (.5,.5), compact=True)
     content += [KeepTogether([Spacer(1, 11), p("Report reference: " + reference, label), Spacer(1, 9), signature])]
     if private and not released:
         content += [Spacer(1, 5), p("Pending marks are not zero. This draft does not publish results.", small)]
