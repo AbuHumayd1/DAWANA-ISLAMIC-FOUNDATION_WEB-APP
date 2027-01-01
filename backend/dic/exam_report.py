@@ -231,6 +231,7 @@ def _academic_sheet(row, class_name, year, private, logo):
     from datetime import datetime
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
+    from reportlab.graphics.shapes import Drawing, Line
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Image as ReportImage, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -370,11 +371,19 @@ def _academic_sheet(row, class_name, year, private, logo):
         signature_rows.append([image, Spacer(1, 50)])
     signature_name = ParagraphStyle("signature_name", parent=bold, alignment=TA_CENTER)
     signature_role = ParagraphStyle("signature_role", parent=small, alignment=TA_CENTER)
-    signature_rows.append([p("_______________________________", centre), p("_______________________________", centre)])
+    rule_row = len(signature_rows)
+    def signature_rule():
+        rule = Drawing(155, 3)
+        rule.add(Line(0, 1.5, 155, 1.5, strokeColor=muted, strokeWidth=.65))
+        return rule
+    signature_rows.append([signature_rule(), signature_rule()])
     if str(year) == "2026":
         signature_rows.append([p("Akanbi Abdulbasit", signature_name), p("Abdullah Salman", signature_name)])
     signature_rows.append([p("Programmes Director", signature_role), p("Camp Director", signature_role)])
     signature = table(signature_rows, (.5,.5), compact=True)
+    signature.setStyle(TableStyle([("ALIGN", (0, rule_row), (-1, rule_row), "CENTER"),
+                                   ("TOPPADDING", (0, rule_row), (-1, rule_row), 1),
+                                   ("BOTTOMPADDING", (0, rule_row), (-1, rule_row), 3)]))
     if signature_art is not None:
         signature.setStyle(TableStyle([("ALIGN", (0, 0), (0, 0), "CENTER"),
                                        ("BOTTOMPADDING", (0, 0), (-1, 0), 0)]))
