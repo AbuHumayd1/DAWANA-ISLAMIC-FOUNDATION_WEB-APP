@@ -172,7 +172,7 @@ class PremiumAcademicSheetTests(SimpleTestCase):
                           "DIC-SYNTHETIC", "Class", "CLASS POSITION", "90.8 / 100",
                           "Combined CBT", "Qur’an Oral", "Fiqh Oral", "25.8", "Excellent",
                           "Grading scale", "DIC-2026-SYNTHETIC", "01 January 2027",
-                          "Programmes Director", "Camp Director", "RELEASED"):
+                          "Akanbi Abdulbasit", "Abdullah Salman", "Programmes Director", "Camp Director", "RELEASED"):
                 self.assertIn(value.casefold(), text.casefold())
             self.assertNotIn("DRAFT", text)
         self.assertEqual(row, original)
@@ -188,3 +188,19 @@ class PremiumAcademicSheetTests(SimpleTestCase):
         self.assertIn("Pending", text)
         self.assertIn("Not issued", text)
         self.assertNotIn("OFFICIAL ACADEMIC REPORT SHEET", text.upper())
+
+    def test_signature_configuration_is_private_edition_scoped_and_release_only(self):
+        import os
+        from PIL import Image
+        from .exam_report import _programme_signature
+        synthetic = BytesIO()
+        Image.new("RGBA", (16, 12), (20, 30, 80, 128)).save(synthetic, "PNG")
+        value = b64encode(synthetic.getvalue()).decode("ascii")
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": value}):
+            self.assertEqual(_programme_signature(2026, True).read(), synthetic.getvalue())
+            self.assertIsNone(_programme_signature(2026, False))
+            self.assertIsNone(_programme_signature(2027, True))
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": "invalid!!"}):
+            self.assertIsNone(_programme_signature(2026, True))
+        with patch.dict(os.environ, {"DIC2026_PROGRAMMES_SIGNATURE_B64": ""}):
+            self.assertIsNone(_programme_signature(2026, True))
