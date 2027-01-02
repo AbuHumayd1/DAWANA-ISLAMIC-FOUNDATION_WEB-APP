@@ -303,7 +303,11 @@ class IntegratedReleaseTests(portal.PortalFixtures,TestCase):
         config.save()
         client,_=self.login();url=reverse('dic:camper-resources')
         from .models import ParticipantPortalGrant
-        ParticipantPortalGrant.objects.update(expires_at=datetime(2027,1,2,tzinfo=utc.utc))
+        # Keep the synthetic session valid at both the real test clock and
+        # the historical release clock used below. This tests check-in, not
+        # expiry of an unrelated authentication grant.
+        ParticipantPortalGrant.objects.update(expires_at=max(
+            datetime.now(utc.utc) + timedelta(days=1), datetime(2027,1,2,tzinfo=utc.utc)))
         self.assertFalse(confirmed_camp_arrival(self.item))
         with patch('dic.certificates.release_for', return_value=config):
             before=client.get(url,{'item_id':self.item.pk})

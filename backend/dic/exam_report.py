@@ -84,7 +84,7 @@ def report_response(binding, name, row, *, private=False):
                     headers={"Cache-Control": "private, no-store"})
 
 
-def combined_report(rows, class_name, year, *, private=False, individual=False, title="Cumulative assessment results"):
+def combined_report(rows, class_name, year, *, private=False, individual=False, title="Cumulative assessment results", full_register=False):
     """Generate a real, paginated PDF; never depend on browser print styles."""
     require_pdf_dependencies()
     from reportlab.lib.pagesizes import A4, landscape
@@ -132,9 +132,15 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     def raw(result):
         return f"{result['marks']} / {result['total']}" if result.get("marks") is not None and result.get("total") is not None else "—"
     def subject_detail(c):
-        value = f'{c.get("subject") or c["name"]}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
-        if c.get("score") is not None:
-            value += f'  ·  {c["score"]}/100  ·  {c["grade"]}'
+        name = c.get("subject") or c["name"]
+        if full_register and c.get("kind"):
+            name += f' · {c["kind"]}'
+            if c["name"] != c.get("subject"):
+                name += f' ({c["name"]})'
+        value = f'{name}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
+        score = c.get("score", c.get("percentage") if full_register else None)
+        if score is not None:
+            value += f'  ·  {score}/100  ·  {c.get("grade") or "—"}'
         return escape(value)
     if individual:
         row = rows[0]
@@ -164,6 +170,8 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         table = [[p("Position", header), p("Camper", header), p("Assessment results", header), p("Score /100", header),
                   p("Grade", header), p("Remark / status", header)]]
         pending_started = False
+        if full_register and not rows:
+            table.append([p(""), p("No exam participants"), p(""), p(""), p(""), p("")])
         for row in rows:
             result = row["result"]
             components = result.get("components", [])
@@ -176,7 +184,12 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
             if result.get("marks") is not None:
                 detail += "<br/>" + escape("Total: " + raw(result))
             status = "Released" if row["released"] else ("Graded" if result.get("marks") is not None else "Pending")
-            table.append([p(shown(result.get("position", row.get("class_position")))), p(row["name"]), Paragraph(detail, small),
+            identity = p(row["name"])
+            if full_register:
+                identity = Paragraph(escape(row["name"]) + "<br/>" + escape(
+                    str(result.get("camper_id") or row.get("camper_id") or row["participant"])) + "<br/>" +
+                    escape(str(result.get("house") or row.get("house") or "Unassigned")), small)
+            table.append([p(shown(result.get("position", row.get("class_position")))), identity, Paragraph(detail, small),
                           p(overall(result), bold), p(shown(result.get("grade")), bold),
                           p((result.get("remarks") or "") + " / " + status)])
         widths = [doc.width*.07, doc.width*.20, doc.width*.42, doc.width*.11, doc.width*.07, doc.width*.13]
@@ -391,6 +404,21 @@ def _academic_sheet(row, class_name, year, private, logo):
     if private and not released:
         content += [Spacer(1, 5), p("Pending marks are not zero. This draft does not publish results.", small)]
     doc.build(content, onFirstPage=page, onLaterPages=page)
+    return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")},
+                    headers={"Cache-Control": "private, no-store"})
+
+
+def all_class_report(sections, year):
+    """Merge the existing full class registers into one printable PDF."""
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    for class_name, rows in sections:
+        response = combined_report(rows, class_name, year, private=True,
+                                   title="Academic results · exam participants", full_register=True)
+        writer.append(PdfReader(BytesIO(base64.b64decode(response.data["pdf"]))),
+                      outline_item=class_name)
+    output = BytesIO()
+    writer.write(output)
     return Response({"pdf": base64.b64encode(output.getvalue()).decode("ascii")},
                     headers={"Cache-Control": "private, no-store"})
 
