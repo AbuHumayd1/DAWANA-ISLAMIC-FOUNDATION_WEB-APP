@@ -68,6 +68,9 @@ with sync_playwright() as p:
                 body = json.loads(request.post_data)
                 commands.append(body)
                 action = body["action"]
+                if action == "all_class_pdf":
+                    assert body == {"action": "all_class_pdf", "year": 2026}, body
+                    return route.fulfill(json=pdf)
                 if action == "configure":
                     assert body["subject_mode"] and body["mapping_confirmed"] and body["grade_scale"] == scale
                     assert body["paper_mappings"] == {"5": {"digest": "canonical-digest", "ranges": [{"start": 1, "end": 2, "subject": "Fiqh"}]}}
@@ -124,6 +127,10 @@ with sync_playwright() as p:
             return route.continue_()
         page.route("**/*", handle)
         page.goto(url+"/tests/direct-exam-browser.html?page=staff")
+        with page.expect_download() as info:
+            page.get_by_role("button", name="Download all results (PDF)", exact=True).click()
+        assert info.value.path().read_bytes().startswith(b"%PDF")
+        assert commands[-1] == {"action": "all_class_pdf", "year": 2026}
         page.get_by_role("combobox", name="Exam", exact=True).select_option("5")
         expect(page.get_by_text("40 / 60")).to_be_visible()
         page.once("dialog", lambda d: d.accept())

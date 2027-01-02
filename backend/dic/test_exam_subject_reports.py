@@ -149,6 +149,59 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         self.assertEqual([entry["released_snapshot"] for entry in record.history if "released_snapshot" in entry], [snapshot])
         self.assertIn("50 / 100", self.extract(self.camper_send("combined_report")))
 
+    @patch("dic.exams.exchange")
+    def test_all_class_pdf_only_exam_participants_and_no_publication(self, exchange):
+        from .exam_result_models import ExamProgramme
+        from .launch_models import AcademicAssignment
+        from .exams import ExamUnavailable
+
+        exchange.side_effect = self.subject_partner
+        request = {"action": "all_class_pdf", "year": self.edition.year}
+        export = lambda: self.client.post(self.staff_path, request, content_type="application/json")
+        self.assertEqual(export().status_code, 403)
+        self.promote()
+        self.assertEqual(export().status_code, 400)  # unconfigured exam
+        setup = self.send("configure", **self.draft())
+        self.assertEqual(setup.status_code, 200, setup.content)
+        other = next(i for i in self.items if i.pk != self.item.pk)
+        assignment = AcademicAssignment.objects.get(edition=self.edition, participant=other.participant)
+        assignment.academic_class = self.other_group
+        assignment.save()
+        lower_plan = ExamProgramme.objects.create(group=self.other_group, papers=[],
+            oral_components=[{"id": "oral1", "name": "Oral Qur’an", "total": "50"}])
+        before = ExamProgrammeMark.objects.count()
+        response = export()
+        self.assertEqual(response.status_code, 200, response.content)
+        text = self.extract(response)
+        self.assertIn("Upper", text)
+        self.assertIn("Lower", text)
+        self.assertIn(self.item.participant.full_name, text)
+        self.assertIn("Fiqh", text)
+        self.assertIn("Hadith", text)
+        self.assertIn("Pending", text)
+        self.assertNotIn(other.participant.full_name, text)
+        self.assertNotIn(self.unpaid.participant.full_name, text)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(ExamProgrammeMark.objects.count(), before)
+        ExamProgrammeMark.objects.create(programme=lower_plan, participant=other.participant, marks={"oral1": "0"})
+        response = export()
+        text = self.extract(response)
+        self.assertIn(other.participant.full_name, text)  # zero is a recorded mark
+        self.assertIn("Oral", text)
+        self.assertEqual(ExamProgrammeMark.objects.filter(released__isnull=False).count(), 0)
+        # A submitted attempt without a result remains in the report, pending.
+        def pending(command):
+            payload = self.subject_partner(command)
+            if command["action"] == "assessment_roster":
+                payload["rows"][0]["result"] = None
+            return payload
+        exchange.side_effect = pending
+        self.assertIn(self.item.participant.full_name, self.extract(export()))
+        exchange.side_effect = ExamUnavailable()
+        self.assertEqual(export().status_code, 503)  # no silently incomplete PDF
+        self.assertEqual(self.browser.post(self.staff_path, request, content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf(self.browser)).status_code, 403)
+
     def test_half_up_boundary_matches_madaar(self):
         self.assertEqual(normalized_grade(Decimal("13999"), Decimal("20000"), DEFAULT_SCALE), ("70", "A"))
 

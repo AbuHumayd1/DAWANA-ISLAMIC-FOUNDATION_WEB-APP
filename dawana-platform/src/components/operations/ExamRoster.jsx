@@ -17,6 +17,9 @@ export default function ExamRoster() {
   const [reportSearch, setReportSearch] = useState('')
   const openReports = (name = '') => { setReportSearch(name); setCombined(true) }
   const [reportBusy, setReportBusy] = useState(false)
+  const [allResultsYear, setAllResultsYear] = useState('')
+  const [allResultsBusy, setAllResultsBusy] = useState(false)
+  const [allResultsError, setAllResultsError] = useState('')
   const [index, setIndex] = useState(null)
   const [papers, setPapers] = useState(null)
   const [exam, choose] = useState('')
@@ -31,7 +34,7 @@ export default function ExamRoster() {
   const pending = useRef(null)
   const sessionDenied = useRef(false)
   useEffect(() => {
-    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setReportSearch(''); setReinstating(null); setReason(''); setMessage('Exam information unavailable. Try refreshing.') }
+    const clear = () => { sessionDenied.current = true; pending.current?.abort(); setData(false); setIndex(false); setPapers(false); setCombined(false); setReportSearch(''); setReinstating(null); setReason(''); setAllResultsError(''); setAllResultsBusy(false); setMessage('Exam information unavailable. Try refreshing.') }
     window.addEventListener('operations-private-cleared', clear)
     window.addEventListener('operations-session-expired', clear)
     return () => {
@@ -123,6 +126,22 @@ export default function ExamRoster() {
       if (pending.current === controller) { pending.current = null; setReportBusy(false) }
     }
   }
+  async function downloadAllResults(year) {
+    if (!year || pending.current || sessionDenied.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setAllResultsBusy(true); setAllResultsError('')
+    try {
+      const report = await postOperationsData('/exam-results/', { action: 'all_class_pdf', year: Number(year) }, { signal: controller.signal })
+      if (!controller.signal.aborted && !sessionDenied.current) downloadExamReport(report, 'all-classes-' + year, 'results')
+    } catch (error) {
+      if (!controller.signal.aborted && !sessionDenied.current) {
+        setAllResultsError(error.status === 400 || error.status === 503 ? error.message : 'Could not download all results. Try again.')
+      }
+    } finally {
+      if (pending.current === controller) { pending.current = null; setAllResultsBusy(false) }
+    }
+  }
   async function holdResults() {
     if (!linked || pending.current || !window.confirm('Hold individual CBT scores from campers until cumulative results are released?')) return
     const controller = new AbortController()
@@ -166,13 +185,21 @@ export default function ExamRoster() {
     }
   }
   const connecting = papers === null || papers === 'waking'
-  const years = [...new Set(classes.map(c => c.year))]
+  const years = [...new Set(classes.map(c => c.year))].sort((a,b) => b-a)
+  const exportYear = years.includes(Number(allResultsYear)) ? Number(allResultsYear) : years[0]
   const submitted = rows.filter(row => ['submitted', 'expired'].includes(row.state)).length
   return <section className="exam-desk">
     <div className="ed-bar ed-screen">
       <h1>Exams</h1>
       <div className="ed-actions">
         {!!classes.length && !combined && <button className="ed-btn ed-primary" onClick={() => openReports()}>Academic Report Centre</button>}
+        {!!years.length && <div className="ed-actions">
+          {years.length > 1 && <select aria-label="Results camp edition" value={exportYear} disabled={allResultsBusy}
+            onChange={e => setAllResultsYear(e.target.value)}>{years.map(year => <option key={year} value={year}>DIC {year}</option>)}</select>}
+          <button className="ed-btn" disabled={allResultsBusy || reportBusy || busy} onClick={() => downloadAllResults(exportYear)}>
+            {allResultsBusy ? 'Preparing results…' : 'Download all results (PDF)'}
+          </button>
+        </div>}
         <span className="ed-status" role="status" data-state={connecting ? 'waiting' : papers ? 'ready' : 'error'}>
           {connecting ? 'Connecting to Madaar' : papers ? 'Madaar connected' : 'Madaar unavailable'}
         </span>
@@ -182,6 +209,7 @@ export default function ExamRoster() {
         </button>
       </div>
     </div>
+    {allResultsError && <p className="ed-note ed-screen" role="alert">{allResultsError}</p>}
     {combined ? <CombinedExamResults classes={classes} initialClass={linked?.class} initialSearch={reportSearch} onClose={() => { setCombined(false); setReportSearch('') }}/> : <>
     <div className="ed-hero ed-screen">
       <PaperArt/>

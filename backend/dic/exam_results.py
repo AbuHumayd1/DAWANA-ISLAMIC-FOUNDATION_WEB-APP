@@ -157,6 +157,7 @@ def get_workspace(request, group, plan):
     from .exams import ExamUnavailable
     rosters = {}
     states = {}
+    sat_subjects = set()
     question_lists = {}
     unavailable = []
     for exam in selected:
@@ -188,6 +189,8 @@ def get_workspace(request, group, plan):
                 continue
             key = row["subject"]
             score = row.get("result")
+            if row.get("state") in ("submitted", "expired"):
+                sat_subjects.add(key)
             states[exam][key] = ("pending" if row.get("state") in ("submitted", "expired") else row.get("state") or "pending")
             if key in seen:
                 duplicates.add(key)
@@ -213,9 +216,13 @@ def get_workspace(request, group, plan):
         cbt_states = {str(exam): ("completed" if rosters.get(exam, {}).get(key) is not None else
             "unavailable" if exam not in states else states[exam].get(key, "absent")) for exam in selected}
         previous = record is not None and record.released is not None
+        # A recorded manual mark (including zero) or a submitted/expired CBT
+        # attempt is evidence of sitting an assessment, not mere registration.
+        sat = key in sat_subjects or previous or bool(record and any(
+            value is not None for value in record.marks.values()))
         if previous and released_revision(record.released) == revision:
             rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
-                         "released": True, "oral_marks": record.marks, "cbt_states": cbt_states, **identity, "protected_manual": protected_components(oral, record)})
+                         "released": True, "sat_exam": sat, "oral_marks": record.marks, "cbt_states": cbt_states, **identity, "protected_manual": protected_components(oral, record)})
             continue
         # Later manual assessments never cause a previously published CBT
         # score to be recalculated. The exact canonical subject scores on a
@@ -296,7 +303,7 @@ def get_workspace(request, group, plan):
                 override = next((h["remarks"] for h in reversed(record.history) if "remarks" in h), None)
                 if override:
                     result["remarks"] = override
-        rows.append({"participant": str(pk), "name": name, "result": result, "released": False,
+        rows.append({"participant": str(pk), "name": name, "result": result, "released": False, "sat_exam": sat,
                      "oral_marks": marks, "cbt_states": cbt_states, **identity, "has_history": bool(record and any("released_snapshot" in h for h in record.history)), "ready": complete, "previous_released": previous,
                      "protected_manual": protected_components(oral, record),
                      "preview": publication_hash(group.pk, pk, result) if complete else None})
@@ -305,7 +312,7 @@ def get_workspace(request, group, plan):
     for pk, record in saved.items():
         if pk not in people and record.released is not None:
             rows.append({"participant": str(pk), "name": record.released["name"], "result": record.released,
-                         "released": True, "oral_marks": record.marks, "historical": True})
+                         "released": True, "sat_exam": True, "oral_marks": record.marks, "historical": True})
     rows = exam_subjects.rank_rows(rows, group.pk, publication_hash)
     return {"group": group.pk, "class": group.name, "year": group.edition.year, "version": plan.version if plan else 0,
             "papers": [{"exam": exam, "title": row["title"]} for exam, row in papers.items()],
@@ -378,9 +385,40 @@ class ExamResults(OperationsBaseView):
             workspace["suggested_mappings"] = suggestions
         return Response(workspace)
 
+    def all_class_pdf(self, request):
+        """One edition-wide staff export, without a class selection or publication."""
+        year = serializers.IntegerField(min_value=1900, max_value=9999).run_validation(request.data.get("year"))
+        edition = CampEdition.objects.filter(year=year).first()
+        if not edition:
+            raise NotFound()
+        groups = list(AcademicClass.objects.filter(edition=edition, active=True)
+                      .select_related("edition").order_by("name", "pk"))
+        if not groups:
+            raise NotFound()
+        plans = {plan.group_id: plan for plan in ExamProgramme.objects.filter(group__in=groups)}
+        sections = []
+        for group in groups:
+            plan = plans.get(group.pk)
+            if plan is None and scoped_papers(group):
+                raise ValidationError(f"Configure the academic report for {group.name} before exporting all results.")
+            workspace = get_workspace(request, group, plan)
+            if workspace["unavailable"]:
+                # A partial export could silently omit candidates who sat a
+                # currently unreachable paper; require a complete source read.
+                from .exams import ExamUnavailable
+                raise ExamUnavailable(f"Results for {group.name} are unavailable. Retry the all-class download.")
+            rows = [row for row in workspace["rows"] if row.get("sat_exam")]
+            sections.append((group.name, rows))
+        if not any(rows for _, rows in sections):
+            raise ValidationError("No campers have recorded exam participation for this edition.")
+        from .exam_report import all_class_report
+        return all_class_report(sections, year)
+
     def post(self, request):
-        group = self.group(request.data.get("group"))
         action = request.data.get("action")
+        if action == "all_class_pdf":
+            return self.all_class_pdf(request)
+        group = self.group(request.data.get("group"))
         if action in ("pdf", "pdf_bundle", "xlsx"):
             from .exam_report import combined_report
             plan = ExamProgramme.objects.filter(group=group).first()
