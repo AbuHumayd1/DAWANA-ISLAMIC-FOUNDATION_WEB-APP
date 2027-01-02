@@ -84,7 +84,7 @@ def report_response(binding, name, row, *, private=False):
                     headers={"Cache-Control": "private, no-store"})
 
 
-def combined_report(rows, class_name, year, *, private=False, individual=False, title="Cumulative assessment results", full_register=False):
+def combined_report(rows, class_name, year, *, private=False, individual=False, title="Cumulative assessment results"):
     """Generate a real, paginated PDF; never depend on browser print styles."""
     require_pdf_dependencies()
     from reportlab.lib.pagesizes import A4, landscape
@@ -132,15 +132,9 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
     def raw(result):
         return f"{result['marks']} / {result['total']}" if result.get("marks") is not None and result.get("total") is not None else "—"
     def subject_detail(c):
-        name = c.get("subject") or c["name"]
-        if full_register and c.get("kind"):
-            name += f' · {c["kind"]}'
-            if c["name"] != c.get("subject"):
-                name += f' ({c["name"]})'
-        value = f'{name}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
-        score = c.get("score", c.get("percentage") if full_register else None)
-        if score is not None:
-            value += f'  ·  {score}/100  ·  {c.get("grade") or "—"}'
+        value = f'{c.get("subject") or c["name"]}: {shown(c.get("marks"))} / {shown(c.get("total"))}'
+        if c.get("score") is not None:
+            value += f'  ·  {c["score"]}/100  ·  {c["grade"]}'
         return escape(value)
     if individual:
         row = rows[0]
@@ -170,8 +164,6 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
         table = [[p("Position", header), p("Camper", header), p("Assessment results", header), p("Score /100", header),
                   p("Grade", header), p("Remark / status", header)]]
         pending_started = False
-        if full_register and not rows:
-            table.append([p(""), p("No exam participants"), p(""), p(""), p(""), p("")])
         for row in rows:
             result = row["result"]
             components = result.get("components", [])
@@ -184,12 +176,7 @@ def combined_report(rows, class_name, year, *, private=False, individual=False, 
             if result.get("marks") is not None:
                 detail += "<br/>" + escape("Total: " + raw(result))
             status = "Released" if row["released"] else ("Graded" if result.get("marks") is not None else "Pending")
-            identity = p(row["name"])
-            if full_register:
-                identity = Paragraph(escape(row["name"]) + "<br/>" + escape(
-                    str(result.get("camper_id") or row.get("camper_id") or row["participant"])) + "<br/>" +
-                    escape(str(result.get("house") or row.get("house") or "Unassigned")), small)
-            table.append([p(shown(result.get("position", row.get("class_position")))), identity, Paragraph(detail, small),
+            table.append([p(shown(result.get("position", row.get("class_position")))), p(row["name"]), Paragraph(detail, small),
                           p(overall(result), bold), p(shown(result.get("grade")), bold),
                           p((result.get("remarks") or "") + " / " + status)])
         widths = [doc.width*.07, doc.width*.20, doc.width*.42, doc.width*.11, doc.width*.07, doc.width*.13]
@@ -408,14 +395,119 @@ def _academic_sheet(row, class_name, year, private, logo):
                     headers={"Cache-Control": "private, no-store"})
 
 
+def _compact_class_register(rows, class_name, year):
+    """Printable class matrix: one subject score, one overall, no extra PII."""
+    require_pdf_dependencies()
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from .exam_subjects import subject_key
+    from .premium_badge_concepts import register_fonts
+
+    logo = official_logo_data()
+    if not logo:
+        raise PDFUnavailable()
+    register_fonts()
+    green, gold, ink, pale, muted = map(colors.HexColor, ("#103E30", "#B79B58", "#172420", "#F7F8F5", "#53665C"))
+    pagesize = landscape(A4)
+    output = BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=pagesize, topMargin=74, bottomMargin=34,
+                            leftMargin=30, rightMargin=30, title="Dawana | Academic results")
+    body = ParagraphStyle("register", fontName="PremiumSans", fontSize=9, leading=11, textColor=ink)
+    head = ParagraphStyle("register-head", parent=body, fontName="PremiumBold", fontSize=8,
+                          leading=10, textColor=colors.white, alignment=TA_CENTER)
+    name_head = ParagraphStyle("register-name", parent=head, alignment=TA_LEFT)
+    number = ParagraphStyle("register-score", parent=body, alignment=TA_CENTER)
+    total = ParagraphStyle("register-total", parent=number, fontName="PremiumBold", textColor=green)
+    title = ParagraphStyle("register-title", parent=body, fontName="PremiumSerif", fontSize=19,
+                           leading=23, textColor=green)
+    caption = ParagraphStyle("register-caption", parent=body, fontSize=8, textColor=muted)
+    def p(value, style=body):
+        return Paragraph(escape(str(value if value is not None and value != "" else "—")), style)
+    def draw_page(canvas, document):
+        width, height = pagesize
+        canvas.setFillColor(green)
+        canvas.rect(0, height-7, width, 7, stroke=0, fill=1)
+        canvas.drawImage(image_data(logo), 30, height-62, 54, 45, preserveAspectRatio=True, mask="auto")
+        canvas.setFont("PremiumBold", 13)
+        canvas.drawString(95, height-29, "DAWANA ISLAMIC FOUNDATION")
+        canvas.setFont("PremiumSans", 9)
+        canvas.drawString(95, height-44, f"DAARUL ISLAM CAMP  /  {year}  /  {class_name}")
+        canvas.setStrokeColor(gold)
+        canvas.line(30, height-64, width-30, height-64)
+        canvas.setFillColor(muted)
+        canvas.setFont("PremiumSans", 8)
+        canvas.drawString(30, 18, "CONFIDENTIAL STAFF COPY  •  — = pending or not available")
+        canvas.drawRightString(width-30, 18, f"Page {document.page}")
+
+    # Use the already calculated canonical subject score, never regenerate
+    # grades from component totals. Older records without subject summaries
+    # retain their raw marks/max in separately identified assessment columns.
+    columns, values = {}, []
+    for row in rows:
+        result = row["result"]
+        scores = {}
+        subjects = result.get("subjects") or []
+        for subject in subjects:
+            key = ("subject", subject_key(subject["name"]))
+            columns.setdefault(key, subject["name"] + " /100")
+            scores[key] = subject.get("score")
+        if not subjects:
+            for component in result.get("components", []):
+                key = ("legacy", component["name"], component["kind"])
+                columns.setdefault(key, component["name"] + " (marks)")
+                if component.get("marks") is not None and component.get("total") is not None:
+                    scores[key] = f'{component["marks"]}/{component["total"]}'
+        values.append((row, scores))
+
+    # Keep each column readable even for unusually wide future gradebooks.
+    # Normal DIC gradebooks fit in one matrix; only overflow wraps into
+    # additional separately labelled subject panels with the identity repeated.
+    keys = list(columns)
+    panels = [keys[i:i+8] for i in range(0, len(keys), 8)] or [[]]
+    content = []
+    for panel_index, panel in enumerate(panels):
+        if panel_index:
+            content.append(PageBreak())
+        content.append(p(class_name + (f"  ·  {panel_index+1}/{len(panels)}" if len(panels)>1 else ""), title))
+        content.append(p(f"Academic results  ·  {len(rows)} exam participants", caption))
+        content.append(Spacer(1, 6))
+        table = [[p("Pos.", head), p("Camper name", name_head),
+                  *[p(columns[key], head) for key in panel], p("Overall /100", head), p("Grade", head)]]
+        for row, scores in values:
+            result = row["result"]
+            score = result.get("score", result.get("percentage"))
+            position = result.get("position", row.get("class_position")) if score is not None else None
+            table.append([p(position, number), p(row["name"]),
+                          *[p(scores.get(key), number) for key in panel],
+                          p(score if score is not None else "Pending", total), p(result.get("grade") if score is not None else None, total)])
+        if not rows:
+            table.append([p(""), p("No exam participants"), *[p("") for _ in panel], p(""), p("")])
+        score_width = doc.width * .53 / max(len(panel), 1)
+        # Empty legacy classes have no subject columns and extra name space.
+        widths = [doc.width*.055, doc.width*(.27 if panel else .80),
+                  *[score_width for _ in panel], doc.width*.095, doc.width*.05]
+        register = Table(table, colWidths=widths, repeatRows=1, hAlign="LEFT", splitInRow=1)
+        register.setStyle(TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), green), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0,1), (-1,-1), [pale, colors.white]),
+            ("LINEBELOW", (0,0), (-1,0), 1, gold),
+            ("LEFTPADDING", (0,0), (-1,-1), 4), ("RIGHTPADDING", (0,0), (-1,-1), 4),
+            ("TOPPADDING", (0,0), (-1,-1), 3.5), ("BOTTOMPADDING", (0,0), (-1,-1), 3.5),
+        ]))
+        content.append(register)
+    doc.build(content, onFirstPage=draw_page, onLaterPages=draw_page)
+    return output.getvalue()
+
+
 def all_class_report(sections, year):
     """Merge the existing full class registers into one printable PDF."""
     from pypdf import PdfReader, PdfWriter
     writer = PdfWriter()
     for class_name, rows in sections:
-        response = combined_report(rows, class_name, year, private=True,
-                                   title="Academic results · exam participants", full_register=True)
-        writer.append(PdfReader(BytesIO(base64.b64decode(response.data["pdf"]))),
+        writer.append(PdfReader(BytesIO(_compact_class_register(rows, class_name, year))),
                       outline_item=class_name)
     output = BytesIO()
     writer.write(output)

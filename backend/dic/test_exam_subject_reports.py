@@ -179,6 +179,11 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         self.assertIn("Fiqh", text)
         self.assertIn("Hadith", text)
         self.assertIn("Pending", text)
+        self.assertIn("Overall /100", text)
+        self.assertEqual(text.count(self.item.participant.full_name), 1)
+        self.assertNotIn(str(self.item.participant_id), text)
+        self.assertNotIn("Written Qur’an", text)  # subject label, not repeated component details
+        self.assertNotIn("Remark / status", text)
         self.assertNotIn(other.participant.full_name, text)
         self.assertNotIn(self.unpaid.participant.full_name, text)
         self.assertIn("no-store", response["Cache-Control"])
@@ -201,6 +206,31 @@ class SubjectReportTests(test_exam_results.CombinedExamTests):
         self.assertEqual(export().status_code, 503)  # no silently incomplete PDF
         self.assertEqual(self.browser.post(self.staff_path, request, content_type="application/json",
             HTTP_X_CSRFTOKEN=self.csrf(self.browser)).status_code, 403)
+
+    def test_compact_pdf_uses_subject_scores_once_and_keeps_zero_and_pending(self):
+        from .exam_report import all_class_report
+        def row(name, score, mark, grade):
+            return {"participant": "private-id", "name": name, "released": True,
+                    "result": {"camper_id": "PRIVATE-CAMPER-ID", "house": "PRIVATE-HOUSE",
+                               "remarks": "PRIVATE-REMARK", "score": score, "percentage": score,
+                               "position": 1 if score is not None else None, "grade": grade,
+                               "subjects": [{"name": "Fiqh", "score": mark},
+                                            {"name": "Qur’an", "score": "98"}],
+                               "components": [{"name": "Repeated CBT paper detail", "kind": "CBT",
+                                               "subject": "Fiqh", "marks": "40", "total": "60"}]}}
+        response = all_class_report([("Da’wah", [row("Example Camper Alpha", "78.25", "66.67", "A"),
+                                    row("Example Camper Beta", None, "0", None)])], 2026)
+        pdf = PdfReader(BytesIO(b64decode(response.data["pdf"])))
+        self.assertEqual(len(pdf.pages), 1)
+        text = pdf.pages[0].extract_text()
+        for phrase in ("Example Camper Alpha", "Example Camper Beta", "Fiqh /100", "Qur’an /100",
+                       "Overall /100", "78.25", "66.67", "Pending"):
+            self.assertIn(phrase, text)
+        self.assertIn("0", text.split("Example Camper Beta")[1])
+        self.assertEqual(text.count("Fiqh /100"), 1)
+        for phrase in ("PRIVATE-CAMPER-ID", "PRIVATE-HOUSE", "PRIVATE-REMARK", "Repeated CBT paper detail", "40/60"):
+            self.assertNotIn(phrase, text)
+        self.assertIn("no-store", response["Cache-Control"])
 
     def test_half_up_boundary_matches_madaar(self):
         self.assertEqual(normalized_grade(Decimal("13999"), Decimal("20000"), DEFAULT_SCALE), ("70", "A"))
